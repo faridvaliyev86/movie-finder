@@ -492,3 +492,41 @@ test('AppI18n formats Russian 3-form plurals properly', () => {
   assert.equal(i18n.formatCount(11, 'title'), '11 тайтлов');
   i18n.setLang('en');
 });
+
+test('v5.6.0 regressions: apostrophe title exclusion, YTS minRating, mdsync exact year priority, and storage pos=0 completion', () => {
+  const mdSync = require('../app/src/main/assets/mdsync.js');
+  const store = require('../app/src/main/assets/storage.js');
+
+  // 1. Apostrophe title normalization aligns with mdsync so rated titles are excluded from For You
+  const profile = imdb.buildTasteProfile({ tt1: { score: 9, title: 'Seed', genres: ['Crime'] } }, {}, [], [], []);
+  const cands = [
+    { imdbId: 'tt0240772', title: "Ocean's Eleven", year: 2001, rating: 7.7, genres: ['Crime'] },
+    { imdbId: 'tt0000002', title: 'Fresh Heist', year: 2022, rating: 8.1, genres: ['Crime'] }
+  ];
+  const recs = imdb.scoreRecommendations(cands, profile, new Set(), new Set(['oceans eleven:2001']));
+  assert.equal(recs.length, 1);
+  assert.equal(recs[0].imdbId, 'tt0000002');
+
+  // 2. buildYtsUrl preserves explicit minRating ('6.5' -> minimum_rating=6, not forced 7)
+  const ytsUrl = imdb.buildYtsUrl({ type: 'movie', minRating: '6.5', sort: 'popular', page: 1 });
+  assert.ok(ytsUrl.includes('minimum_rating=6'), 'Expected minimum_rating=6 in ' + ytsUrl);
+  assert.ok(!ytsUrl.includes('minimum_rating=7'), 'Did not expect forced minimum_rating=7 in ' + ytsUrl);
+
+  // 3. mdsync exact-year match wins over +/-1 fuzzy neighbor, and year=0 falls back to byNameOnly
+  const ratingsMap = {
+    'k2015': { score: 7, title: 'Collision', year: 2015, type: 'movie' },
+    'k2016': { score: 9, title: 'Collision', year: 2016, type: 'movie' }
+  };
+  const idx = mdSync.buildTitleYearIndex(ratingsMap);
+  const hit2016 = idx.find({ title: 'Collision', year: 2016, type: 'movie' });
+  assert.equal(hit2016.key, 'k2016');
+  const hitNoYear = idx.find({ title: 'Collision', year: 0, type: 'movie' });
+  assert.ok(hitNoYear && (hitNoYear.key === 'k2015' || hitNoYear.key === 'k2016'));
+
+  // 4. storage.js detects completion when native progress resets pos to 0 while item was >50% watched
+  const cont = [{ mediaKey: 'm1', title: 'Movie', positionSec: 4000, durationSec: 6000 }];
+  const hist = [{ mediaKey: 'm1', title: 'Movie', positionSec: 4000, durationSec: 6000 }];
+  const res = store.syncNativeProgressIntoLists(cont, hist, { m1: { pos: 0, dur: 6000 } });
+  assert.deepEqual(res.completedKeys, ['m1']);
+  assert.equal(hist[0].positionSec, 6000);
+});

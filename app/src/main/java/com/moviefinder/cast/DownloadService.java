@@ -26,6 +26,7 @@ public final class DownloadService extends Service {
 
     private static volatile DownloadService active;
     private static volatile Runnable timeoutCallback;
+    private static final android.os.Handler mainHandler = new android.os.Handler(android.os.Looper.getMainLooper());
 
     public static void setTimeoutCallback(Runnable cb) {
         timeoutCallback = cb;
@@ -47,12 +48,15 @@ public final class DownloadService extends Service {
     }
 
     public static void updateProgress(Context context, String title, int pct, int activeCount) {
-        DownloadService svc = active;
+        final DownloadService svc = active;
         if (svc == null) return;
-        NotificationManager nm = context.getSystemService(NotificationManager.class);
-        if (nm != null && active == svc) {
-            nm.notify(NOTIFICATION_ID, svc.buildNotification(title, pct, activeCount));
-        }
+        mainHandler.post(() -> {
+            if (active != svc) return;
+            NotificationManager nm = svc.getSystemService(NotificationManager.class);
+            if (nm != null) {
+                nm.notify(NOTIFICATION_ID, svc.buildNotification(title, pct, activeCount));
+            }
+        });
     }
 
     public static void stop(Context context) {
@@ -104,6 +108,7 @@ public final class DownloadService extends Service {
     @Override
     public void onDestroy() {
         active = null;
+        mainHandler.removeCallbacksAndMessages(null);
         super.onDestroy();
     }
 

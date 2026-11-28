@@ -57,12 +57,21 @@ public final class LocalStreamProxy {
         public final String cookie;
         public final String contentType;
         public final int subtitleOffsetMs;
+        public final String captionUrl;
+        public final boolean serveSubtitleAsSrt;
 
         public StreamConfig(String targetUrl, String referer, String userAgent, String cookie, String contentType) {
-            this(targetUrl, referer, userAgent, cookie, contentType, 0);
+            this(targetUrl, referer, userAgent, cookie, contentType, 0, "", false);
         }
 
         public StreamConfig(String targetUrl, String referer, String userAgent, String cookie, String contentType, int subtitleOffsetMs) {
+            this(targetUrl, referer, userAgent, cookie, contentType, subtitleOffsetMs, "", false);
+        }
+
+        public StreamConfig(
+            String targetUrl, String referer, String userAgent, String cookie,
+            String contentType, int subtitleOffsetMs, String captionUrl, boolean serveSubtitleAsSrt
+        ) {
             this.targetUrl = targetUrl;
             this.referer = referer == null ? "" : referer;
             this.origin = extractOrigin(this.referer);
@@ -72,22 +81,31 @@ public final class LocalStreamProxy {
             this.cookie = cookie == null ? "" : cookie;
             this.contentType = contentType == null ? "" : contentType;
             this.subtitleOffsetMs = subtitleOffsetMs;
+            this.captionUrl = captionUrl == null ? "" : captionUrl;
+            this.serveSubtitleAsSrt = serveSubtitleAsSrt;
         }
     }
 
     private static final int MAX_SESSIONS = 64;
+    private static final String DLNA_CONTENT_FEATURES = "DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000";
     private static volatile LocalStreamProxy instance;
 
+    private final Map<String, java.util.Set<String>> allowedSegmentUrls = new java.util.concurrent.ConcurrentHashMap<>();
     private final Map<String, StreamConfig> sessions = Collections.synchronizedMap(
         new LinkedHashMap<String, StreamConfig>(32, 0.75f, true) {
             @Override
             protected boolean removeEldestEntry(Map.Entry<String, StreamConfig> eldest) {
-                return size() > MAX_SESSIONS;
+                if (size() > MAX_SESSIONS) {
+                    if (eldest != null && eldest.getKey() != null) {
+                        allowedSegmentUrls.remove(eldest.getKey());
+                    }
+                    return true;
+                }
+                return false;
             }
         }
     );
     private final ExecutorService workers = Executors.newCachedThreadPool();
-    private final Map<String, java.util.Set<String>> allowedSegmentUrls = new java.util.concurrent.ConcurrentHashMap<>();
     private volatile File allowedLocalRoot;
     private volatile ServerSocket serverSocket;
     private volatile boolean running;
@@ -101,27 +119,75 @@ public final class LocalStreamProxy {
 
     static boolean isPrivateOrLocalHost(String host) {
         if (host == null || host.isEmpty()) return true;
-        String h = host.toLowerCase(Locale.ROOT);
+        String h = host.toLowerCase(Locale.ROOT).trim();
         if (h.startsWith("[") && h.endsWith("]")) h = h.substring(1, h.length() - 1);
-        if ("localhost".equals(h) || h.endsWith(".localhost") || h.endsWith(".local") || "::1".equals(h)) {
+        int zone = h.indexOf('%');
+        if (zone > 0) h = h.substring(0, zone);
+        if ("localhost".equals(h) || h.endsWith(".localhost") || h.endsWith(".local")) {
             return true;
         }
-        // IPv4 literal check (loopback 127/8, 10/8, 172.16/12, 192.168/16, 169.254/16, 0/8)
-        String[] octets = h.split("\\.");
-        if (octets.length == 4) {
-            try {
-                int a = Integer.parseInt(octets[0]);
-                int b = Integer.parseInt(octets[1]);
-                int c = Integer.parseInt(octets[2]);
-                int d = Integer.parseInt(octets[3]);
-                if (a >= 0 && a <= 255 && b >= 0 && b <= 255 && c >= 0 && c <= 255 && d >= 0 && d <= 255) {
-                    if (a == 0 || a == 10 || a == 127) return true;
-                    if (a == 169 && b == 254) return true;
-                    if (a == 192 && b == 168) return true;
-                    if (a == 172 && b >= 16 && b <= 31) return true;
-                }
-            } catch (NumberFormatException ignored) {
+        // IPv6 loopback, unspecified, link-local (fe80::/10), ULA (fc00::/7), IPv4-mapped (::ffff:...)
+        if (h.contains(":")) {
+            if ("::".equals(h) || "::1".equals(h) || "0:0:0:0:0:0:0:0".equals(h) || "0:0:0:0:0:0:0:1".equals(h)) {
+                return true;
             }
+            if (h.startsWith("fe8") || h.startsWith("fe9") || h.startsWith("fea") || h.startsWith("feb")
+                || h.startsWith("fc") || h.startsWith("fd")) {
+                return true;
+            }
+            if (h.startsWith("::ffff:")) {
+                return isPrivateOrLocalHost(h.substring(7));
+            }
+        }
+        // Numeric / hex / shorthand IPv4 literals (e.g. 2130706433, 0x7f000001, 127.1)
+        if (h.matches("^[0-9]+$") || h.startsWith("0x")) {
+            return true;
+        }
+        String[] octets = h.split("\\.");
+        if (octets.length >= 2 && octets.length <= 4) {
+            boolean allNum = true;
+            for (String o : octets) {
+                if (!o.matches("^[0-9]+$")) { allNum = false; break; }
+            }
+            if (allNum) {
+                if (octets.length != 4) return true; // shorthand IPv4 like 127.1
+                try {
+                    int a = Integer.parseInt(octets[0]);
+                    int b = Integer.parseInt(octets[1]);
+                    int c = Integer.parseInt(octets[2]);
+                    int d = Integer.parseInt(octets[3]);
+                    if (a >= 0 && a <= 255 && b >= 0 && b <= 255 && c >= 0 && c <= 255 && d >= 0 && d <= 255) {
+                        if (a == 0 || a == 10 || a == 127) return true;
+                        if (a == 100 && b >= 64 && b <= 127) return true; // CGNAT
+                        if (a == 169 && b == 254) return true;
+                        if (a == 192 && b == 168) return true;
+                        if (a == 172 && b >= 16 && b <= 31) return true;
+                    }
+                } catch (NumberFormatException ignored) {
+                }
+            }
+        }
+        return false;
+    }
+
+    static boolean isBlockedAddress(InetAddress addr) {
+        if (addr == null) return true;
+        if (addr.isLoopbackAddress() || addr.isSiteLocalAddress() || addr.isLinkLocalAddress()
+            || addr.isAnyLocalAddress() || addr.isMulticastAddress()) {
+            return true;
+        }
+        byte[] raw = addr.getAddress();
+        if (raw.length == 4) {
+            int a = raw[0] & 0xFF;
+            int b = raw[1] & 0xFF;
+            if (a == 0 || a == 10 || a == 127) return true;
+            if (a == 100 && b >= 64 && b <= 127) return true;
+            if (a == 169 && b == 254) return true;
+            if (a == 192 && b == 168) return true;
+            if (a == 172 && b >= 16 && b <= 31) return true;
+        } else if (raw.length == 16) {
+            int b0 = raw[0] & 0xFF;
+            if ((b0 & 0xFE) == 0xFC) return true; // fc00::/7 ULA
         }
         return false;
     }
@@ -388,18 +454,23 @@ public final class LocalStreamProxy {
                 try {
                     String sPart = spec.substring(0, dash).trim();
                     String ePart = spec.substring(dash + 1).trim();
-                    if (!sPart.isEmpty()) {
+                    if (sPart.isEmpty() && ePart.isEmpty()) {
+                        invalidRange = true;
+                    } else if (!sPart.isEmpty()) {
                         start = Long.parseLong(sPart);
                         if (!ePart.isEmpty()) end = Long.parseLong(ePart);
-                    } else if (!ePart.isEmpty()) {
-                        long suffix = Long.parseLong(ePart);
-                        start = Math.max(0L, fileLen - suffix);
-                    }
-                    if (start < 0 || start >= fileLen || start > end) {
-                        invalidRange = true;
                     } else {
-                        if (end >= fileLen) end = fileLen - 1L;
-                        partial = true;
+                        long suffix = Long.parseLong(ePart);
+                        if (suffix <= 0) invalidRange = true;
+                        else start = Math.max(0L, fileLen - suffix);
+                    }
+                    if (!invalidRange) {
+                        if (start < 0 || start >= fileLen || start > end) {
+                            invalidRange = true;
+                        } else {
+                            if (end >= fileLen) end = fileLen - 1L;
+                            partial = true;
+                        }
                     }
                 } catch (Exception ignored) {
                     invalidRange = true;
@@ -428,6 +499,11 @@ public final class LocalStreamProxy {
             sb.append("Content-Range: bytes ").append(start).append('-').append(end).append('/').append(fileLen).append("\r\n");
         }
         sb.append("Accept-Ranges: bytes\r\n");
+        sb.append("transferMode.dlna.org: Streaming\r\n");
+        sb.append("contentFeatures.dlna.org: ").append(DLNA_CONTENT_FEATURES).append("\r\n");
+        if (!cfg.captionUrl.isEmpty()) {
+            sb.append("CaptionInfo.sec: ").append(sanitizeHeaderValue(cfg.captionUrl)).append("\r\n");
+        }
         sb.append("Access-Control-Allow-Origin: *\r\n");
         sb.append("Access-Control-Expose-Headers: Content-Length, Content-Range\r\n");
         sb.append("Connection: close\r\n\r\n");
@@ -449,6 +525,55 @@ public final class LocalStreamProxy {
         out.flush();
     }
 
+    private static boolean isGenericContentType(String ct) {
+        if (ct == null || ct.trim().isEmpty()) return true;
+        String low = ct.toLowerCase(Locale.ROOT);
+        return low.startsWith("application/octet-stream")
+            || low.startsWith("binary/octet-stream")
+            || low.startsWith("text/plain");
+    }
+
+    private static long parseTotalFromContentRange(String cr) {
+        if (cr == null) return -1L;
+        int slash = cr.lastIndexOf('/');
+        if (slash < 0 || slash + 1 >= cr.length()) return -1L;
+        String tail = cr.substring(slash + 1).trim();
+        if ("*".equals(tail)) return -1L;
+        try { return Long.parseLong(tail); } catch (NumberFormatException e) { return -1L; }
+    }
+
+    public long probeContentLength(StreamConfig cfg) {
+        if (cfg == null || cfg.targetUrl == null || cfg.targetUrl.isEmpty()) return -1L;
+        if (cfg.targetUrl.startsWith("file://")) {
+            try {
+                File f = new File(URI.create(cfg.targetUrl));
+                return (f.exists() && f.isFile() && isFileUnderRoot(f, allowedLocalRoot)) ? f.length() : -1L;
+            } catch (Exception e) {
+                return -1L;
+            }
+        }
+        HttpURLConnection conn = null;
+        try {
+            Map<String, String> rangeOnly = new HashMap<>();
+            rangeOnly.put("range", "bytes=0-0");
+            conn = openWithRedirects(cfg.targetUrl, "GET", cfg, rangeOnly);
+            int code = conn.getResponseCode();
+            if (code == 206) {
+                long total = parseTotalFromContentRange(conn.getHeaderField("Content-Range"));
+                return total > 0 ? total : conn.getContentLengthLong();
+            }
+            if (code >= 200 && code < 300) {
+                return conn.getContentLengthLong();
+            }
+            return -1L;
+        } catch (Exception e) {
+            Log.w(TAG, "Probe failed for " + cfg.targetUrl + ": " + e.getMessage());
+            return -1L;
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+    }
+
     private void proxyUpstream(
         String method,
         String targetUrl,
@@ -462,17 +587,50 @@ public final class LocalStreamProxy {
             int code = conn.getResponseCode();
             String msg = conn.getResponseMessage();
             if (msg == null || msg.isEmpty()) msg = "OK";
+            String contentLength = conn.getHeaderField("Content-Length");
+            String contentRange = conn.getHeaderField("Content-Range");
+            String acceptRanges = conn.getHeaderField("Accept-Ranges");
             String contentType = conn.getContentType();
-            if (contentType == null || contentType.isEmpty()) {
+
+            // Many streaming CDNs reject HEAD (405/403/501), which causes Samsung Tizen DLNA
+            // to show "Unable to recognize this file". Fall back to GET Range: bytes=0-0.
+            if ("HEAD".equals(method) && code >= 400) {
+                conn.disconnect();
+                Map<String, String> probeHeaders = new HashMap<>(clientHeaders);
+                probeHeaders.put("range", "bytes=0-0");
+                conn = openWithRedirects(targetUrl, "GET", cfg, probeHeaders);
+                int probeCode = conn.getResponseCode();
+                if (probeCode >= 200 && probeCode < 300) {
+                    code = 200;
+                    msg = "OK";
+                    contentType = conn.getContentType();
+                    acceptRanges = "bytes";
+                    long total = parseTotalFromContentRange(conn.getHeaderField("Content-Range"));
+                    contentLength = total > 0 ? String.valueOf(total) : conn.getHeaderField("Content-Length");
+                    contentRange = null;
+                } else {
+                    code = probeCode;
+                    msg = conn.getResponseMessage();
+                    if (msg == null || msg.isEmpty()) msg = "Error";
+                }
+            }
+
+            boolean isSub = cfg.serveSubtitleAsSrt
+                || cfg.contentType.toLowerCase(Locale.ROOT).contains("vtt")
+                || cfg.contentType.toLowerCase(Locale.ROOT).contains("srt")
+                || targetUrl.toLowerCase(Locale.ROOT).contains(".srt")
+                || targetUrl.toLowerCase(Locale.ROOT).contains(".vtt")
+                || (contentType != null && (contentType.toLowerCase(Locale.ROOT).contains("vtt")
+                    || contentType.toLowerCase(Locale.ROOT).contains("subrip")));
+
+            if (!isSub && isGenericContentType(contentType)) {
+                contentType = !cfg.contentType.isEmpty() ? cfg.contentType : guessMimeType(targetUrl);
+            } else if (contentType == null || contentType.isEmpty()) {
                 contentType = guessMimeType(targetUrl);
             }
 
-            boolean isHls = isHlsPlaylist(targetUrl, contentType);
-            boolean isSub = cfg.contentType.toLowerCase(Locale.ROOT).contains("vtt")
-                || targetUrl.toLowerCase(Locale.ROOT).contains(".srt")
-                || targetUrl.toLowerCase(Locale.ROOT).contains(".vtt")
-                || contentType.toLowerCase(Locale.ROOT).contains("vtt")
-                || contentType.toLowerCase(Locale.ROOT).contains("subrip");
+            boolean isHls = !isSub && isHlsPlaylist(targetUrl, contentType);
+            Log.i(TAG, method + " " + (isSub ? "SUB" : (isHls ? "HLS" : "MEDIA")) + " -> HTTP " + code + " (" + contentType + ")");
 
             if ("GET".equals(method) && code >= 200 && code < 300 && (isHls || isSub)) {
                 byte[] bodyBytes = readAllBytes(conn.getInputStream(), 8 * 1024 * 1024);
@@ -483,16 +641,23 @@ public final class LocalStreamProxy {
                     rewritten = rewriteHlsPlaylist(text, conn.getURL().toString(), token);
                     outMime = "application/vnd.apple.mpegurl";
                 } else {
-                    rewritten = convertSrtToVtt(text);
+                    String vtt = convertSrtToVtt(text);
                     if (cfg.subtitleOffsetMs != 0) {
-                        rewritten = shiftVttTimestamps(rewritten, cfg.subtitleOffsetMs);
+                        vtt = shiftVttTimestamps(vtt, cfg.subtitleOffsetMs);
                     }
-                    outMime = "text/vtt; charset=utf-8";
+                    if (cfg.serveSubtitleAsSrt) {
+                        rewritten = convertVttToSrt(vtt);
+                        outMime = "text/srt; charset=utf-8";
+                    } else {
+                        rewritten = vtt;
+                        outMime = "text/vtt; charset=utf-8";
+                    }
                 }
                 byte[] outBytes = rewritten.getBytes(StandardCharsets.UTF_8);
                 String headers = "HTTP/1.1 200 OK\r\n"
                     + "Content-Type: " + outMime + "\r\n"
                     + "Content-Length: " + outBytes.length + "\r\n"
+                    + "transferMode.dlna.org: " + (isSub ? "Background" : "Streaming") + "\r\n"
                     + "Access-Control-Allow-Origin: *\r\n"
                     + "Access-Control-Expose-Headers: Content-Length, Content-Range\r\n"
                     + "Cache-Control: no-cache\r\n"
@@ -504,22 +669,26 @@ public final class LocalStreamProxy {
             }
 
             if (isSub) {
-                contentType = "text/vtt; charset=utf-8";
+                contentType = cfg.serveSubtitleAsSrt ? "text/srt; charset=utf-8" : "text/vtt; charset=utf-8";
             }
 
             StringBuilder sb = new StringBuilder();
             sb.append("HTTP/1.1 ").append(code).append(' ').append(sanitizeHeaderValue(msg)).append("\r\n");
             sb.append("Content-Type: ").append(sanitizeHeaderValue(contentType)).append("\r\n");
-            String contentLength = conn.getHeaderField("Content-Length");
-            if (contentLength != null && !(isSub && "HEAD".equals(method))) {
+            if (contentLength != null && !((isSub || isHls) && "HEAD".equals(method))) {
                 sb.append("Content-Length: ").append(sanitizeHeaderValue(contentLength)).append("\r\n");
             }
-            String contentRange = conn.getHeaderField("Content-Range");
             if (contentRange != null) {
                 sb.append("Content-Range: ").append(sanitizeHeaderValue(contentRange)).append("\r\n");
             }
-            String acceptRanges = conn.getHeaderField("Accept-Ranges");
             sb.append("Accept-Ranges: ").append(acceptRanges != null ? sanitizeHeaderValue(acceptRanges) : "bytes").append("\r\n");
+            sb.append("transferMode.dlna.org: ").append(isSub ? "Background" : "Streaming").append("\r\n");
+            if (!isSub) {
+                sb.append("contentFeatures.dlna.org: ").append(DLNA_CONTENT_FEATURES).append("\r\n");
+                if (!cfg.captionUrl.isEmpty()) {
+                    sb.append("CaptionInfo.sec: ").append(sanitizeHeaderValue(cfg.captionUrl)).append("\r\n");
+                }
+            }
             sb.append("Access-Control-Allow-Origin: *\r\n");
             sb.append("Access-Control-Expose-Headers: Content-Length, Content-Range\r\n");
             sb.append("Connection: close\r\n\r\n");
@@ -560,37 +729,53 @@ public final class LocalStreamProxy {
             }
             URL reqUrl = new URL(current);
             String reqHost = reqUrl.getHost();
-            HttpURLConnection conn = (HttpURLConnection) reqUrl.openConnection();
-            conn.setRequestMethod(method);
-            conn.setInstanceFollowRedirects(false);
-            conn.setConnectTimeout(CONNECT_TIMEOUT_MS);
-            conn.setReadTimeout(READ_TIMEOUT_MS);
-            conn.setRequestProperty("User-Agent", cfg.userAgent);
-            conn.setRequestProperty("Accept", "*/*");
-            if (!cfg.referer.isEmpty()) {
-                conn.setRequestProperty("Referer", cfg.referer);
-            }
-            if (!cfg.origin.isEmpty()) {
-                conn.setRequestProperty("Origin", cfg.origin);
-            }
-            if (!cfg.cookie.isEmpty() && (hostsShareDomain(reqHost, initialHost) || hostsShareDomain(reqHost, refererHost))) {
-                conn.setRequestProperty("Cookie", cfg.cookie);
-            }
-            String range = clientHeaders.get("range");
-            if (range != null && !range.isEmpty()) {
-                conn.setRequestProperty("Range", range);
-            }
-            int code = conn.getResponseCode();
-            if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
-                String location = conn.getHeaderField("Location");
-                conn.disconnect();
-                if (location == null || location.isEmpty()) {
-                    throw new IOException("Redirect without Location header");
+            // DNS-level SSRF guard: reject hosts resolving to loopback/private/link-local IPs
+            try {
+                for (InetAddress addr : InetAddress.getAllByName(reqHost)) {
+                    if (isBlockedAddress(addr)) {
+                        throw new IOException("Blocked private/loopback address for host: " + reqHost);
+                    }
                 }
-                current = resolveUrl(current, location);
-                continue;
+            } catch (IOException ioe) {
+                throw ioe;
+            } catch (Exception ignored) {
             }
-            return conn;
+            HttpURLConnection conn = (HttpURLConnection) reqUrl.openConnection();
+            try {
+                conn.setRequestMethod(method);
+                conn.setInstanceFollowRedirects(false);
+                conn.setConnectTimeout(CONNECT_TIMEOUT_MS);
+                conn.setReadTimeout(READ_TIMEOUT_MS);
+                conn.setRequestProperty("User-Agent", cfg.userAgent);
+                conn.setRequestProperty("Accept", "*/*");
+                if (!cfg.referer.isEmpty()) {
+                    conn.setRequestProperty("Referer", cfg.referer);
+                }
+                if (!cfg.origin.isEmpty()) {
+                    conn.setRequestProperty("Origin", cfg.origin);
+                }
+                if (!cfg.cookie.isEmpty() && (hostsShareDomain(reqHost, initialHost) || hostsShareDomain(reqHost, refererHost))) {
+                    conn.setRequestProperty("Cookie", cfg.cookie);
+                }
+                String range = clientHeaders.get("range");
+                if (range != null && !range.isEmpty()) {
+                    conn.setRequestProperty("Range", range);
+                }
+                int code = conn.getResponseCode();
+                if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+                    String location = conn.getHeaderField("Location");
+                    conn.disconnect();
+                    if (location == null || location.isEmpty()) {
+                        throw new IOException("Redirect without Location header");
+                    }
+                    current = resolveUrl(current, location);
+                    continue;
+                }
+                return conn;
+            } catch (IOException e) {
+                conn.disconnect();
+                throw e;
+            }
         }
         throw new IOException("Too many redirects");
     }
@@ -638,6 +823,50 @@ public final class LocalStreamProxy {
             return clean;
         }
         return "WEBVTT\n\n" + SRT_TIME.matcher(clean).replaceAll("$1.$2");
+    }
+
+    static String convertVttToSrt(String vtt) {
+        if (vtt == null) return "";
+        String clean = vtt.replace("\uFEFF", "").replace("\r\n", "\n").replace('\r', '\n');
+        String[] blocks = clean.split("\n[ \\t]*\n+");
+        StringBuilder out = new StringBuilder(clean.length());
+        int cueNum = 1;
+        for (String block : blocks) {
+            String trimmed = block.trim();
+            if (trimmed.isEmpty() || trimmed.startsWith("WEBVTT") || trimmed.startsWith("NOTE")) continue;
+            String[] lines = trimmed.split("\n");
+            int timeIdx = -1;
+            for (int i = 0; i < lines.length; i++) {
+                if (lines[i].contains("-->")) { timeIdx = i; break; }
+            }
+            if (timeIdx < 0) continue;
+            String timeLine = lines[timeIdx].trim();
+            // Ensure HH:MM:SS,mmm format for Samsung DLNA SRT parser
+            Matcher m = VTT_CUE_TIME.matcher(timeLine);
+            if (m.find()) {
+                long s = parseVttMs(m.group(1), m.group(2), m.group(3), m.group(4));
+                long e = parseVttMs(m.group(6), m.group(7), m.group(8), m.group(9));
+                timeLine = formatSrtMs(s) + " --> " + formatSrtMs(e);
+            } else {
+                timeLine = timeLine.replace('.', ',');
+            }
+            out.append(cueNum++).append("\r\n").append(timeLine).append("\r\n");
+            for (int j = timeIdx + 1; j < lines.length; j++) {
+                String txt = lines[j].replaceAll("<[^>]+>", "").trim();
+                if (!txt.isEmpty()) out.append(txt).append("\r\n");
+            }
+            out.append("\r\n");
+        }
+        return out.toString();
+    }
+
+    private static String formatSrtMs(long totalMs) {
+        long ms = totalMs % 1000L;
+        long totalSec = totalMs / 1000L;
+        long s = totalSec % 60L;
+        long m = (totalSec / 60L) % 60L;
+        long h = totalSec / 3600L;
+        return String.format(Locale.US, "%02d:%02d:%02d,%03d", h, m, s, ms);
     }
 
     static String shiftVttTimestamps(String vtt, int offsetMs) {

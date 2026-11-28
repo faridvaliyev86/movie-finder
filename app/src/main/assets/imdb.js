@@ -298,7 +298,7 @@
       params.set('sort_by', 'download_count');
     } else if (!filters.query) {
       params.set('sort_by', 'download_count');
-      if (!filters.minRating || Number(filters.minRating) < 7) {
+      if (!filters.minRating) {
         params.set('minimum_rating', '7');
       }
     } else {
@@ -659,6 +659,7 @@
       .toLowerCase()
       .normalize('NFD')
       .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[’'`"«»]/g, '')
       .replace(/[^a-z0-9\u0400-\u04ff]+/g, ' ')
       .trim();
 
@@ -816,6 +817,7 @@
       .toLowerCase()
       .normalize('NFD')
       .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[’'`"«»]/g, '')
       .replace(/[^a-z0-9\u0400-\u04ff]+/g, ' ')
       .trim();
 

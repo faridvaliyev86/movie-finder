@@ -339,12 +339,15 @@ public final class PhonePlaybackService extends Service {
     }
 
     private void maybeFetchPoster(String url) {
-        if (url == null || url.isEmpty() || !url.startsWith("http") || url.equals(currentPosterUrl)) return;
-        currentPosterUrl = url;
+        String clean = url == null ? "" : url.trim();
+        if (clean.equals(currentPosterUrl)) return;
+        currentPosterUrl = clean;
+        currentPosterBitmap = null;
+        if (clean.isEmpty() || !clean.startsWith("http")) return;
         artExecutor.execute(() -> {
             HttpURLConnection conn = null;
             try {
-                conn = (HttpURLConnection) new URL(url).openConnection();
+                conn = (HttpURLConnection) new URL(clean).openConnection();
                 conn.setConnectTimeout(6000);
                 conn.setReadTimeout(8000);
                 conn.setInstanceFollowRedirects(true);
@@ -352,7 +355,7 @@ public final class PhonePlaybackService extends Service {
                     Bitmap bmp = decodeScaledBitmap(conn.getInputStream(), 512);
                     if (bmp != null) {
                         mainHandler.post(() -> {
-                            if (activeService == this && url.equals(currentPosterUrl)) {
+                            if (activeService == this && clean.equals(currentPosterUrl)) {
                                 currentPosterBitmap = bmp;
                                 updateSessionMetadataAndState();
                                 NotificationManager nm = getSystemService(NotificationManager.class);

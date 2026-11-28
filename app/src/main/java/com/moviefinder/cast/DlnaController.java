@@ -184,6 +184,7 @@ public final class DlnaController {
     }
 
     public void disconnect() {
+        castGen.incrementAndGet();
         DlnaDevice dev = activeDevice;
         activeDevice = null;
         stopPolling();
@@ -217,10 +218,12 @@ public final class DlnaController {
             listener.onCastEvent("error", "No DLNA TV connected.");
             return;
         }
+        final int myGen = castGen.incrementAndGet();
         workers.execute(() -> {
             try {
-                // Prefer direct MP4 on DLNA TVs (higher compatibility + Range seeking),
-                // falling back automatically to HLS if the TV rejects MP4.
+                if (castGen.get() != myGen || activeDevice != dev) return;
+                // Prefer direct MP4 on DLNA TVs (Samsung Tizen DLNA requires MP4 over UPnP AVTransport),
+                // falling back to HLS if no MP4 URL exists.
                 List<String> candidates = new ArrayList<>();
                 String preferred = pickPreferredDlnaUrl(req.url, req.mp4Url);
                 if (!preferred.isEmpty()) candidates.add(preferred);
@@ -228,7 +231,7 @@ public final class DlnaController {
                     candidates.add(req.url);
                 }
 
-                // Register active subtitle if selected
+                // Register active subtitle as .srt for Samsung Tizen DLNA (sec:CaptionInfoEx + CaptionInfo.sec)
                 String subtitleUrl = "";
                 if (req.activeSubtitleIndex >= 0 && req.subtitlesJson != null && !req.subtitlesJson.isEmpty()) {
                     try {
@@ -242,9 +245,9 @@ public final class DlnaController {
                                 boolean externalSub = rawSub.contains("strem.io");
                                 LocalStreamProxy.StreamConfig subCfg = new LocalStreamProxy.StreamConfig(
                                     rawSub, externalSub ? "" : req.referer, req.userAgent,
-                                    externalSub ? "" : req.cookie, "text/vtt", req.subtitleOffsetMs
+                                    externalSub ? "" : req.cookie, "text/srt", req.subtitleOffsetMs, "", true
                                 );
-                                subtitleUrl = LocalStreamProxy.getInstance().registerStream(subCfg, ".vtt");
+                                subtitleUrl = LocalStreamProxy.getInstance().registerStream(subCfg, ".srt");
                             } else {
                                 subtitleUrl = rawSub;
                             }
@@ -264,28 +267,37 @@ public final class DlnaController {
                 Exception lastErr = null;
                 boolean loaded = false;
                 for (int i = 0; i < candidates.size(); i++) {
+                    if (castGen.get() != myGen || activeDevice != dev) return;
                     String rawTarget = candidates.get(i);
-                    String mime = rawTarget.toLowerCase(Locale.ROOT).contains(".m3u8")
-                        ? "application/x-mpegurl"
-                        : (rawTarget.toLowerCase(Locale.ROOT).contains(".mp4")
-                            ? "video/mp4"
-                            : ((req.contentType != null && !req.contentType.isEmpty()) ? req.contentType : "video/mp4"));
+                    boolean isHlsTarget = rawTarget.toLowerCase(Locale.ROOT).contains(".m3u8");
+                    String mime = isHlsTarget ? "application/vnd.apple.mpegurl" : "video/mp4";
                     try {
                         String streamUrlToCast = rawTarget;
+                        long mediaSize = -1L;
                         if (req.useProxy) {
                             StreamProxyService.start(context, req.title);
                             LocalStreamProxy proxy = LocalStreamProxy.getInstance();
                             proxy.start();
                             LocalStreamProxy.StreamConfig cfg = new LocalStreamProxy.StreamConfig(
-                                rawTarget, req.referer, req.userAgent, req.cookie, mime
+                                rawTarget, req.referer, req.userAgent, req.cookie, mime, 0, subtitleUrl, false
                             );
-                            streamUrlToCast = proxy.registerStream(cfg, mime.contains("mpegurl") ? ".m3u8" : ".mp4");
+                            if (!isHlsTarget) {
+                                mediaSize = proxy.probeContentLength(cfg);
+                                Log.i(TAG, "DLNA MP4 probe size=" + mediaSize + " for " + rawTarget);
+                            }
+                            streamUrlToCast = proxy.registerStream(cfg, isHlsTarget ? ".m3u8" : ".mp4");
                         }
 
-                        String didl = buildDidlLite(lastTitle, streamUrlToCast, mime, subtitleUrl);
+                        // Reset TV transport cleanly before loading new URI (helps Samsung Tizen)
+                        try {
+                            soapCall(dev.avTransportControlUrl, AV_TRANSPORT_TYPE, "Stop", "<InstanceID>0</InstanceID>");
+                        } catch (Exception ignored) {}
+
+                        String didl = buildDidlLite(lastTitle, streamUrlToCast, mime, subtitleUrl, mediaSize);
                         String setUriArgs = "<InstanceID>0</InstanceID>"
                             + "<CurrentURI>" + xmlEscape(streamUrlToCast) + "</CurrentURI>"
                             + "<CurrentURIMetaData>" + xmlEscape(didl) + "</CurrentURIMetaData>";
+                        Log.i(TAG, "DLNA SetAVTransportURI -> " + streamUrlToCast + " mime=" + mime + " size=" + mediaSize);
                         soapCall(dev.avTransportControlUrl, AV_TRANSPORT_TYPE, "SetAVTransportURI", setUriArgs);
 
                         String playArgs = "<InstanceID>0</InstanceID><Speed>1</Speed>";
@@ -295,21 +307,21 @@ public final class DlnaController {
                     } catch (Exception attemptErr) {
                         lastErr = attemptErr;
                         if (i + 1 < candidates.size()) {
-                            Log.w(TAG, "DLNA MP4 attempt failed, falling back to HLS: " + attemptErr.getMessage());
+                            Log.w(TAG, "DLNA attempt " + i + " failed, trying next: " + attemptErr.getMessage());
                         }
                     }
                 }
                 if (!loaded) {
                     throw lastErr != null ? lastErr : new Exception("No playable stream URL");
                 }
+                if (castGen.get() != myGen || activeDevice != dev) return;
 
-                int myGen = castGen.incrementAndGet();
                 playerState = "PLAYING";
                 listener.onCastEvent("casting", "Playing on " + dev.friendlyName);
                 emitState();
 
                 if (req.resumeSec > 5.0) {
-                    Thread.sleep(1200L);
+                    Thread.sleep(1500L);
                     if (castGen.get() == myGen && activeDevice == dev) {
                         seekTo(req.resumeSec);
                     }
@@ -341,6 +353,7 @@ public final class DlnaController {
     }
 
     public void stopPlayback() {
+        castGen.incrementAndGet();
         DlnaDevice dev = activeDevice;
         if (dev == null) return;
         workers.execute(() -> {
@@ -571,19 +584,28 @@ public final class DlnaController {
     }
 
     static String buildDidlLite(String title, String url, String mime, String subtitleUrl) {
-        String proto = "http-get:*:" + mime + ":DLNA.ORG_OP=01;DLNA.ORG_FLAGS=01700000000000000000000000000000";
+        return buildDidlLite(title, url, mime, subtitleUrl, -1L);
+    }
+
+    static String buildDidlLite(String title, String url, String mime, String subtitleUrl, long sizeBytes) {
+        String proto = "http-get:*:" + mime + ":DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000";
         StringBuilder sb = new StringBuilder();
         sb.append("<DIDL-Lite xmlns=\"urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/\" ")
           .append("xmlns:dc=\"http://purl.org/dc/elements/1.1/\" ")
           .append("xmlns:upnp=\"urn:schemas-upnp-org:metadata-1-0/upnp/\" ")
+          .append("xmlns:dlna=\"urn:schemas-dlna-org:metadata-1-0/\" ")
           .append("xmlns:sec=\"http://www.sec.co.kr/\">")
           .append("<item id=\"0\" parentID=\"-1\" restricted=\"1\">")
           .append("<dc:title>").append(xmlEscape(title)).append("</dc:title>")
-          .append("<upnp:class>object.item.videoItem.movie</upnp:class>")
-          .append("<res protocolInfo=\"").append(xmlEscape(proto)).append("\">").append(xmlEscape(url)).append("</res>");
+          .append("<upnp:class>object.item.videoItem</upnp:class>")
+          .append("<res protocolInfo=\"").append(xmlEscape(proto)).append("\"");
+        if (sizeBytes > 0) {
+            sb.append(" size=\"").append(sizeBytes).append("\"");
+        }
+        sb.append(">").append(xmlEscape(url)).append("</res>");
         if (subtitleUrl != null && !subtitleUrl.isEmpty()) {
-            sb.append("<sec:CaptionInfoEx sec:type=\"vtt\">").append(xmlEscape(subtitleUrl)).append("</sec:CaptionInfoEx>");
-            sb.append("<res protocolInfo=\"http-get:*:text/vtt:*\">").append(xmlEscape(subtitleUrl)).append("</res>");
+            String subType = subtitleUrl.toLowerCase(Locale.ROOT).contains(".vtt") ? "vtt" : "srt";
+            sb.append("<sec:CaptionInfoEx sec:type=\"").append(subType).append("\">").append(xmlEscape(subtitleUrl)).append("</sec:CaptionInfoEx>");
         }
         sb.append("</item></DIDL-Lite>");
         return sb.toString();
@@ -646,7 +668,12 @@ public final class DlnaController {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         byte[] buf = new byte[8192];
         int n;
-        while ((n = in.read(buf)) != -1) out.write(buf, 0, n);
+        int total = 0;
+        while ((n = in.read(buf)) != -1) {
+            total += n;
+            if (total > 2 * 1024 * 1024) break;
+            out.write(buf, 0, n);
+        }
         in.close();
         return out.toString(StandardCharsets.UTF_8.name());
     }

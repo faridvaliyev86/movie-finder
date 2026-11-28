@@ -626,12 +626,20 @@
     importFromLinkedMarkdown(true);
   };
 
-  function savePersonalRating(key, score, note, metaItem) {
+  function savePersonalRating(key, score, note, metaItem, skipMdSync) {
     if (!key) return;
     const map = Object.assign({}, loadRatingsMap());
     const existingHit = (!map[key] && metaItem && mdSync) ? mdSync.findRatingForItem(metaItem, map, getRatingTitleIndex()) : null;
     const targetKey = existingHit ? existingHit.key : key;
     if (!score || score <= 0) {
+      if (targetKey !== key) {
+        const wMap = Object.assign({}, loadWatchedMap());
+        if (wMap[targetKey]) {
+          wMap[key] = Math.max(Number(wMap[key]) || 0, Number(wMap[targetKey]) || 0);
+          delete wMap[targetKey];
+          localStorage.setItem(WATCHED_KEY, JSON.stringify(wMap));
+        }
+      }
       delete map[targetKey];
       delete map[key];
     } else {
@@ -666,7 +674,7 @@
     localStorage.setItem(RATINGS_KEY, JSON.stringify(map));
     invalidateLibraryCaches();
     loadPersonalizedRecommendations();
-    if (metaItem && settings.mdSyncEnabled) {
+    if (!skipMdSync && metaItem && settings.mdSyncEnabled) {
       syncSingleRatingToMarkdown(metaItem, score);
     }
   }
@@ -732,6 +740,8 @@
         showToast(t('toastRated', { s }));
         renderMovieHeader();
         if (displayedItems.length > 0) renderMovieCards(displayedItems);
+        renderHomeRails();
+        if (lastSearchItems.length > 0) renderSearchGrid(lastSearchItems);
       });
       grid.appendChild(btn);
     }
@@ -755,7 +765,7 @@
         t('notePromptPlaceholder'),
         existing.note || '',
         (nextNote) => {
-          savePersonalRating(key, existing.score, nextNote, currentMovie);
+          savePersonalRating(key, existing.score, nextNote, currentMovie, true);
           showToast(t('toastNoteSaved'));
           renderMovieHeader();
           if (displayedItems.length > 0) renderMovieCards(displayedItems);
@@ -775,6 +785,8 @@
         showToast(t('toastRatingCleared'));
         renderMovieHeader();
         if (displayedItems.length > 0) renderMovieCards(displayedItems);
+        renderHomeRails();
+        if (lastSearchItems.length > 0) renderSearchGrid(lastSearchItems);
       });
       actions.appendChild(clearBtn);
     }
@@ -1285,17 +1297,24 @@
     lastCastState = state;
     if (wasConnected && !state.connected) {
       clearRemoteSleep();
+      cancelTvAutoNext();
     }
     renderCastState(state);
+    const streamMatchesCurrent = Boolean(
+      currentMovie
+      && state.streamUrl
+      && Array.isArray(currentMovie.streams)
+      && currentMovie.streams.some(s => s && (s.url === state.streamUrl || s.mp4Url === state.streamUrl))
+    );
     if (state.connected && state.streamUrl && state.positionSec > 5) {
       const now = Date.now();
       if (now - lastSavedPosTick > 5000) {
         lastSavedPosTick = now;
-        const mKey = getCurrentMediaKey() || state.streamUrl;
+        const mKey = (streamMatchesCurrent ? getCurrentMediaKey() : '') || state.streamUrl;
         if (native && native.saveProgress) native.saveProgress(mKey, state.positionSec, state.durationSec);
         updateContinuePosition(state.streamUrl, mKey, state.positionSec, state.durationSec);
       }
-      if (state.durationSec > 60 && state.positionSec >= state.durationSec * 0.90 && currentMovie) {
+      if (state.durationSec > 60 && state.positionSec >= state.durationSec * 0.90 && streamMatchesCurrent) {
         const wKey = getEpisodeWatchedKey(currentMovie, currentMovie.selectedSeason, currentMovie.selectedEpisode);
         if (!isKeyWatched(wKey)) {
           setKeyWatched(wKey, true);
@@ -1306,11 +1325,12 @@
     if (state.connected && state.playerState === 'PLAYING') {
       cancelTvAutoNext();
     }
-    if (state.connected && state.idleReason === 'FINISHED' && currentMovie) {
+    if (state.connected && state.idleReason === 'FINISHED' && streamMatchesCurrent) {
       const epKey = getEpisodeWatchedKey(currentMovie, currentMovie.selectedSeason, currentMovie.selectedEpisode);
       if (!isKeyWatched(epKey)) {
         setKeyWatched(epKey, true);
         renderMovieHeader();
+        renderRichEpisodesList();
       }
       if (settings.autoNext && currentMovie.isSeries && hasNextEpisode()) {
         startTvAutoNextCountdown(epKey);
@@ -1794,6 +1814,15 @@
                 ? (base + '#S' + histMatch.season + 'E' + histMatch.episode)
                 : base;
             }
+          } else if (Array.isArray(cachedDownloads)) {
+            const dlMatch = cachedDownloads.find(d => d && (d.mediaKey === payload.mediaKey || d.pageUrl === payload.mediaKey));
+            if (dlMatch) {
+              const base = dlMatch.imdbId ? dlMatch.imdbId.toLowerCase() : (dlMatch.pageUrl || '');
+              const epMatch = String(dlMatch.mediaKey || '').match(/#S(\d+)E(\d+)$/i);
+              if (base) {
+                markedKey = epMatch ? (base + '#S' + epMatch[1] + 'E' + epMatch[2]) : base;
+              }
+            }
           }
         }
         if (!markedKey && currentMovie && (!payload.mediaKey || payload.mediaKey === getCurrentMediaKey())) {
@@ -1801,11 +1830,16 @@
         }
         if (markedKey) {
           setKeyWatched(markedKey, true);
-          if (currentMovie) renderMovieHeader();
-          if (displayedItems.length > 0 && activeTab === 'find') renderMovieCards(displayedItems);
+          if (currentMovie) {
+            renderMovieHeader();
+            renderRichEpisodesList();
+          }
+          if (displayedItems.length > 0) renderMovieCards(displayedItems);
+          renderHomeRails();
+          renderForYouRail();
         }
       }
-      if (currentMovie) {
+      if (currentMovie && (!payload.mediaKey || payload.mediaKey === getCurrentMediaKey())) {
         if (payload.addedSubJson) {
           try {
             const added = JSON.parse(payload.addedSubJson);
@@ -2302,6 +2336,7 @@
     const list = loadContinueList().slice(0, 10);
     els.continueList.textContent = '';
     els.continueSection.hidden = !isDefaultHomeView() || list.length === 0;
+    if (els.continueSection.hidden) return;
     let progressMap = {};
     if (native && native.getAllSavedProgressJson) {
       try { progressMap = JSON.parse(native.getAllSavedProgressJson() || '{}'); } catch (_) {}
@@ -2750,13 +2785,13 @@
       renderRichEpisodesList();
       const needRestoreSelection = Boolean(item.savedTranslatorId || item.savedSeason || item.savedEpisode || switchedByPrefAudio);
       if ((currentMovie.streams.length === 0 || needRestoreSelection) && currentMovie.id && currentMovie.selectedTranslatorId) {
-        await refreshStreamsForSelection(item.autoPlay ? (lastCastState.connected ? 'recast' : 'phoneResume') : null, item.resumeSec || 0);
+        await refreshStreamsForSelection(item.autoPlay ? (lastCastState.connected ? 'castResume' : 'phoneResume') : null, item.resumeSec || 0);
       } else {
         const probeOutcome = await verifyStreamsNotStubs(currentMovie, new Set());
         if (currentMovie !== movieRef) return;
         if (probeOutcome === 'retryTranslator') {
           await refreshStreamsForSelection(
-            item.autoPlay ? (lastCastState.connected ? 'recast' : 'phoneResume') : null,
+            item.autoPlay ? (lastCastState.connected ? 'castResume' : 'phoneResume') : null,
             item.resumeSec || 0,
             new Set([String(activeTrans ? activeTrans.id : '')])
           );
@@ -3298,7 +3333,7 @@
     return pool[0];
   }
 
-  async function verifyStreamsNotStubs(movieRef, triedTranslators) {
+  async function verifyStreamsNotStubs(movieRef, triedTranslators, expectedSeq) {
     if (!movieRef || !movieRef.streams.length || !native || !native.probeStreamDurations) return 'ok';
     const probeUrls = movieRef.streams.slice(0, 6).map(s => s.hlsUrl || s.url);
     els.detailStatus.hidden = false;
@@ -3306,11 +3341,12 @@
     let durations = [];
     try {
       const raw = await callNativeAsync(id => native.probeStreamDurations(id, JSON.stringify(probeUrls), movieRef.url || ''));
-      if (currentMovie !== movieRef) return 'aborted';
+      if (currentMovie !== movieRef || (expectedSeq && expectedSeq !== streamReqSeq)) return 'aborted';
       durations = JSON.parse(raw || '[]');
     } catch (_) {
       return 'ok';
     }
+    if (currentMovie !== movieRef || (expectedSeq && expectedSeq !== streamReqSeq)) return 'aborted';
     const res = catalog.applyDurationProbe(movieRef.streams, durations);
     movieRef.streams = res.streams;
     movieRef.selectedQualityIndex = imdb.matchPreferredQuality(movieRef.streams, settings.prefQuality);
@@ -3348,6 +3384,8 @@
     if (!movieRef.id || !tr) return;
     const tried = triedTranslators instanceof Set ? triedTranslators : new Set();
     const mySeq = ++streamReqSeq;
+    const prevQuality = movieRef.streams[movieRef.selectedQualityIndex]?.quality || '';
+    movieRef.streams = [];
     movieRef.isLoadingStreams = true;
 
     els.detailStatus.hidden = false;
@@ -3355,6 +3393,7 @@
       ? t('tryingTranslator', { name: tr.name })
       : t('loadingStreams');
     els.detailPlayBtn.disabled = true;
+    els.detailDownloadBtn.disabled = true;
     els.detailPlayLabel.textContent = t('loadingStream');
 
     try {
@@ -3385,7 +3424,6 @@
         if (keep) movieRef.selectedEpisode = keep.episode;
       }
 
-      const prevQuality = movieRef.streams[movieRef.selectedQualityIndex]?.quality || '';
       movieRef.streams = catalog.parseStreamsString(res.rawStreams || '');
       movieRef.subtitles = catalog.parseSubtitlesString(res.rawSubtitles || '');
       if (tried.size === 0) movieRef.stubNotice = '';
@@ -3398,7 +3436,7 @@
         movieRef.selectedSubtitleIndex = imdb.matchPreferredSubtitle(movieRef.subtitles, settings.prefSub);
       }
 
-      const probeOutcome = await verifyStreamsNotStubs(movieRef, tried);
+      const probeOutcome = await verifyStreamsNotStubs(movieRef, tried, mySeq);
       if (currentMovie !== movieRef || mySeq !== streamReqSeq) return;
       if (probeOutcome === 'retryTranslator') {
         tried.add(String(tr.id));
@@ -3425,6 +3463,8 @@
       if (probeOutcome !== 'allStubs') {
         if (afterMode === 'recast' && movieRef.streams.length > 0) {
           castCurrentMovie(lastCastState.positionSec || 0);
+        } else if (afterMode === 'castResume' && movieRef.streams.length > 0) {
+          castCurrentMovie(typeof resumeAtSec === 'number' ? resumeAtSec : undefined);
         } else if (afterMode === 'castFresh' && movieRef.streams.length > 0) {
           castCurrentMovie(0);
         } else if (afterMode === 'phoneFresh' && movieRef.streams.length > 0) {
@@ -3443,7 +3483,9 @@
     } finally {
       if (currentMovie === movieRef && mySeq === streamReqSeq) {
         movieRef.isLoadingStreams = false;
-        els.detailPlayBtn.disabled = !(currentMovie && currentMovie.streams.length > 0);
+        const hasStreams = Boolean(currentMovie && currentMovie.streams.length > 0);
+        els.detailPlayBtn.disabled = !hasStreams;
+        els.detailDownloadBtn.disabled = !hasStreams;
       }
     }
   }
@@ -3902,6 +3944,7 @@
     const nextIdx = curIdx + delta;
     if (nextIdx < 0 || nextIdx >= eps.length) return;
     currentMovie.selectedEpisode = eps[nextIdx].episode;
+    renderMovieHeader();
     showToast(t('toastLoadingTitle', { title: eps[nextIdx].name }));
     refreshStreamsForSelection(target === 'phone' ? 'phoneFresh' : 'castFresh');
   }
@@ -4093,10 +4136,6 @@
       els.homeHideWatchedIconBtn.setAttribute('aria-label', label);
       els.homeHideWatchedIconBtn.setAttribute('title', label);
     }
-    if (els.hideWatchedBtn) {
-      els.hideWatchedBtn.hidden = queryState.scope === 'watchlist';
-      els.hideWatchedBtn.setAttribute('aria-pressed', String(active));
-    }
     if (els.searchHideWatchedBtn) {
       els.searchHideWatchedBtn.setAttribute('aria-pressed', String(active));
     }
@@ -4112,6 +4151,13 @@
     showToast(next ? t('toastHideWatchedOn') : t('toastHideWatchedOff'));
     if (displayedItems.length > 0 && queryState.scope !== 'watchlist') {
       renderMovieCards(displayedItems);
+      if (next && !queryState.query && queryState.scope !== 'collection' && !els.loadMoreBtn.hidden && queryState.page < 3) {
+        const visCount = displayedItems.filter(x => !isItemWatched(x)).length;
+        if (visCount < 12) {
+          queryState.page += 1;
+          runImdbQuery(true);
+        }
+      }
     }
     renderHomeRails();
     renderForYouRail();
@@ -4436,7 +4482,7 @@
           }
         }
         displayedItems = baseItems;
-        els.resultCount.textContent = t(displayedItems.length === 1 ? 'titleSingular' : 'titlePlural', { n: displayedItems.length });
+        els.resultCount.textContent = formatTitleCount(displayedItems.length);
         if (displayedItems.length === 0) {
           els.searchSummary.hidden = false;
           els.searchSummary.textContent = emptyMsg;
@@ -4457,7 +4503,7 @@
           : recs;
         displayedItems = filtered;
         if (displayedItems.length === 0) {
-          els.resultCount.textContent = t('titlePlural', { n: 0 });
+          els.resultCount.textContent = formatTitleCount(0);
           els.searchSummary.hidden = false;
           els.searchSummary.textContent = recs.length === 0 ? t('forYouEmpty') : t('noMatchesInList');
           renderFallbackEmpty(recs.length === 0 ? t('forYouEmpty') : t('clearFiltersHint'), '');
@@ -4476,7 +4522,7 @@
           filtered = filtered.slice().sort((a, b) => a.rating - b.rating);
         }
         displayedItems = filtered;
-        els.resultCount.textContent = t(displayedItems.length === 1 ? 'titleSingular' : 'titlePlural', { n: displayedItems.length });
+        els.resultCount.textContent = formatTitleCount(displayedItems.length);
         if (displayedItems.length === 0) {
           els.searchSummary.hidden = false;
           els.searchSummary.textContent = t('noMatchesInList');
@@ -4504,7 +4550,7 @@
           posterUrl: it.posterUrl,
           fallbackPoster: it.posterUrl
         }));
-        els.resultCount.textContent = t(displayedItems.length === 1 ? 'titleSingular' : 'titlePlural', { n: displayedItems.length });
+        els.resultCount.textContent = formatTitleCount(displayedItems.length);
         if (displayedItems.length === 0) {
           els.searchSummary.hidden = false;
           els.searchSummary.textContent = t('noTitlesMatched');
@@ -4526,12 +4572,10 @@
         }
       }
 
-      // Always pull Cinemeta for Series, Search, specific recent years (2025/2026), or if YTS returned few matches
+      // Always pull Cinemeta for Series, Search, any Year/Decade/Classics filter, or if YTS returned few matches
       const needCinemeta = queryState.type === 'series'
         || Boolean(queryState.query)
-        || queryState.year === 'recent2'
-        || queryState.year === '2026'
-        || queryState.year === '2025'
+        || Boolean(queryState.year)
         || rawItems.length < 16;
 
       if (needCinemeta) {
@@ -4540,8 +4584,8 @@
         // Fetch 2 non-overlapping 50-item chunks for Series when filtering by rating/decade
         if (isTwoPageSeries && urls.length > 0) {
           const nextSkip = ((queryState.page - 1) * 2 + 1) * 50;
-          const baseFirst = urls[0].replace(/\/skip=\d+/, '').replace(/\.json$/, '');
-          urls.push(baseFirst + '/skip=' + nextSkip + '.json');
+          const extraUrls = urls.map(u => u.replace(/\/skip=\d+/, '').replace(/\.json$/, '') + '/skip=' + nextSkip + '.json');
+          urls.push(...extraUrls);
         }
         const results = await Promise.all(urls.map(fetchJsonSafe));
         if (seq !== querySeq) return;
@@ -4607,7 +4651,7 @@
       }
       els.searchSummary.hidden = false;
       els.searchSummary.textContent = t('couldNotLoadCatalog', { err: err.message });
-      renderFallbackEmpty(t('checkConnectionHint'), '');
+      renderFallbackEmpty(t('checkConnectionHint'), '', null, () => runImdbQuery(false));
     } finally {
       if (seq === querySeq) {
         els.loadMoreBtn.disabled = false;
@@ -4657,13 +4701,18 @@
           ...imdb.buildCinemetaUrls(searchState).map(fetchJsonSafe)
         ]);
         if (seq !== searchSeq) return;
+        let anyNetworkOk = ytsData !== null;
         if (ytsData && ytsData.data && Array.isArray(ytsData.data.movies)) {
           for (const m of ytsData.data.movies) rawItems.push(imdb.normalizeYtsMovie(m));
         }
         for (const res of cineResults) {
+          if (res !== null) anyNetworkOk = true;
           if (res && Array.isArray(res.metas)) {
             for (const m of res.metas) rawItems.push(imdb.normalizeCinemetaItem(m, m.type || 'movie'));
           }
+        }
+        if (!anyNetworkOk) {
+          throw new Error(t('toastConnectionError'));
         }
         items = imdb.applyFiltersAndSort(rawItems, searchState);
       }
@@ -4671,7 +4720,7 @@
       if (seq !== searchSeq) return;
       if (items.length === 0) {
         lastSearchItems = [];
-        els.searchResultCount.textContent = t('titlePlural', { n: 0 });
+        els.searchResultCount.textContent = formatTitleCount(0);
         els.searchStatusMsg.hidden = false;
         els.searchStatusMsg.textContent = t('noMatchesFor', { q: query });
         renderFallbackEmpty(t('tryAnotherSpelling'), catalog.buildSearchUrl(settings.mirror, query), els.searchResults);
@@ -4682,11 +4731,11 @@
       if (seq !== searchSeq) return;
       els.searchStatusMsg.hidden = false;
       els.searchStatusMsg.textContent = t('searchFailedMsg', { err: err.message });
-      renderFallbackEmpty(t('checkConnectionHint'), '', els.searchResults);
+      renderFallbackEmpty(t('checkConnectionHint'), '', els.searchResults, () => runSearch(query, false));
     }
   }
 
-  function renderFallbackEmpty(message, webUrl, container) {
+  function renderFallbackEmpty(message, webUrl, container, onRetry) {
     const target = container || els.results;
     target.textContent = '';
     const box = document.createElement('div');
@@ -4694,6 +4743,14 @@
     const p = document.createElement('div');
     p.textContent = message;
     box.appendChild(p);
+    if (typeof onRetry === 'function') {
+      const retryBtn = document.createElement('button');
+      retryBtn.type = 'button';
+      retryBtn.className = 'nf-btn nf-btn--sm nf-btn--white';
+      retryBtn.textContent = t('retryBtn');
+      retryBtn.addEventListener('click', () => onRetry());
+      box.appendChild(retryBtn);
+    }
     if (webUrl) {
       const btn = document.createElement('button');
       btn.type = 'button';
@@ -4958,7 +5015,7 @@
       els.volumeSlider.value = volPct;
       setSliderFill(els.volumeSlider);
     }
-    els.volumePct.textContent = state.muted ? 'Mute' : (volPct + '%');
+    els.volumePct.textContent = state.muted ? t('muteLabel') : (volPct + '%');
 
     if (activeMedia) {
       els.miniTitle.textContent = state.title;
@@ -5005,6 +5062,7 @@
         currentMovie.selectedSeason = val;
         const eps = getEpisodesForSeason(val);
         currentMovie.selectedEpisode = eps[0] ? eps[0].episode : '1';
+        renderMovieHeader();
         refreshStreamsForSelection(null);
       }
     );
@@ -5022,6 +5080,7 @@
       currentMovie.selectedEpisode,
       (val) => {
         currentMovie.selectedEpisode = val;
+        renderMovieHeader();
         if (castImmediately) showToast(t('toastLoadingEpTv'));
         refreshStreamsForSelection(castImmediately ? 'castFresh' : null);
       }
@@ -5341,7 +5400,6 @@
   els.collectionsBtn.addEventListener('click', () => openCollectionsSheet());
   els.surpriseMeBtn.addEventListener('click', () => openSurpriseMe());
   if (els.homeHideWatchedIconBtn) els.homeHideWatchedIconBtn.addEventListener('click', toggleHideWatched);
-  if (els.hideWatchedBtn) els.hideWatchedBtn.addEventListener('click', toggleHideWatched);
   if (els.searchHideWatchedBtn) els.searchHideWatchedBtn.addEventListener('click', toggleHideWatched);
   if (els.forYouSeeAllBtn) {
     els.forYouSeeAllBtn.addEventListener('click', () => {
@@ -5436,6 +5494,7 @@
       const next = !isKeyWatched(key);
       setKeyWatched(key, next);
       renderMovieHeader();
+      renderRichEpisodesList();
       showToast(next ? t('toastWatched') : t('toastUnwatched'));
     } else {
       const next = !isItemWatched(currentMovie);
@@ -5629,7 +5688,7 @@
   });
 
   // Init
-  const version = native && native.getAppVersion ? native.getAppVersion() : '5.5.0';
+  const version = native && native.getAppVersion ? native.getAppVersion() : '5.6.0';
   els.appVersion.textContent = 'Movie Finder v' + version;
   applyTheme(settings.theme);
   applyLanguage(settings.lang, true);

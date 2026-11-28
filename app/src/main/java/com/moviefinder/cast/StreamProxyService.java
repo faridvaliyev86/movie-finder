@@ -95,6 +95,8 @@ public final class StreamProxyService extends Service {
     }
 
     public static volatile long lastStartAtMs = 0L;
+    private static final java.util.concurrent.atomic.AtomicInteger startGen = new java.util.concurrent.atomic.AtomicInteger(0);
+    private int instanceStartGen = 0;
 
     public static boolean isRunning() {
         return activeService != null;
@@ -106,6 +108,7 @@ public final class StreamProxyService extends Service {
 
     public static void start(Context context, String title) {
         lastStartAtMs = System.currentTimeMillis();
+        startGen.incrementAndGet();
         Intent intent = new Intent(context, StreamProxyService.class);
         intent.setAction(ACTION_START);
         intent.putExtra(EXTRA_TITLE, title == null ? "" : title);
@@ -152,6 +155,7 @@ public final class StreamProxyService extends Service {
     public void onCreate() {
         super.onCreate();
         activeService = this;
+        instanceStartGen = startGen.get();
         ensureChannel();
         initMediaSession();
     }
@@ -385,12 +389,15 @@ public final class StreamProxyService extends Service {
     }
 
     private void maybeFetchPoster(String url) {
-        if (url == null || url.isEmpty() || !url.startsWith("http") || url.equals(currentPosterUrl)) return;
-        currentPosterUrl = url;
+        String clean = url == null ? "" : url.trim();
+        if (clean.equals(currentPosterUrl)) return;
+        currentPosterUrl = clean;
+        currentPosterBitmap = null;
+        if (clean.isEmpty() || !clean.startsWith("http")) return;
         artExecutor.execute(() -> {
             HttpURLConnection conn = null;
             try {
-                conn = (HttpURLConnection) new URL(url).openConnection();
+                conn = (HttpURLConnection) new URL(clean).openConnection();
                 conn.setConnectTimeout(6000);
                 conn.setReadTimeout(8000);
                 conn.setInstanceFollowRedirects(true);
@@ -398,7 +405,7 @@ public final class StreamProxyService extends Service {
                     Bitmap bmp = decodeScaledBitmap(conn.getInputStream(), 512);
                     if (bmp != null) {
                         mainHandler.post(() -> {
-                            if (activeService == this && url.equals(currentPosterUrl)) {
+                            if (activeService == this && clean.equals(currentPosterUrl)) {
                                 currentPosterBitmap = bmp;
                                 updateSessionMetadataAndState();
                                 NotificationManager nm = getSystemService(NotificationManager.class);
@@ -454,7 +461,9 @@ public final class StreamProxyService extends Service {
             mediaSession = null;
         }
         releaseWifiLock();
-        LocalStreamProxy.getInstance().stop();
+        if (startGen.get() == instanceStartGen) {
+            LocalStreamProxy.getInstance().stop();
+        }
         super.onDestroy();
     }
 

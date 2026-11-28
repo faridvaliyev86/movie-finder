@@ -176,6 +176,7 @@ public final class MainActivity extends AppCompatActivity {
     private final ExecutorService probeWorkers = Executors.newFixedThreadPool(6);
     private final ExecutorService mdSyncExecutor = Executors.newSingleThreadExecutor();
     private final java.util.concurrent.atomic.AtomicBoolean seedImportConsumed = new java.util.concurrent.atomic.AtomicBoolean(false);
+    private final java.util.Set<String> pendingRezkaAjaxIds = java.util.concurrent.ConcurrentHashMap.newKeySet();
     private final Map<String, StreamDetector.DetectedStream> detectedStreams = new LinkedHashMap<>();
     private final Map<String, String> detectedSubtitles = new LinkedHashMap<>();
 
@@ -950,6 +951,7 @@ public final class MainActivity extends AppCompatActivity {
 
             @JavascriptInterface
             public void onRezkaAjax(String requestId, boolean ok, String json) {
+                if (requestId == null || !pendingRezkaAjaxIds.remove(requestId)) return;
                 replyToJs(requestId, ok, json);
             }
         }, "__mfNative");
@@ -1602,7 +1604,7 @@ public final class MainActivity extends AppCompatActivity {
     private final class UiBridge {
         @JavascriptInterface
         public String getAppVersion() {
-            return "5.5.0";
+            return "5.6.0";
         }
 
         @JavascriptInterface
@@ -1809,17 +1811,19 @@ public final class MainActivity extends AppCompatActivity {
 
         @JavascriptInterface
         public void unlinkMarkdownSyncFile() {
-            SharedPreferences sp = getSharedPreferences(MD_SYNC_PREFS, MODE_PRIVATE);
-            String uriStr = sp.getString(KEY_MD_URI, "");
-            if (uriStr != null && !uriStr.isEmpty()) {
-                try {
-                    getContentResolver().releasePersistableUriPermission(
-                        Uri.parse(uriStr),
-                        Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-                    );
-                } catch (Exception ignored) {}
-            }
-            sp.edit().clear().apply();
+            mdSyncExecutor.execute(() -> {
+                SharedPreferences sp = getSharedPreferences(MD_SYNC_PREFS, MODE_PRIVATE);
+                String uriStr = sp.getString(KEY_MD_URI, "");
+                if (uriStr != null && !uriStr.isEmpty()) {
+                    try {
+                        getContentResolver().releasePersistableUriPermission(
+                            Uri.parse(uriStr),
+                            Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                        );
+                    } catch (Exception ignored) {}
+                }
+                sp.edit().clear().apply();
+            });
         }
 
         @JavascriptInterface
@@ -2095,7 +2099,13 @@ public final class MainActivity extends AppCompatActivity {
             String requestId, String movieId, String translatorId, boolean isSeries,
             String season, String episode, String camrip, String ads, String director
         ) {
+            if (requestId != null && !requestId.isEmpty()) pendingRezkaAjaxIds.add(requestId);
             runOnUiThread(() -> {
+                if (siteWebView == null || isDestroyed()) {
+                    if (requestId != null) pendingRezkaAjaxIds.remove(requestId);
+                    replyToJs(requestId, false, "Browser unavailable");
+                    return;
+                }
                 String action = isSeries ? "get_stream" : "get_movie";
                 StringBuilder body = new StringBuilder();
                 body.append("id=").append(Uri.encode(movieId))

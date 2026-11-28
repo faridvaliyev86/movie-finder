@@ -187,6 +187,8 @@ public final class OfflineDownloadManager {
     private final ExecutorService executor = Executors.newFixedThreadPool(2);
     private final Map<String, DownloadItem> items = Collections.synchronizedMap(new LinkedHashMap<>());
     private final Map<String, AtomicBoolean> cancelFlags = Collections.synchronizedMap(new LinkedHashMap<>());
+    private final Map<String, HttpURLConnection> activeConnections = new java.util.concurrent.ConcurrentHashMap<>();
+    private final Map<String, Object> itemLocks = new java.util.concurrent.ConcurrentHashMap<>();
     private volatile Listener listener;
 
     private OfflineDownloadManager(Context context) {
@@ -300,14 +302,35 @@ public final class OfflineDownloadManager {
         return id;
     }
 
+    private void abortActiveConnection(String id) {
+        HttpURLConnection conn = activeConnections.remove(id);
+        if (conn != null) {
+            try { conn.disconnect(); } catch (Exception ignored) {}
+        }
+    }
+
+    private Object lockForItem(String id) {
+        return itemLocks.computeIfAbsent(id, k -> new Object());
+    }
+
     public void pauseAllActiveDownloads() {
-        List<String> ids = new ArrayList<>();
+        boolean anyChanged = false;
         synchronized (items) {
             for (DownloadItem it : items.values()) {
-                if (STATUS_DOWNLOADING.equals(it.status)) ids.add(it.id);
+                if (STATUS_DOWNLOADING.equals(it.status)) {
+                    AtomicBoolean flag = cancelFlags.get(it.id);
+                    if (flag != null) flag.set(true);
+                    abortActiveConnection(it.id);
+                    it.status = STATUS_PAUSED;
+                    anyChanged = true;
+                }
             }
         }
-        for (String id : ids) pauseDownload(id);
+        if (anyChanged) {
+            executor.execute(this::saveIndex);
+            notifyChanged();
+        }
+        DownloadService.stop(appContext);
     }
 
     public void pauseDownload(String id) {
@@ -315,20 +338,25 @@ public final class OfflineDownloadManager {
         if (item == null) return;
         AtomicBoolean flag = cancelFlags.get(id);
         if (flag != null) flag.set(true);
+        abortActiveConnection(id);
         if (STATUS_DOWNLOADING.equals(item.status)) {
             item.status = STATUS_PAUSED;
             saveIndex();
             notifyChanged();
-            updateServiceNotification(item);
+            if (getActiveDownloadCount() == 0) {
+                DownloadService.stop(appContext);
+            } else {
+                updateServiceNotification(item);
+            }
         }
     }
 
     public void resumeDownload(String id) {
         DownloadItem item = items.get(id);
         if (item == null || STATUS_COMPLETED.equals(item.status) || STATUS_DOWNLOADING.equals(item.status)) return;
-        // Cancel any lingering previous worker cleanly before spawning a new one
         AtomicBoolean prev = cancelFlags.get(id);
         if (prev != null) prev.set(true);
+        abortActiveConnection(id);
         item.status = STATUS_DOWNLOADING;
         item.errorMessage = "";
         saveIndex();
@@ -339,6 +367,7 @@ public final class OfflineDownloadManager {
     public void deleteDownload(String id) {
         AtomicBoolean flag = cancelFlags.remove(id);
         if (flag != null) flag.set(true);
+        abortActiveConnection(id);
         DownloadItem item = items.remove(id);
         if (item != null) {
             deleteQuietly(item.videoPath);
@@ -395,60 +424,64 @@ public final class OfflineDownloadManager {
         DownloadService.start(appContext, item.title, 0);
 
         executor.execute(() -> {
-            try {
-                if (cancelled.get() || !items.containsKey(item.id)) return;
-                // Download poster & subtitle sidecars quietly (best-effort)
-                if (item.posterUrl != null && item.posterUrl.startsWith("http") && !new File(item.posterPath).exists()) {
-                    downloadSmallFile(item.posterUrl, "", item.userAgent, "", new File(item.posterPath));
-                }
-                if (cancelled.get() || !items.containsKey(item.id)) return;
-                if (item.subtitleUrl != null && item.subtitleUrl.startsWith("http")
-                    && item.subtitlePath != null && !item.subtitlePath.isEmpty() && !new File(item.subtitlePath).exists()) {
-                    downloadSubtitleAsVtt(item.subtitleUrl, item.referer, item.userAgent, item.cookie, new File(item.subtitlePath));
-                }
-                if (cancelled.get() || !items.containsKey(item.id)) return;
+            synchronized (lockForItem(item.id)) {
+                try {
+                    if (cancelled.get() || !items.containsKey(item.id)) return;
+                    // Download poster & subtitle sidecars quietly (best-effort)
+                    if (item.posterUrl != null && item.posterUrl.startsWith("http") && !new File(item.posterPath).exists()) {
+                        downloadSmallFile(item.posterUrl, "", item.userAgent, "", new File(item.posterPath));
+                    }
+                    if (cancelled.get() || !items.containsKey(item.id)) return;
+                    if (item.subtitleUrl != null && item.subtitleUrl.startsWith("http")
+                        && item.subtitlePath != null && !item.subtitlePath.isEmpty() && !new File(item.subtitlePath).exists()) {
+                        downloadSubtitleAsVtt(item.subtitleUrl, item.referer, item.userAgent, item.cookie, new File(item.subtitlePath));
+                    }
+                    if (cancelled.get() || !items.containsKey(item.id)) return;
 
-                if (item.downloadUrl.toLowerCase(Locale.ROOT).contains(".m3u8")) {
-                    downloadHlsToTs(item, cancelled);
-                } else {
-                    downloadProgressiveMp4(item, cancelled);
-                }
+                    if (item.downloadUrl.toLowerCase(Locale.ROOT).contains(".m3u8")) {
+                        downloadHlsToTs(item, cancelled);
+                    } else {
+                        downloadProgressiveMp4(item, cancelled);
+                    }
 
-                boolean isLatestWorker = cancelFlags.get(item.id) == cancelled;
-                if (!isLatestWorker) return;
-                if (cancelled.get()) {
-                    if (items.containsKey(item.id)) {
-                        item.status = STATUS_PAUSED;
+                    boolean isLatestWorker = cancelFlags.get(item.id) == cancelled;
+                    if (!isLatestWorker) return;
+                    if (cancelled.get()) {
+                        if (items.containsKey(item.id)) {
+                            item.status = STATUS_PAUSED;
+                            saveIndex();
+                            notifyChanged();
+                        }
+                    } else if (items.containsKey(item.id)) {
+                        item.status = STATUS_COMPLETED;
+                        File vf = new File(item.videoPath);
+                        if (vf.exists()) {
+                            item.bytesDownloaded = vf.length();
+                            item.totalBytes = vf.length();
+                        }
                         saveIndex();
                         notifyChanged();
                     }
-                } else if (items.containsKey(item.id)) {
-                    item.status = STATUS_COMPLETED;
-                    File vf = new File(item.videoPath);
-                    if (vf.exists()) {
-                        item.bytesDownloaded = vf.length();
-                        item.totalBytes = vf.length();
+                } catch (Exception e) {
+                    Log.w(TAG, "Download error for " + item.title + ": " + e.getMessage());
+                    if (cancelFlags.get(item.id) == cancelled && items.containsKey(item.id) && !cancelled.get()) {
+                        item.status = STATUS_FAILED;
+                        item.errorMessage = e.getMessage() != null ? e.getMessage() : "Download failed";
+                        saveIndex();
+                        notifyChanged();
                     }
-                    saveIndex();
-                    notifyChanged();
-                }
-            } catch (Exception e) {
-                Log.w(TAG, "Download error for " + item.title + ": " + e.getMessage());
-                if (cancelFlags.get(item.id) == cancelled && items.containsKey(item.id) && !cancelled.get()) {
-                    item.status = STATUS_FAILED;
-                    item.errorMessage = e.getMessage() != null ? e.getMessage() : "Download failed";
-                    saveIndex();
-                    notifyChanged();
-                }
-            } finally {
-                cancelFlags.remove(item.id, cancelled);
-                if (!items.containsKey(item.id)) {
-                    deleteQuietly(item.videoPath);
-                    deleteQuietly(item.posterPath);
-                    deleteQuietly(item.subtitlePath);
-                }
-                if (getActiveDownloadCount() == 0) {
-                    DownloadService.stop(appContext);
+                } finally {
+                    abortActiveConnection(item.id);
+                    cancelFlags.remove(item.id, cancelled);
+                    if (!items.containsKey(item.id)) {
+                        deleteQuietly(item.videoPath);
+                        deleteQuietly(item.posterPath);
+                        deleteQuietly(item.subtitlePath);
+                        itemLocks.remove(item.id);
+                    }
+                    if (getActiveDownloadCount() == 0) {
+                        DownloadService.stop(appContext);
+                    }
                 }
             }
         });
@@ -458,6 +491,7 @@ public final class OfflineDownloadManager {
         File outFile = new File(item.videoPath);
         long existingLen = outFile.exists() ? outFile.length() : 0L;
         HttpURLConnection conn = openConnection(item.downloadUrl, item.referer, item.userAgent, item.cookie, existingLen);
+        activeConnections.put(item.id, conn);
         try {
             int code = conn.getResponseCode();
             if (code == 416 && existingLen > 0) {
@@ -465,16 +499,17 @@ public final class OfflineDownloadManager {
                 if (cr != null && cr.contains("/")) {
                     try {
                         long remoteTotal = Long.parseLong(cr.substring(cr.lastIndexOf('/') + 1).trim());
-                        if (remoteTotal > 0 && existingLen >= remoteTotal) {
+                        if (remoteTotal > 0 && existingLen == remoteTotal) {
                             item.totalBytes = remoteTotal;
                             item.bytesDownloaded = existingLen;
-                            return; // Already complete
+                            return; // Exact byte match -> already complete
                         }
                     } catch (NumberFormatException ignored) {}
                 }
                 conn.disconnect();
                 existingLen = 0L;
                 conn = openConnection(item.downloadUrl, item.referer, item.userAgent, item.cookie, 0L);
+                activeConnections.put(item.id, conn);
                 code = conn.getResponseCode();
             }
 
@@ -500,6 +535,7 @@ public final class OfflineDownloadManager {
                 byte[] buf = new byte[64 * 1024];
                 int n;
                 while (!cancelled.get() && (n = in.read(buf)) != -1) {
+                    if (cancelled.get()) break;
                     fos.write(buf, 0, n);
                     item.bytesDownloaded += n;
                     long now = System.currentTimeMillis();
@@ -514,6 +550,7 @@ public final class OfflineDownloadManager {
                 throw new IOException("Connection closed early (" + item.bytesDownloaded + "/" + item.totalBytes + " bytes)");
             }
         } finally {
+            activeConnections.remove(item.id, conn);
             conn.disconnect();
         }
     }
@@ -558,14 +595,18 @@ public final class OfflineDownloadManager {
                 }
                 long segStartPos = fos.getChannel().position();
                 long segBytes = 0L;
+                long expectedSegBytes = -1L;
                 HttpURLConnection segConn = openConnection(segments.get(i), item.referer, item.userAgent, item.cookie, 0L);
+                activeConnections.put(item.id, segConn);
                 try {
                     if (segConn.getResponseCode() < 200 || segConn.getResponseCode() >= 300) {
                         throw new IOException("Segment HTTP " + segConn.getResponseCode());
                     }
+                    expectedSegBytes = segConn.getContentLengthLong();
                     try (InputStream in = segConn.getInputStream()) {
                         int n;
                         while (!cancelled.get() && (n = in.read(buf)) != -1) {
+                            if (cancelled.get()) break;
                             fos.write(buf, 0, n);
                             segBytes += n;
                         }
@@ -574,12 +615,17 @@ public final class OfflineDownloadManager {
                     try { fos.getChannel().truncate(segStartPos); } catch (Exception ignored) {}
                     throw segErr;
                 } finally {
+                    activeConnections.remove(item.id, segConn);
                     segConn.disconnect();
                 }
                 if (cancelled.get()) {
                     try { fos.getChannel().truncate(segStartPos); } catch (Exception ignored) {}
                     item.completedSegments = i;
                     return;
+                }
+                if (expectedSegBytes > 0 && segBytes < expectedSegBytes) {
+                    try { fos.getChannel().truncate(segStartPos); } catch (Exception ignored) {}
+                    throw new IOException("Segment " + i + " truncated (" + segBytes + "/" + expectedSegBytes + " bytes)");
                 }
                 bytesWritten += segBytes;
                 item.completedSegments = i + 1;
@@ -600,6 +646,7 @@ public final class OfflineDownloadManager {
 
     static String pickBestHlsVariant(String manifest, String baseUrl) {
         if (manifest == null) return null;
+        java.util.regex.Pattern bwPat = java.util.regex.Pattern.compile("(?:^|[,:\\s])BANDWIDTH=(\\d+)");
         String[] lines = manifest.split("\\r?\\n");
         String bestUrl = null;
         long bestBw = -1L;
@@ -609,28 +656,31 @@ public final class OfflineDownloadManager {
             if (line.isEmpty()) continue;
             if (line.startsWith("#EXT-X-STREAM-INF")) {
                 pendingBw = 0L;
-                int idx = line.indexOf("BANDWIDTH=");
-                if (idx >= 0) {
-                    String rest = line.substring(idx + 10);
-                    int end = 0;
-                    while (end < rest.length() && Character.isDigit(rest.charAt(end))) end++;
-                    if (end > 0) {
-                        try { pendingBw = Long.parseLong(rest.substring(0, end)); } catch (NumberFormatException ignored) {}
-                    }
+                java.util.regex.Matcher m = bwPat.matcher(line);
+                if (m.find()) {
+                    try { pendingBw = Long.parseLong(m.group(1)); } catch (NumberFormatException ignored) {}
                 }
             } else if (!line.startsWith("#") && pendingBw >= 0) {
                 if (pendingBw >= bestBw) {
                     bestBw = pendingBw;
-                    try {
-                        bestUrl = URI.create(baseUrl).resolve(line).toString();
-                    } catch (Exception e) {
-                        bestUrl = line;
-                    }
+                    bestUrl = resolveUrlSafe(baseUrl, line);
                 }
                 pendingBw = -1L;
             }
         }
         return bestUrl;
+    }
+
+    private static String resolveUrlSafe(String baseUrl, String rel) {
+        try {
+            return URI.create(baseUrl).resolve(rel).toString();
+        } catch (Exception e) {
+            try {
+                return new URL(new URL(baseUrl), rel).toString();
+            } catch (Exception e2) {
+                return rel;
+            }
+        }
     }
 
     static List<String> extractHlsSegments(String manifest, String baseUrl) {
@@ -689,7 +739,12 @@ public final class OfflineDownloadManager {
             try (InputStream in = conn.getInputStream()) {
                 byte[] buf = new byte[16 * 1024];
                 int n;
-                while ((n = in.read(buf)) != -1) out.write(buf, 0, n);
+                int total = 0;
+                while ((n = in.read(buf)) != -1) {
+                    total += n;
+                    if (total > 8 * 1024 * 1024) break;
+                    out.write(buf, 0, n);
+                }
             }
             return out.toString(StandardCharsets.UTF_8.name());
         } finally {
@@ -697,23 +752,38 @@ public final class OfflineDownloadManager {
         }
     }
 
+    private static boolean sameDomain(String hostA, String hostB) {
+        if (hostA == null || hostB == null || hostA.isEmpty() || hostB.isEmpty()) return false;
+        String a = hostA.toLowerCase(Locale.ROOT);
+        String b = hostB.toLowerCase(Locale.ROOT);
+        return a.equals(b) || a.endsWith("." + b) || b.endsWith("." + a);
+    }
+
     private static HttpURLConnection openConnection(String startUrl, String referer, String ua, String cookie, long rangeStart) throws Exception {
         String current = startUrl;
+        String initHost = "";
+        String refHost = "";
+        try { initHost = new URL(startUrl).getHost(); } catch (Exception ignored) {}
+        try { if (referer != null && !referer.isEmpty()) refHost = new URL(referer).getHost(); } catch (Exception ignored) {}
         for (int hops = 0; hops < 6; hops++) {
-            HttpURLConnection conn = (HttpURLConnection) new URL(current).openConnection();
+            URL u = new URL(current);
+            String reqHost = u.getHost();
+            HttpURLConnection conn = (HttpURLConnection) u.openConnection();
             conn.setInstanceFollowRedirects(false);
             conn.setConnectTimeout(15_000);
             conn.setReadTimeout(30_000);
             if (ua != null && !ua.isEmpty()) conn.setRequestProperty("User-Agent", ua);
             if (referer != null && !referer.isEmpty()) conn.setRequestProperty("Referer", referer);
-            if (cookie != null && !cookie.isEmpty()) conn.setRequestProperty("Cookie", cookie);
+            if (cookie != null && !cookie.isEmpty() && (sameDomain(reqHost, initHost) || sameDomain(reqHost, refHost))) {
+                conn.setRequestProperty("Cookie", cookie);
+            }
             if (rangeStart > 0) conn.setRequestProperty("Range", "bytes=" + rangeStart + "-");
             int code = conn.getResponseCode();
             if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
                 String loc = conn.getHeaderField("Location");
                 conn.disconnect();
                 if (loc == null || loc.isEmpty()) throw new IOException("Redirect without Location");
-                current = URI.create(current).resolve(loc).toString();
+                current = resolveUrlSafe(current, loc);
                 continue;
             }
             return conn;

@@ -227,6 +227,7 @@ public final class CastController {
                 detachSession();
             }
         }
+        if (!isConnected()) pendingCast = null;
         emitState();
     }
 

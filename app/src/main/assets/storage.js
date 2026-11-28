@@ -89,8 +89,12 @@
           item.positionSec = pos;
           changed = true;
         }
-        if (dur > 60 && (pos === 0 || pos >= dur * 0.90) && (item.positionSec > 5 || pos >= dur * 0.90)) {
-          if (pos >= dur * 0.90 && mKey && !completedKeys.includes(mKey)) {
+        if (dur > 60 && (pos >= dur * 0.90 || (pos === 0 && (item.positionSec || 0) > 5))) {
+          if (pos === 0 && item.positionSec !== dur) {
+            item.positionSec = dur;
+            changed = true;
+          }
+          if (mKey && !completedKeys.includes(mKey)) {
             completedKeys.push(mKey);
           }
         }

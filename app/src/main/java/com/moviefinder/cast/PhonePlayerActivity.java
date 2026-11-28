@@ -1296,7 +1296,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
     }
 
     private void applySeamlessStream(String reqId, String payloadJson) {
-        if (!pendingSwitchReqId.isEmpty() && !pendingSwitchReqId.equals(reqId)) return;
+        if (pendingSwitchReqId.isEmpty() || !pendingSwitchReqId.equals(reqId)) return;
         pendingSwitchReqId = "";
         try {
             JSONObject p = new JSONObject(payloadJson == null ? "{}" : payloadJson);
@@ -1358,7 +1358,9 @@ public final class PhonePlayerActivity extends AppCompatActivity {
             if (currentSubtitleIndex >= 0 && currentSubtitleIndex < subtitles.size()) {
                 loadSubtitleTrack(currentSubtitleIndex);
             } else {
+                subtitleLoadGen.incrementAndGet();
                 activeCues = new ArrayList<>();
+                lastCueIndex = 0;
                 if (subtitleView != null) subtitleView.setVisibility(View.GONE);
             }
         } catch (Exception e) {
@@ -1579,8 +1581,10 @@ public final class PhonePlayerActivity extends AppCompatActivity {
             .setTitle(tr("Subtitles", "Субтитры"))
             .setItems(labels.toArray(new String[0]), (dialog, which) -> {
                 if (which == 0) {
+                    subtitleLoadGen.incrementAndGet();
                     currentSubtitleIndex = -1;
                     activeCues = new ArrayList<>();
+                    lastCueIndex = 0;
                     subtitleView.setVisibility(View.GONE);
                     if (subBtn != null) subBtn.setText(getSubtitleButtonLabel());
                     updateQuickSubSyncVisibility();
@@ -2120,11 +2124,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
             orientationListener.disable();
             orientationListener = null;
         }
-        handler.removeCallbacks(tickTask);
-        handler.removeCallbacks(hideControlsTask);
-        handler.removeCallbacks(hideUnlockTask);
-        handler.removeCallbacks(hideHudTask);
-        handler.removeCallbacks(autoNextTick);
+        handler.removeCallbacksAndMessages(null);
         if (player != null) {
             player.release();
             player = null;
@@ -2178,7 +2178,12 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         ByteArrayOutputStream buf = new ByteArrayOutputStream();
         byte[] chunk = new byte[8192];
         int n;
-        while ((n = in.read(chunk)) != -1) buf.write(chunk, 0, n);
+        int total = 0;
+        while ((n = in.read(chunk)) != -1) {
+            total += n;
+            if (total > 4 * 1024 * 1024) break;
+            buf.write(chunk, 0, n);
+        }
         in.close();
         return buf.toString(StandardCharsets.UTF_8.name());
     }

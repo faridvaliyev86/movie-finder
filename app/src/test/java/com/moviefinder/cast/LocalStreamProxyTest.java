@@ -57,6 +57,21 @@ public class LocalStreamProxyTest {
         assertFalse(LocalStreamProxy.isAllowedProxyTarget(true, "http://192.168.1.1/status"));
         assertFalse(LocalStreamProxy.isAllowedProxyTarget(true, "http://10.0.0.5/secret"));
         assertFalse(LocalStreamProxy.isAllowedProxyTarget(true, "http://localhost/foo"));
+        assertFalse(LocalStreamProxy.isAllowedProxyTarget(true, "http://[::1]:8080/admin"));
+        assertFalse(LocalStreamProxy.isAllowedProxyTarget(true, "http://[::ffff:127.0.0.1]/admin"));
+        assertFalse(LocalStreamProxy.isAllowedProxyTarget(true, "http://0x7f000001/admin"));
+        assertFalse(LocalStreamProxy.isAllowedProxyTarget(true, "http://2130706433/admin"));
+        assertFalse(LocalStreamProxy.isAllowedProxyTarget(true, "http://100.64.0.1/internal"));
         assertEquals("video/mp4  X-Injected: 1", LocalStreamProxy.sanitizeHeaderValue("video/mp4\r\nX-Injected: 1"));
+    }
+
+    @Test
+    public void convertVttToSrtProducesStandardSrtForDlnaTvs() {
+        String vtt = "WEBVTT\n\nNOTE comment\n\n00:01:02.345 --> 00:01:05.678 align:center\nHello <b>world</b>\n\n01:23.400 --> 01:25.000\nShort timestamp\n";
+        String srt = LocalStreamProxy.convertVttToSrt(vtt);
+        assertFalse(srt.contains("WEBVTT"));
+        assertTrue(srt.contains("1\r\n00:01:02,345 --> 00:01:05,678\r\nHello world"));
+        assertFalse(srt.contains("<b>"));
+        assertTrue(srt.contains("2\r\n00:01:23,400 --> 00:01:25,000\r\nShort timestamp"));
     }
 }

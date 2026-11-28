@@ -38,6 +38,13 @@ public class MediaHelpersTest {
         assertTrue(didl.contains("Tom &amp; Jerry"));
         assertTrue(didl.contains("CaptionInfoEx"));
         assertTrue(didl.contains("sub.vtt"));
+        assertTrue(didl.contains("DLNA.ORG_CI=0"));
+        assertTrue(didl.contains("object.item.videoItem"));
+
+        String didlSrt = DlnaController.buildDidlLite("Movie", "http://192.168.1.5:8080/m.mp4", "video/mp4", "http://192.168.1.5:8080/sub.srt", 104857600L);
+        assertTrue(didlSrt.contains("size=\"104857600\""));
+        assertTrue(didlSrt.contains("sec:type=\"srt\""));
+        assertEquals(didlSrt.indexOf("<res "), didlSrt.lastIndexOf("<res "));
     }
 
     @Test
@@ -62,8 +69,8 @@ public class MediaHelpersTest {
     @Test
     public void pickBestHlsVariantSelectsHighestBandwidthAndUnescapesXml() {
         String master = "#EXTM3U\n"
-            + "#EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=640x360\n360p/index.m3u8\n"
-            + "#EXT-X-STREAM-INF:BANDWIDTH=4500000,RESOLUTION=1920x1080\n1080p/index.m3u8\n"
+            + "#EXT-X-STREAM-INF:AVERAGE-BANDWIDTH=5000000,BANDWIDTH=800000,RESOLUTION=640x360\n360p/index.m3u8\n"
+            + "#EXT-X-STREAM-INF:AVERAGE-BANDWIDTH=3800000,BANDWIDTH=4500000,RESOLUTION=1920x1080\n1080p/index.m3u8\n"
             + "#EXT-X-STREAM-INF:BANDWIDTH=2000000,RESOLUTION=1280x720\n720p/index.m3u8\n";
         assertEquals(
             "https://cdn.example.com/hls/1080p/index.m3u8",

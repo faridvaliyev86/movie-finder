@@ -289,7 +289,8 @@
   }
 
   function buildTitleYearIndex(ratingsMap) {
-    const byTypeNameYear = new Map();
+    const byTypeNameExactYear = new Map();
+    const byTypeNameFuzzyYear = new Map();
     const byTypeName = new Map();
     const byNameYear = new Set();
     const byNameOnly = new Set();
@@ -302,19 +303,19 @@
         const type = (r.type === 'series' || r.isSeries) ? 'series' : 'movie';
         const names = [r.title, r.origTitle, r.russianTitle].map(normalizeTitle).filter(Boolean);
         for (const n of names) {
+          const kNoYr = type + '|' + n;
+          if (!byTypeName.has(kNoYr)) byTypeName.set(kNoYr, hit);
           if (y > 0) {
             const exact = type + '|' + n + ':' + y;
-            if (!byTypeNameYear.has(exact)) byTypeNameYear.set(exact, hit);
+            if (!byTypeNameExactYear.has(exact)) byTypeNameExactYear.set(exact, hit);
             for (const dy of [-1, 1]) {
               const fuzzy = type + '|' + n + ':' + (y + dy);
-              if (!byTypeNameYear.has(fuzzy)) byTypeNameYear.set(fuzzy, hit);
+              if (!byTypeNameFuzzyYear.has(fuzzy)) byTypeNameFuzzyYear.set(fuzzy, hit);
             }
             byNameYear.add(n + ':' + y);
             byNameYear.add(n + ':' + (y - 1));
             byNameYear.add(n + ':' + (y + 1));
           } else {
-            const kNoYr = type + '|' + n;
-            if (!byTypeName.has(kNoYr)) byTypeName.set(kNoYr, hit);
             byNameOnly.add(n);
           }
         }
@@ -326,17 +327,24 @@
       const y = Number(item.year) || 0;
       const names = [item.enTitle, item.title, item.origTitle, item.russianTitle, item.ruTitle]
         .map(normalizeTitle).filter(Boolean);
-      for (const n of names) {
-        if (y > 0) {
-          const hit = byTypeNameYear.get(type + '|' + n + ':' + y);
-          if (hit) return hit;
+      if (y > 0) {
+        for (const n of names) {
+          const exact = byTypeNameExactYear.get(type + '|' + n + ':' + y);
+          if (exact) return exact;
         }
-        const hitNoYr = byTypeName.get(type + '|' + n);
-        if (hitNoYr) return hitNoYr;
+        for (const n of names) {
+          const fuzzy = byTypeNameFuzzyYear.get(type + '|' + n + ':' + y);
+          if (fuzzy) return fuzzy;
+        }
+      } else {
+        for (const n of names) {
+          const anyHit = byTypeName.get(type + '|' + n);
+          if (anyHit) return anyHit;
+        }
       }
       return null;
     };
-    return { byTypeNameYear, byTypeName, byNameYear, byNameOnly, find };
+    return { byTypeNameYear: byTypeNameExactYear, byTypeName, byNameYear, byNameOnly, find };
   }
 
   function findRatingForItem(item, ratingsMap, prebuiltIndex) {
