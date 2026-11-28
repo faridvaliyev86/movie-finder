@@ -1,0 +1,164 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const rezka = require('../app/src/main/assets/rezka.js');
+const imdb = require('../app/src/main/assets/imdb.js');
+
+test('normalizeMirror handles bare hosts and trailing paths', () => {
+  assert.equal(rezka.normalizeMirror(''), 'https://rezka.ag');
+  assert.equal(rezka.normalizeMirror('rezka.ag/films/'), 'https://rezka.ag');
+  assert.equal(rezka.normalizeMirror('https://hdrezka.me/new/'), 'https://hdrezka.me');
+  assert.equal(rezka.normalizeMirror('javascript:alert(1)'), 'https://rezka.ag');
+});
+
+test('buildSearchUrl and buildCategoryUrl construct valid URLs', () => {
+  assert.equal(
+    rezka.buildSearchUrl('https://rezka.ag', 'Inception 2010'),
+    'https://rezka.ag/search/?do=search&subaction=search&q=Inception%202010'
+  );
+  assert.equal(
+    rezka.buildCategoryUrl('https://rezka.ag/', 'series'),
+    'https://rezka.ag/series/best/'
+  );
+});
+
+test('isBotChallenge detects Anubis and Cloudflare challenge pages', () => {
+  assert.equal(rezka.isBotChallenge('<title>Проверяем, что вы не бот!</title>'), true);
+  assert.equal(rezka.isBotChallenge('<link href="/.within.website/x/xess.css">'), true);
+  assert.equal(rezka.isBotChallenge('<div class="b-content__inline_item"></div>'), false);
+});
+
+test('parseRezkaListing extracts movie and series cards cleanly', () => {
+  const sampleHtml = `
+    <div class="b-content__inline_items">
+      <div class="b-content__inline_item" data-id="770" data-url="https://rezka.ag/films/action/770-nachalo-2010.html">
+        <div class="b-content__inline_item-cover">
+          <a href="/films/action/770-nachalo-2010.html">
+            <img src="https://static.hdrezka.ac/i/2020/1/1/poster1.jpg" alt="" />
+            <span class="cat films"><i class="entity">Фильм</i></span>
+          </a>
+        </div>
+        <div class="b-content__inline_item-link">
+          <a href="https://rezka.ag/films/action/770-nachalo-2010.html">Начало</a>
+          <div>2010, США, Фантастика</div>
+        </div>
+      </div>
+      <div class="b-content__inline_item" data-id="1234" data-url="/series/drama/1234-breaking-bad.html">
+        <div class="b-content__inline_item-cover">
+          <a href="/series/drama/1234-breaking-bad.html">
+            <img src="/i/poster2.jpg" alt="" />
+            <span class="cat series"><i class="entity">Сериал</i></span>
+            <span class="info">5 сезон 16 серия</span>
+          </a>
+        </div>
+        <div class="b-content__inline_item-link">
+          <a href="/series/drama/1234-breaking-bad.html">Во все тяжкие</a>
+          <div>2008 - 2013, США, Драма</div>
+        </div>
+      </div>
+    </div>
+  `;
+
+  const items = rezka.parseRezkaListing(sampleHtml, 'https://rezka.ag');
+  assert.equal(items.length, 2);
+
+  assert.equal(items[0].id, '770');
+  assert.equal(items[0].title, 'Начало');
+  assert.equal(items[0].url, 'https://rezka.ag/films/action/770-nachalo-2010.html');
+  assert.equal(items[0].posterUrl, 'https://static.hdrezka.ac/i/2020/1/1/poster1.jpg');
+  assert.equal(items[0].meta, '2010, США, Фантастика');
+  assert.equal(items[0].kind, 'Film');
+  assert.equal(items[0].badge, '');
+
+  assert.equal(items[1].id, '1234');
+  assert.equal(items[1].title, 'Во все тяжкие');
+  assert.equal(items[1].url, 'https://rezka.ag/series/drama/1234-breaking-bad.html');
+  assert.equal(items[1].posterUrl, 'https://rezka.ag/i/poster2.jpg');
+  assert.equal(items[1].kind, 'Series');
+  assert.equal(items[1].badge, '5 сезон 16 серия');
+});
+
+test('formatTime formats mm:ss and h:mm:ss', () => {
+  assert.equal(rezka.formatTime(0), '0:00');
+  assert.equal(rezka.formatTime(65), '1:05');
+  assert.equal(rezka.formatTime(3661), '1:01:01');
+});
+
+test('decodeRezkaStreams and parseStreamsString decode obfuscated HDRezka streams', () => {
+  const plain = '[720p]https://cdn.example.com/720.mp4:hls:manifest.m3u8 or https://cdn.example.com/720.mp4,[1080p Ultra]https://cdn.example.com/1080u.mp4:hls:manifest.m3u8 or https://cdn.example.com/1080u.mp4';
+  const b64 = Buffer.from(plain, 'utf8').toString('base64');
+  const trash = '//_//' + Buffer.from('@#!').toString('base64');
+  const encoded = '#h' + b64.slice(0, 12) + trash + b64.slice(12);
+
+  const streams = rezka.parseStreamsString(encoded);
+  assert.equal(streams.length, 2);
+  assert.equal(streams[0].quality, '1080p Ultra');
+  assert.equal(streams[0].hlsUrl, 'https://cdn.example.com/1080u.mp4:hls:manifest.m3u8');
+  assert.equal(streams[0].mp4Url, 'https://cdn.example.com/1080u.mp4');
+  assert.equal(streams[0].mimeType, 'application/x-mpegurl');
+  assert.equal(streams[1].quality, '720p');
+});
+
+test('parseSubtitlesString extracts subtitle labels, URLs, and language codes', () => {
+  const subs = rezka.parseSubtitlesString('[\\u0420\\u0443\\u0441\\u0441\\u043a\\u0438\\u0439]https:\\/\\/cdn.example.com\\/ru.vtt,[English]https://cdn.example.com/en.vtt');
+  assert.equal(subs.length, 2);
+  assert.deepEqual(subs[0], { label: 'Русский', url: 'https://cdn.example.com/ru.vtt', lang: 'ru' });
+  assert.deepEqual(subs[1], { label: 'English', url: 'https://cdn.example.com/en.vtt', lang: 'en' });
+});
+
+test('parseStreamsString strips HTML tags from premium quality labels', () => {
+  const raw = '[<span class="pjs-prem-quality">1080p Ultra<img src="https://static.hdrezka.ac/prem.svg" alt=""></span>]https://cdn.example.com/1080u.m3u8,[720p]https://cdn.example.com/720.m3u8';
+  const streams = rezka.parseStreamsString(raw);
+  assert.equal(streams.length, 2);
+  assert.equal(streams[0].quality, '1080p Ultra');
+  assert.equal(streams[1].quality, '720p');
+});
+
+test('ImdbEngine builds HD posters and applies genre, year, minRating, and sort together', () => {
+  const items = [
+    imdb.normalizeYtsMovie({ imdb_code: 'tt0816692', title: 'Interstellar', year: 2014, rating: 8.7, genres: ['Sci-Fi', 'Drama'], like_count: 500 }),
+    imdb.normalizeYtsMovie({ imdb_code: 'tt1375666', title: 'Inception', year: 2010, rating: 8.8, genres: ['Sci-Fi', 'Action'], like_count: 800 }),
+    imdb.normalizeYtsMovie({ imdb_code: 'tt9999999', title: 'Low Rated', year: 2015, rating: 5.2, genres: ['Sci-Fi'], like_count: 10 })
+  ];
+  assert.equal(items[0].posterUrl, 'https://images.metahub.space/poster/medium/tt0816692/img');
+  assert.equal(items[0].backdropUrl, 'https://images.metahub.space/background/medium/tt0816692/img');
+
+  const filtered = imdb.applyFiltersAndSort(items, {
+    type: 'movie',
+    genre: 'Sci-Fi',
+    year: '2010s',
+    minRating: '8.0',
+    sort: 'rating'
+  });
+  assert.equal(filtered.length, 2);
+  assert.equal(filtered[0].title, 'Inception');
+  assert.equal(filtered[1].title, 'Interstellar');
+});
+
+test('ImdbEngine.pickBestRezkaMatch prefers matching year and series type', () => {
+  const hits = [
+    { title: 'Начало: Документалка', meta: '2019, США', kind: 'Film', url: 'https://rezka.ag/1' },
+    { title: 'Начало', meta: '2010, США, Фантастика', kind: 'Film', url: 'https://rezka.ag/2' }
+  ];
+  const best = imdb.pickBestRezkaMatch(hits, 'Inception', 2010, 'movie');
+  assert.equal(best.url, 'https://rezka.ag/2');
+});
+
+test('ImdbEngine curated collections have HD posters and work with filters', () => {
+  assert.ok(imdb.CURATED_COLLECTIONS.oscar.length >= 30);
+  assert.ok(imdb.CURATED_COLLECTIONS.miniseries.length >= 20);
+  assert.ok(imdb.CURATED_COLLECTIONS.world.length >= 20);
+  assert.ok(imdb.CURATED_COLLECTIONS.bottom.length >= 15);
+  const oscarCrime = imdb.applyFiltersAndSort(imdb.CURATED_COLLECTIONS.oscar, {
+    type: 'movie', genre: 'Crime', minRating: '8.5', sort: 'rating'
+  });
+  assert.ok(oscarCrime.length >= 3);
+  assert.equal(oscarCrime[0].title, 'The Godfather');
+  assert.ok(oscarCrime[0].posterUrl.includes('images.metahub.space/poster/medium/tt0068646/img'));
+});
+
+test('ImdbEngine.formatMoney formats budget and box office cleanly', () => {
+  assert.equal(imdb.formatMoney(160000000), '$160M');
+  assert.equal(imdb.formatMoney(836800000), '$836.8M');
+  assert.equal(imdb.formatMoney(2923706026), '$2.92B');
+  assert.equal(imdb.formatMoney(0), '');
+});

@@ -1,0 +1,14 @@
+.gradle/
+.idea/
+**/build/
+local.properties
+*.iml
+*.apk
+*.aab
+node_modules/
+dist/
+tools/
+
+.gradle-home/
+.android-home/
+.npm-cache/

@@ -1,0 +1,335 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+  <meta name="theme-color" content="#09101d">
+  <title>Movie Finder</title>
+  <link rel="stylesheet" href="style.css">
+  <script defer src="imdb.js"></script>
+  <script defer src="rezka.js"></script>
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
+      </div>
+      <div class="brand-text">
+        <strong>Movie Finder</strong>
+        <small id="headerVersion" class="header-version"></small>
+      </div>
+    </div>
+    <div class="topbar-actions">
+      <button id="castHeaderBtn" class="cast-pill" type="button" aria-label="Connect to TV">
+        <svg class="cast-svg" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M21 3H3c-1.1 0-2 .9-2 2v3h2V5h18v14h-7v2h7c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zM1 18v3h3c0-1.66-1.34-3-3-3zm0-4v2c2.76 0 5 2.24 5 5h2c0-3.87-3.13-7-7-7zm0-4v2c4.97 0 9 4.03 9 9h2c0-6.08-4.93-11-11-11z"/>
+          <rect class="cast-screen" x="5" y="7" width="14" height="10" rx="1"/>
+        </svg>
+        <span id="castHeaderLabel">Connect TV</span>
+      </button>
+      <button id="settingsButton" class="icon-button" type="button" aria-label="Settings" title="Settings">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <main class="shell">
+    <div id="connectedBanner" class="connected-banner" hidden>
+      <div class="connected-banner-info">
+        <span class="live-dot"></span>
+        <span id="connectedBannerText">Connected to TV</span>
+      </div>
+      <button id="bannerDisconnectBtn" class="banner-disconnect-btn" type="button">Disconnect</button>
+    </div>
+
+    <!-- FIND TAB -->
+    <section id="viewFind" class="view">
+      <section class="search-hero">
+        <form id="searchForm" class="search-box">
+          <svg class="search-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+          <label class="sr-only" for="searchInput">Movie or series title</label>
+          <input id="searchInput" type="search" placeholder="Search movies, series, or URL..." autocomplete="off" required minlength="2">
+          <button type="submit" id="searchButton">Go</button>
+        </form>
+        <div id="history" class="chip-scroll" aria-label="Recent searches" hidden></div>
+        <div class="chip-scroll" id="imdbPresets" aria-label="IMDb lists">
+          <button type="button" class="chip chip-accent" data-preset="top_movies">★ Top Movies</button>
+          <button type="button" class="chip chip-accent" data-preset="top_series">★ Top Series</button>
+          <button type="button" class="chip" data-preset="pop_movies">Popular Movies</button>
+          <button type="button" class="chip" data-preset="pop_series">Popular Series</button>
+          <button type="button" class="chip" data-preset="best_recent">Best of 2025–26</button>
+          <button type="button" class="chip" data-preset="box_office">Box Office / New</button>
+          <button type="button" class="chip chip-accent" data-preset="oscar">🏆 Oscar Winners</button>
+          <button type="button" class="chip chip-accent" data-preset="miniseries">🎬 Mini-Series</button>
+          <button type="button" class="chip chip-accent" data-preset="world">🌍 World Cinema</button>
+          <button type="button" class="chip" data-preset="classics">Classics (&lt;1990)</button>
+          <button type="button" class="chip" data-preset="docs">Documentaries</button>
+          <button type="button" class="chip" data-preset="animation">Animation</button>
+          <button type="button" class="chip" data-preset="bottom">💀 Bottom 100</button>
+        </div>
+        <div class="filter-bar" aria-label="IMDb filters">
+          <button type="button" class="filter-pill" id="filterTypeBtn">Movies ▾</button>
+          <button type="button" class="filter-pill" id="filterRatingBtn">★ 8.0+ ▾</button>
+          <button type="button" class="filter-pill" id="filterGenreBtn">All Genres ▾</button>
+          <button type="button" class="filter-pill" id="filterYearBtn">All Years ▾</button>
+          <button type="button" class="filter-pill" id="filterSortBtn">IMDb Rating ▾</button>
+          <button type="button" class="filter-reset" id="filterResetBtn" hidden>Reset</button>
+        </div>
+      </section>
+
+      <section id="continueSection" class="section-block" hidden>
+        <div class="section-heading">
+          <h2>Continue Watching</h2>
+        </div>
+        <div id="continueList" class="continue-carousel" aria-label="Continue watching"></div>
+      </section>
+
+      <section class="section-block">
+        <div class="section-heading">
+          <h2 id="resultsTitle">Trending Now</h2>
+          <span id="resultCount"></span>
+        </div>
+        <p id="searchSummary" class="search-summary" aria-live="polite" hidden></p>
+        <div id="results" class="poster-grid">
+          <div class="empty">Loading best movies...</div>
+        </div>
+        <button id="loadMoreBtn" class="ghost-pill load-more-btn" type="button" hidden>Load more</button>
+      </section>
+    </section>
+
+    <!-- NATIVE MOVIE DETAILS VIEW -->
+    <section id="viewMovie" class="view" hidden>
+      <div class="detail-shell">
+        <div id="detailBackdrop" class="detail-backdrop" aria-hidden="true"></div>
+        <div class="detail-card">
+          <div class="detail-hero">
+            <img id="detailPoster" class="detail-poster" alt="" hidden>
+            <div id="detailPosterPlaceholder" class="detail-poster-placeholder">▶</div>
+            <div class="detail-hero-info">
+              <span id="detailRating" class="rating-pill" hidden></span>
+              <h2 id="detailTitle">Loading...</h2>
+              <p id="detailOrigTitle" class="detail-orig" hidden></p>
+              <p id="detailMeta" class="movie-meta"></p>
+            </div>
+          </div>
+
+          <p id="detailDesc" class="detail-desc" hidden></p>
+          <div id="detailAwards" class="awards-banner" hidden></div>
+          <div id="detailFacts" class="facts-grid" hidden></div>
+          <p id="detailStatus" class="status-line" aria-live="polite">Loading streams, audio tracks & subtitles...</p>
+
+          <div id="detailControls" class="detail-controls" hidden>
+            <div class="detail-actions">
+              <button id="detailPlayBtn" class="primary-cta" type="button">▶ Play</button>
+            </div>
+
+            <div class="quality-block">
+              <span class="picker-kicker">Resolution</span>
+              <div id="qualityChips" class="chip-wrap"></div>
+            </div>
+
+            <div class="picker-grid">
+              <button id="audioPickerBtn" class="picker-trigger" type="button" hidden>
+                <span class="picker-kicker">Audio</span>
+                <span id="audioPickerVal" class="picker-val">Default</span>
+                <span class="picker-chevron">▾</span>
+              </button>
+
+              <button id="seasonPickerBtn" class="picker-trigger" type="button" hidden>
+                <span class="picker-kicker">Season</span>
+                <span id="seasonPickerVal" class="picker-val">Season 1</span>
+                <span class="picker-chevron">▾</span>
+              </button>
+
+              <button id="episodePickerBtn" class="picker-trigger" type="button" hidden>
+                <span class="picker-kicker">Episode</span>
+                <span id="episodePickerVal" class="picker-val">Episode 1</span>
+                <span class="picker-chevron">▾</span>
+              </button>
+
+              <button id="subPickerBtn" class="picker-trigger" type="button" hidden>
+                <span class="picker-kicker">Subtitles</span>
+                <span id="subPickerVal" class="picker-val">Off</span>
+                <span class="picker-chevron">▾</span>
+              </button>
+            </div>
+          </div>
+          <button id="movieOpenWebBtn" class="link-btn detail-web-link" type="button">Open on website ↗</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- REMOTE / PLAYBACK VIEW -->
+    <section id="viewRemote" class="view" hidden>
+      <div id="remoteEmptyState" class="empty remote-empty">
+        <div class="remote-empty-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="36" height="36" fill="currentColor"><path d="M21 3H3c-1.1 0-2 .9-2 2v3h2V5h18v14h-7v2h7c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zM1 18v3h3c0-1.66-1.34-3-3-3zm0-4v2c2.76 0 5 2.24 5 5h2c0-3.87-3.13-7-7-7zm0-4v2c4.97 0 9 4.03 9 9h2c0-6.08-4.93-11-11-11z"/></svg>
+        </div>
+        <h3 id="remoteEmptyTitle">Not connected to a TV</h3>
+        <p id="remoteEmptySub">Tap Connect TV at the top, then pick a movie from Find.</p>
+      </div>
+
+      <div id="remoteActiveCard" class="remote-card" hidden>
+        <div class="remote-art-row">
+          <img id="remotePoster" class="remote-poster" alt="" hidden>
+          <div id="remotePosterPlaceholder" class="remote-poster-placeholder">
+            <svg viewBox="0 0 24 24" width="28" height="28" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
+          </div>
+          <div class="remote-title-block">
+            <span id="remoteStatePill" class="rating-pill">Idle</span>
+            <h3 id="remoteTitle">Nothing playing</h3>
+            <p id="remoteSubtitle" class="remote-subtitle">Connect your TV and pick a movie.</p>
+          </div>
+        </div>
+
+        <div class="scrubber-block">
+          <input id="seekSlider" class="range-slider" type="range" min="0" max="100" value="0" step="1" aria-label="Playback position">
+          <div class="time-row">
+            <span id="timeElapsed">0:00</span>
+            <span id="timeDuration">0:00</span>
+          </div>
+        </div>
+
+        <!-- Transport controls with unmistakable circular -10s / +10s seek icons -->
+        <div class="transport-row">
+          <button id="btnBack30" class="skip-small" type="button" aria-label="Rewind 30 seconds">-30s</button>
+          <button id="btnBack10" class="skip-btn" type="button" aria-label="Rewind 10 seconds">
+            <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/>
+              <text x="12" y="15.5" text-anchor="middle" font-size="7.5" font-weight="800" fill="currentColor" stroke="none">10</text>
+            </svg>
+          </button>
+          <button id="btnPlayPause" class="play-circle" type="button" aria-label="Play or pause">
+            <svg id="playPauseSvg" viewBox="0 0 24 24" width="28" height="28" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
+          </button>
+          <button id="btnFwd10" class="skip-btn" type="button" aria-label="Forward 10 seconds">
+            <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/>
+              <text x="12" y="15.5" text-anchor="middle" font-size="7.5" font-weight="800" fill="currentColor" stroke="none">10</text>
+            </svg>
+          </button>
+          <button id="btnFwd30" class="skip-small" type="button" aria-label="Forward 30 seconds">+30s</button>
+        </div>
+
+        <!-- Series Prev / Episode / Next row -->
+        <div id="remoteEpisodeRow" class="episode-bar" hidden>
+          <button id="btnPrevEpisode" class="ep-nav-btn" type="button">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M6 6h2v12H6zm3.5 6 8.5 6V6z"/></svg>
+            <span>Prev ep</span>
+          </button>
+          <button id="btnRemoteEpisodePicker" class="ep-current-btn" type="button">S1 · E1 ▾</button>
+          <button id="btnNextEpisode" class="ep-nav-btn" type="button">
+            <span>Next ep</span>
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z"/></svg>
+          </button>
+        </div>
+
+        <!-- Playback options pills (Resolution / Audio / Subtitles) -->
+        <div id="remoteOptionsRow" class="options-pill-row" hidden>
+          <button id="remoteQualityBtn" class="opt-pill" type="button" hidden>
+            <span class="opt-label">HD</span>
+            <span id="remoteQualityVal">1080p</span>
+          </button>
+          <button id="remoteAudioBtn" class="opt-pill" type="button" hidden>
+            <span class="opt-label">Audio</span>
+            <span id="remoteAudioVal">Default</span>
+          </button>
+          <button id="remoteSubBtn" class="opt-pill" type="button" hidden>
+            <span class="opt-label">CC</span>
+            <span id="remoteSubVal">Off</span>
+          </button>
+        </div>
+
+        <!-- Volume bar -->
+        <div class="volume-row">
+          <button id="btnMute" class="vol-icon-btn" type="button" aria-label="Mute">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
+          </button>
+          <input id="volumeSlider" class="range-slider" type="range" min="0" max="100" value="50" step="2" aria-label="TV Volume">
+          <span id="volumePct" class="volume-pct">50%</span>
+        </div>
+
+        <div class="remote-footer-actions">
+          <button id="btnStopCast" class="ghost-pill" type="button">Stop</button>
+          <button id="btnOpenMovieFromRemote" class="ghost-pill" type="button">Details</button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- PERSISTENT MINI PLAYER BAR (above bottom nav) -->
+  <div id="miniPlayer" class="mini-player" hidden>
+    <div id="miniPlayerInfo" class="mini-player-info">
+      <strong id="miniTitle">Playing on TV</strong>
+      <small id="miniMeta">Google TV</small>
+    </div>
+    <button id="miniPlayPause" class="mini-play-btn" type="button" aria-label="Play or pause">⏸</button>
+  </div>
+
+  <!-- SLEEK BOTTOM NAVIGATION BAR -->
+  <nav class="bottom-nav" aria-label="Main navigation">
+    <button id="tabFind" class="nav-item" type="button" aria-selected="true">
+      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+      <span>Find</span>
+    </button>
+    <button id="tabRemote" class="nav-item" type="button" aria-selected="false">
+      <span class="nav-icon-wrap">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="2" width="12" height="20" rx="3"/><circle cx="12" cy="9" r="2.2"/><path d="M10 16h4"/></svg>
+        <span id="remoteLiveDot" class="live-dot nav-dot" hidden></span>
+      </span>
+      <span>Remote</span>
+    </button>
+    <button id="tabWeb" class="nav-item" type="button" aria-selected="false">
+      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>
+      <span>Browser</span>
+    </button>
+  </nav>
+
+  <!-- CUSTOM SLEEK BOTTOM SHEET PICKER (replaces ugly Android dropdowns) -->
+  <div id="sheetBackdrop" class="sheet-backdrop" hidden>
+    <div class="sheet-panel" role="dialog" aria-modal="true" aria-labelledby="sheetTitle">
+      <div class="sheet-handle"></div>
+      <div class="sheet-header">
+        <h3 id="sheetTitle">Choose</h3>
+        <button id="sheetCloseBtn" class="icon-button small" type="button" aria-label="Close">✕</button>
+      </div>
+      <div id="sheetList" class="sheet-list"></div>
+    </div>
+  </div>
+
+  <!-- SETTINGS DIALOG -->
+  <dialog id="settingsDialog">
+    <form method="dialog" class="settings-card">
+      <div class="section-heading">
+        <h2>Settings</h2>
+        <button class="icon-button small" value="cancel" aria-label="Close settings">✕</button>
+      </div>
+
+      <h3>Rezka mirror</h3>
+      <label for="mirrorInput">Preferred rezka.ag mirror URL</label>
+      <input id="mirrorInput" type="url" placeholder="https://rezka.ag" spellcheck="false">
+      <p class="hint">Change this if rezka.ag switches domain.</p>
+
+      <h3>Chromecast streaming</h3>
+      <label class="check">
+        <input id="useProxyCheck" type="checkbox">
+        Route streams through local phone proxy
+      </label>
+      <p class="hint">Forwards Referer, cookies, and CORS headers for Chromecast HLS & subtitles.</p>
+
+      <h3>Open custom site</h3>
+      <div class="inline-row">
+        <input id="customSiteInput" type="url" placeholder="https://..." spellcheck="false">
+        <button id="openCustomSiteBtn" type="button" class="ghost-pill">Open</button>
+      </div>
+
+      <button id="saveSettings" class="primary-cta" value="save">Save</button>
+      <p id="appVersion" class="version-label"></p>
+    </form>
+  </dialog>
+
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+</body>
+</html>

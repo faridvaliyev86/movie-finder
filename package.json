@@ -1,0 +1,8 @@
+{
+  "name": "movie-finder",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "check": "node --test tests/rezka.test.js"
+  }
+}

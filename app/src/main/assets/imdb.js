@@ -1,0 +1,440 @@
+(function (root, factory) {
+  if (typeof module === 'object' && module.exports) {
+    module.exports = factory();
+  } else {
+    root.ImdbEngine = factory();
+  }
+})(typeof globalThis !== 'undefined' ? globalThis : this, function () {
+  const YTS_API = 'https://yts.lt/api/v2/list_movies.json';
+  const CINEMETA_BASE = 'https://v3-cinemeta.strem.io/catalog';
+
+  const TYPES = [
+    { value: 'movie', label: 'Movies' },
+    { value: 'series', label: 'Series' }
+  ];
+
+  const SORTS = [
+    { value: 'rating', label: 'IMDb Rating' },
+    { value: 'popular', label: 'Most Popular' },
+    { value: 'newest', label: 'Newest' }
+  ];
+
+  const RATINGS = [
+    { value: '', label: 'Any Rating' },
+    { value: '8.5', label: '★ 8.5+' },
+    { value: '8.0', label: '★ 8.0+' },
+    { value: '7.5', label: '★ 7.5+' },
+    { value: '7.0', label: '★ 7.0+' },
+    { value: '6.5', label: '★ 6.5+' }
+  ];
+
+  const GENRES = [
+    { value: '', label: 'All Genres' },
+    { value: 'Action', label: 'Action' },
+    { value: 'Adventure', label: 'Adventure' },
+    { value: 'Animation', label: 'Animation' },
+    { value: 'Biography', label: 'Biography' },
+    { value: 'Comedy', label: 'Comedy' },
+    { value: 'Crime', label: 'Crime' },
+    { value: 'Documentary', label: 'Documentary' },
+    { value: 'Drama', label: 'Drama' },
+    { value: 'Family', label: 'Family' },
+    { value: 'Fantasy', label: 'Fantasy' },
+    { value: 'History', label: 'History' },
+    { value: 'Horror', label: 'Horror' },
+    { value: 'Mystery', label: 'Mystery' },
+    { value: 'Romance', label: 'Romance' },
+    { value: 'Sci-Fi', label: 'Sci-Fi' },
+    { value: 'Thriller', label: 'Thriller' },
+    { value: 'War', label: 'War' }
+  ];
+
+  const YEARS = [
+    { value: '', label: 'All Years' },
+    { value: 'recent2', label: '2025–2026' },
+    { value: '2026', label: '2026' },
+    { value: '2025', label: '2025' },
+    { value: '2024', label: '2024' },
+    { value: '2023', label: '2023' },
+    { value: '2022', label: '2022' },
+    { value: '2021', label: '2021' },
+    { value: '2020', label: '2020' },
+    { value: '2020s', label: '2020s' },
+    { value: '2010s', label: '2010s' },
+    { value: '2000s', label: '2000s' },
+    { value: '1990s', label: '1990s' },
+    { value: 'classic', label: 'Before 1990' }
+  ];
+
+  function makeCuratedItem(imdbId, title, year, rating, genres, type) {
+    return {
+      imdbId: imdbId,
+      title: title,
+      year: year,
+      yearText: String(year),
+      rating: rating,
+      ratingText: rating.toFixed(1),
+      genres: genres,
+      type: type || 'movie',
+      kind: type === 'series' ? 'Series' : 'Movie',
+      posterUrl: hdPosterUrl(imdbId, ''),
+      fallbackPoster: '',
+      backdropUrl: hdBackdropUrl(imdbId, ''),
+      description: '',
+      popularity: rating * 100
+    };
+  }
+
+  const CURATED_COLLECTIONS = {
+    oscar: [
+      makeCuratedItem('tt28607951', 'Anora', 2024, 7.5, ['Comedy', 'Drama', 'Romance']),
+      makeCuratedItem('tt15398776', 'Oppenheimer', 2023, 8.3, ['Biography', 'Drama', 'History']),
+      makeCuratedItem('tt6710474', 'Everything Everywhere All at Once', 2022, 7.8, ['Action', 'Adventure', 'Sci-Fi']),
+      makeCuratedItem('tt10366460', 'CODA', 2021, 8.0, ['Comedy', 'Drama']),
+      makeCuratedItem('tt9770150', 'Nomadland', 2020, 7.3, ['Drama']),
+      makeCuratedItem('tt6751668', 'Parasite', 2019, 8.5, ['Drama', 'Thriller']),
+      makeCuratedItem('tt6966692', 'Green Book', 2018, 8.2, ['Biography', 'Comedy', 'Drama']),
+      makeCuratedItem('tt5580390', 'The Shape of Water', 2017, 7.3, ['Drama', 'Fantasy', 'Romance']),
+      makeCuratedItem('tt4975722', 'Moonlight', 2016, 7.4, ['Drama']),
+      makeCuratedItem('tt1895587', 'Spotlight', 2015, 8.1, ['Biography', 'Crime', 'Drama']),
+      makeCuratedItem('tt2562232', 'Birdman', 2014, 7.7, ['Comedy', 'Drama']),
+      makeCuratedItem('tt2024544', '12 Years a Slave', 2013, 8.1, ['Biography', 'Drama', 'History']),
+      makeCuratedItem('tt1024648', 'Argo', 2012, 7.7, ['Biography', 'Drama', 'Thriller']),
+      makeCuratedItem('tt1504320', "The King's Speech", 2010, 8.0, ['Biography', 'Drama', 'History']),
+      makeCuratedItem('tt0887912', 'The Hurt Locker', 2008, 7.5, ['Drama', 'Thriller', 'War']),
+      makeCuratedItem('tt1010048', 'Slumdog Millionaire', 2008, 8.0, ['Crime', 'Drama', 'Romance']),
+      makeCuratedItem('tt0477348', 'No Country for Old Men', 2007, 8.2, ['Crime', 'Drama', 'Thriller']),
+      makeCuratedItem('tt0407887', 'The Departed', 2006, 8.5, ['Crime', 'Drama', 'Thriller']),
+      makeCuratedItem('tt0405159', 'Million Dollar Baby', 2004, 8.1, ['Drama']),
+      makeCuratedItem('tt0167260', 'The Lord of the Rings: The Return of the King', 2003, 9.0, ['Action', 'Adventure', 'Fantasy']),
+      makeCuratedItem('tt0268978', 'A Beautiful Mind', 2001, 8.2, ['Biography', 'Drama']),
+      makeCuratedItem('tt0172495', 'Gladiator', 2000, 8.5, ['Action', 'Adventure', 'Drama']),
+      makeCuratedItem('tt0169547', 'American Beauty', 1999, 8.3, ['Drama']),
+      makeCuratedItem('tt0120338', 'Titanic', 1997, 7.9, ['Drama', 'Romance']),
+      makeCuratedItem('tt0112573', 'Braveheart', 1995, 8.3, ['Biography', 'Drama', 'History']),
+      makeCuratedItem('tt0109830', 'Forrest Gump', 1994, 8.8, ['Drama', 'Romance']),
+      makeCuratedItem('tt0108052', "Schindler's List", 1993, 9.0, ['Biography', 'Drama', 'History']),
+      makeCuratedItem('tt0105695', 'Unforgiven', 1992, 8.2, ['Drama']),
+      makeCuratedItem('tt0102926', 'The Silence of the Lambs', 1991, 8.6, ['Crime', 'Drama', 'Thriller']),
+      makeCuratedItem('tt0086879', 'Amadeus', 1984, 8.4, ['Biography', 'Drama']),
+      makeCuratedItem('tt0073486', "One Flew Over the Cuckoo's Nest", 1975, 8.7, ['Drama']),
+      makeCuratedItem('tt0071562', 'The Godfather Part II', 1974, 9.0, ['Crime', 'Drama']),
+      makeCuratedItem('tt0068646', 'The Godfather', 1972, 9.2, ['Crime', 'Drama']),
+      makeCuratedItem('tt0034583', 'Casablanca', 1942, 8.5, ['Drama', 'Romance', 'War'])
+    ],
+    miniseries: [
+      makeCuratedItem('tt0185906', 'Band of Brothers', 2001, 9.4, ['Drama', 'History', 'War'], 'series'),
+      makeCuratedItem('tt7366338', 'Chernobyl', 2019, 9.3, ['Drama', 'History', 'Thriller'], 'series'),
+      makeCuratedItem('tt2356777', 'True Detective', 2014, 8.9, ['Crime', 'Drama', 'Mystery'], 'series'),
+      makeCuratedItem('tt7137906', 'When They See Us', 2019, 8.8, ['Biography', 'Crime', 'Drama'], 'series'),
+      makeCuratedItem('tt2788316', 'Shōgun', 2024, 8.7, ['Adventure', 'Drama', 'History'], 'series'),
+      makeCuratedItem('tt15435876', 'The Penguin', 2024, 8.6, ['Crime', 'Drama'], 'series'),
+      makeCuratedItem('tt10048342', "The Queen's Gambit", 2020, 8.5, ['Drama'], 'series'),
+      makeCuratedItem('tt9174558', 'Dopesick', 2021, 8.6, ['Drama'], 'series'),
+      makeCuratedItem('tt2401256', 'The Night Of', 2016, 8.4, ['Crime', 'Drama', 'Mystery'], 'series'),
+      makeCuratedItem('tt10155688', 'Mare of Easttown', 2021, 8.4, ['Crime', 'Drama', 'Mystery'], 'series'),
+      makeCuratedItem('tt7909970', 'Unbelievable', 2019, 8.4, ['Crime', 'Drama'], 'series'),
+      makeCuratedItem('tt0374463', 'The Pacific', 2010, 8.3, ['Action', 'Drama', 'War'], 'series'),
+      makeCuratedItem('tt5516154', 'Godless', 2017, 8.3, ['Action', 'Drama'], 'series'),
+      makeCuratedItem('tt31806037', 'Adolescence', 2025, 8.3, ['Crime', 'Drama', 'Thriller'], 'series'),
+      makeCuratedItem('tt7049682', 'Watchmen', 2019, 8.2, ['Crime', 'Drama', 'Mystery'], 'series'),
+      makeCuratedItem('tt1596342', 'Black Bird', 2022, 8.1, ['Biography', 'Crime', 'Drama'], 'series'),
+      makeCuratedItem('tt11016042', 'Ripley', 2024, 8.1, ['Crime', 'Drama', 'Thriller'], 'series'),
+      makeCuratedItem('tt2649356', 'Sharp Objects', 2018, 8.1, ['Crime', 'Drama', 'Mystery'], 'series'),
+      makeCuratedItem('tt14403178', 'Beef', 2023, 8.0, ['Comedy', 'Drama'], 'series'),
+      makeCuratedItem('tt7493974', 'Bodyguard', 2018, 8.1, ['Crime', 'Drama', 'Thriller'], 'series'),
+      makeCuratedItem('tt9059760', 'Normal People', 2020, 8.4, ['Drama', 'Romance'], 'series'),
+      makeCuratedItem('tt13649112', 'Baby Reindeer', 2024, 7.7, ['Biography', 'Drama'], 'series')
+    ],
+    world: [
+      makeCuratedItem('tt0317248', 'City of God', 2002, 8.6, ['Crime', 'Drama']),
+      makeCuratedItem('tt0047478', 'Seven Samurai', 1954, 8.6, ['Action', 'Drama']),
+      makeCuratedItem('tt0118799', 'Life Is Beautiful', 1997, 8.6, ['Comedy', 'Drama', 'Romance']),
+      makeCuratedItem('tt0245429', 'Spirited Away', 2001, 8.6, ['Animation', 'Adventure', 'Family']),
+      makeCuratedItem('tt6751668', 'Parasite', 2019, 8.5, ['Drama', 'Thriller']),
+      makeCuratedItem('tt0095765', 'Cinema Paradiso', 1988, 8.5, ['Drama', 'Romance']),
+      makeCuratedItem('tt1675434', 'The Intouchables', 2011, 8.5, ['Biography', 'Comedy', 'Drama']),
+      makeCuratedItem('tt0095327', 'Grave of the Fireflies', 1988, 8.5, ['Animation', 'Drama', 'War']),
+      makeCuratedItem('tt0405094', 'The Lives of Others', 2006, 8.4, ['Drama', 'Mystery', 'Thriller']),
+      makeCuratedItem('tt0364569', 'Oldboy', 2003, 8.3, ['Action', 'Drama', 'Mystery']),
+      makeCuratedItem('tt8267604', 'Capernaum', 2018, 8.4, ['Drama']),
+      makeCuratedItem('tt0091251', 'Come and See', 1985, 8.4, ['Drama', 'Thriller', 'War']),
+      makeCuratedItem('tt5311514', 'Your Name.', 2016, 8.4, ['Animation', 'Drama', 'Fantasy']),
+      makeCuratedItem('tt2106476', 'The Hunt', 2012, 8.3, ['Drama']),
+      makeCuratedItem('tt1255953', 'Incendies', 2010, 8.3, ['Drama', 'Mystery', 'War']),
+      makeCuratedItem('tt1832382', 'A Separation', 2011, 8.3, ['Drama']),
+      makeCuratedItem('tt0211915', 'Amélie', 2001, 8.3, ['Comedy', 'Romance']),
+      makeCuratedItem('tt0457430', "Pan's Labyrinth", 2006, 8.2, ['Drama', 'Fantasy', 'War']),
+      makeCuratedItem('tt0353969', 'Memories of Murder', 2003, 8.1, ['Crime', 'Drama', 'Mystery']),
+      makeCuratedItem('tt0079944', 'Stalker', 1979, 8.1, ['Drama', 'Sci-Fi']),
+      makeCuratedItem('tt10288566', 'Another Round', 2020, 7.7, ['Comedy', 'Drama']),
+      makeCuratedItem('tt17009710', 'Anatomy of a Fall', 2023, 7.7, ['Crime', 'Drama', 'Thriller']),
+      makeCuratedItem('tt1016150', 'All Quiet on the Western Front', 2022, 7.8, ['Action', 'Drama', 'War'])
+    ],
+    bottom: [
+      makeCuratedItem('tt1213644', 'Disaster Movie', 2008, 1.9, ['Comedy', 'Sci-Fi']),
+      makeCuratedItem('tt1316037', 'Birdemic: Shock and Terror', 2010, 1.7, ['Horror', 'Thriller']),
+      makeCuratedItem('tt0270846', 'Superbabies: Baby Geniuses 2', 2004, 1.5, ['Comedy', 'Family', 'Sci-Fi']),
+      makeCuratedItem('tt0362165', 'Son of the Mask', 2005, 2.3, ['Comedy', 'Family', 'Fantasy']),
+      makeCuratedItem('tt0799949', 'Epic Movie', 2007, 2.4, ['Adventure', 'Comedy']),
+      makeCuratedItem('tt0185183', 'Battlefield Earth', 2000, 2.5, ['Action', 'Adventure', 'Sci-Fi']),
+      makeCuratedItem('tt1098327', 'Dragonball Evolution', 2009, 2.5, ['Action', 'Adventure', 'Fantasy']),
+      makeCuratedItem('tt0369226', 'Alone in the Dark', 2005, 2.4, ['Action', 'Horror', 'Sci-Fi']),
+      makeCuratedItem('tt0299930', 'Gigli', 2003, 2.6, ['Comedy', 'Crime', 'Romance']),
+      makeCuratedItem('tt5697572', 'Cats', 2019, 2.8, ['Comedy', 'Drama', 'Family']),
+      makeCuratedItem('tt0810913', 'Jack and Jill', 2011, 3.3, ['Comedy']),
+      makeCuratedItem('tt0327554', 'Catwoman', 2004, 3.4, ['Action', 'Crime', 'Fantasy']),
+      makeCuratedItem('tt0368226', 'The Room', 2003, 3.6, ['Drama']),
+      makeCuratedItem('tt11057302', 'Madame Web', 2024, 4.0, ['Action', 'Adventure', 'Sci-Fi']),
+      makeCuratedItem('tt4978420', 'Borderlands', 2024, 4.7, ['Action', 'Adventure', 'Sci-Fi']),
+      makeCuratedItem('tt5108870', 'Morbius', 2022, 5.1, ['Action', 'Adventure', 'Horror'])
+    ]
+  };
+
+  function hdPosterUrl(imdbId, fallback) {
+    if (imdbId && /^tt\d+$/i.test(imdbId)) {
+      return 'https://images.metahub.space/poster/medium/' + imdbId + '/img';
+    }
+    return fallback || '';
+  }
+
+  function hdBackdropUrl(imdbId, fallback) {
+    if (imdbId && /^tt\d+$/i.test(imdbId)) {
+      return 'https://images.metahub.space/background/medium/' + imdbId + '/img';
+    }
+    return fallback || '';
+  }
+
+  function extractYear(raw) {
+    const m = String(raw || '').match(/(19|20)\d{2}/);
+    return m ? Number(m[0]) : 0;
+  }
+
+  function matchesYearFilter(yearNum, filterVal) {
+    if (!filterVal) return true;
+    if (!yearNum) return false;
+    if (filterVal === 'recent2') return yearNum >= 2025 && yearNum <= 2026;
+    if (/^\d{4}$/.test(filterVal)) return yearNum === Number(filterVal);
+    if (filterVal === '2020s') return yearNum >= 2020 && yearNum <= 2029;
+    if (filterVal === '2010s') return yearNum >= 2010 && yearNum <= 2019;
+    if (filterVal === '2000s') return yearNum >= 2000 && yearNum <= 2009;
+    if (filterVal === '1990s') return yearNum >= 1990 && yearNum <= 1999;
+    if (filterVal === 'classic') return yearNum > 0 && yearNum < 1990;
+    return true;
+  }
+
+  function normalizeYtsMovie(m) {
+    const imdbId = m.imdb_code || '';
+    const genres = Array.isArray(m.genres) ? m.genres : [];
+    const rating = Number(m.rating) || 0;
+    const year = Number(m.year) || 0;
+    return {
+      imdbId: imdbId,
+      title: m.title_english || m.title || '',
+      year: year,
+      yearText: year ? String(year) : '',
+      rating: rating,
+      ratingText: rating > 0 ? rating.toFixed(1) : '',
+      genres: genres,
+      type: 'movie',
+      kind: 'Movie',
+      posterUrl: hdPosterUrl(imdbId, m.large_cover_image || m.medium_cover_image || ''),
+      fallbackPoster: m.large_cover_image || m.medium_cover_image || '',
+      backdropUrl: hdBackdropUrl(imdbId, m.background_image_original || m.background_image || ''),
+      description: m.synopsis || m.summary || '',
+      popularity: (Number(m.like_count) || 0) + (Number(m.download_count) || 0) * 0.01
+    };
+  }
+
+  function normalizeCinemetaItem(m, fallbackType) {
+    const imdbId = m.imdb_id || m.id || '';
+    const type = m.type === 'series' ? 'series' : (fallbackType || 'movie');
+    const genres = Array.isArray(m.genres) ? m.genres : (Array.isArray(m.genre) ? m.genre : []);
+    const rating = parseFloat(m.imdbRating) || 0;
+    const year = extractYear(m.releaseInfo || m.year);
+    const pop = m.popularities
+      ? ((Number(m.popularities.trakt) || 0) + (Number(m.popularities.moviedb) || 0))
+      : 0;
+    return {
+      imdbId: imdbId,
+      title: m.name || '',
+      year: year,
+      yearText: m.releaseInfo ? String(m.releaseInfo) : (year ? String(year) : ''),
+      rating: rating,
+      ratingText: rating > 0 ? rating.toFixed(1) : '',
+      genres: genres,
+      type: type,
+      kind: type === 'series' ? 'Series' : 'Movie',
+      posterUrl: hdPosterUrl(imdbId, m.poster || ''),
+      fallbackPoster: m.poster || '',
+      backdropUrl: hdBackdropUrl(imdbId, m.background || ''),
+      description: m.description || '',
+      popularity: pop
+    };
+  }
+
+  function buildYtsUrl(filters) {
+    const params = new URLSearchParams();
+    params.set('limit', '50');
+    params.set('page', String(Math.max(1, Number(filters.page) || 1)));
+    if (filters.query) {
+      params.set('query_term', filters.query.trim());
+    }
+    if (filters.genre) {
+      params.set('genre', filters.genre.toLowerCase());
+    }
+    if (filters.minRating) {
+      params.set('minimum_rating', String(Math.floor(Number(filters.minRating))));
+    }
+    // For "IMDb Rating" sort, use download_count with minimum_rating so iconic high-vote films rank first,
+    // then sort strictly by IMDb rating client-side; avoids obscure 100-vote films flooding page 1.
+    if (filters.sort === 'newest') {
+      params.set('sort_by', 'year');
+    } else if (filters.sort === 'popular') {
+      params.set('sort_by', 'download_count');
+    } else {
+      params.set('sort_by', filters.minRating && Number(filters.minRating) >= 7.5 ? 'download_count' : 'rating');
+    }
+    params.set('order_by', 'desc');
+    return YTS_API + '?' + params.toString();
+  }
+
+  function buildCinemetaUrls(filters) {
+    const type = filters.type === 'series' ? 'series' : 'movie';
+    const page = Math.max(1, Number(filters.page) || 1);
+    const skip = (page - 1) * 50;
+
+    if (filters.query) {
+      const q = encodeURIComponent(filters.query.trim());
+      return [
+        CINEMETA_BASE + '/movie/top/search=' + q + '.json',
+        CINEMETA_BASE + '/series/top/search=' + q + '.json'
+      ];
+    }
+
+    const skipSeg = skip > 0 ? ('/skip=' + skip) : '';
+    if (filters.year === 'recent2') {
+      return [
+        CINEMETA_BASE + '/' + type + '/year/genre=2026' + skipSeg + '.json',
+        CINEMETA_BASE + '/' + type + '/year/genre=2025' + skipSeg + '.json'
+      ];
+    }
+    if (filters.year && /^\d{4}$/.test(filters.year)) {
+      return [CINEMETA_BASE + '/' + type + '/year/genre=' + encodeURIComponent(filters.year) + skipSeg + '.json'];
+    }
+    if (filters.genre) {
+      const cat = filters.sort === 'popular' ? 'top' : 'imdbRating';
+      return [
+        CINEMETA_BASE + '/' + type + '/' + cat + '/genre=' + encodeURIComponent(filters.genre) + skipSeg + '.json',
+        CINEMETA_BASE + '/' + type + '/' + (cat === 'top' ? 'imdbRating' : 'top') + '/genre=' + encodeURIComponent(filters.genre) + skipSeg + '.json'
+      ];
+    }
+    if (filters.sort === 'popular') {
+      return [CINEMETA_BASE + '/' + type + '/top' + skipSeg + '.json'];
+    }
+    return [
+      CINEMETA_BASE + '/' + type + '/top' + skipSeg + '.json',
+      CINEMETA_BASE + '/' + type + '/imdbRating' + skipSeg + '.json'
+    ];
+  }
+
+  function applyFiltersAndSort(items, filters) {
+    const seen = new Set();
+    const minRating = Number(filters.minRating) || 0;
+    const wantGenre = String(filters.genre || '').toLowerCase();
+    const wantType = filters.query ? '' : (filters.type || '');
+    const out = [];
+
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i];
+      if (!it || !it.title) continue;
+      const key = it.imdbId || (it.title.toLowerCase() + ':' + it.year);
+      if (seen.has(key)) continue;
+      seen.add(key);
+
+      if (wantType && it.type !== wantType) continue;
+      if (minRating > 0 && it.rating < minRating) continue;
+      if (filters.sort === 'rating' && !filters.query && it.rating <= 0) continue;
+      if (wantGenre && !it.genres.some(g => String(g).toLowerCase() === wantGenre)) continue;
+      if (!matchesYearFilter(it.year, filters.year)) continue;
+
+      out.push(it);
+    }
+
+    if (filters.sort === 'newest') {
+      out.sort((a, b) => (b.year - a.year) || (b.rating - a.rating));
+    } else if (filters.sort === 'popular') {
+      out.sort((a, b) => (b.popularity - a.popularity) || (b.rating - a.rating));
+    } else {
+      out.sort((a, b) => (b.rating - a.rating) || (b.popularity - a.popularity));
+    }
+    return out;
+  }
+
+  function pickBestRezkaMatch(hits, targetTitle, targetYear, targetType) {
+    if (!Array.isArray(hits) || hits.length === 0) return null;
+    const wantYear = String(targetYear || '');
+    const wantSeries = targetType === 'series';
+    const normTitle = String(targetTitle || '').toLowerCase().replace(/[^a-z0-9а-яё]+/gi, ' ').trim();
+
+    let best = hits[0];
+    let bestScore = -1;
+    for (let i = 0; i < hits.length; i++) {
+      const h = hits[i];
+      let score = 0;
+      if (wantYear && String(h.meta || '').includes(wantYear)) score += 50;
+      if (wantSeries && h.kind === 'Series') score += 35;
+      if (!wantSeries && h.kind === 'Film') score += 20;
+      const hTitle = String(h.title || '').toLowerCase();
+      if (normTitle && hTitle.includes(normTitle)) score += 25;
+      if (i === 0) score += 10;
+      if (score > bestScore) {
+        bestScore = score;
+        best = h;
+      }
+    }
+    return best;
+  }
+
+  function formatMoney(raw) {
+    const num = Number(raw);
+    if (!Number.isFinite(num) || num <= 0) return '';
+    if (num >= 1e9) return '$' + (num / 1e9).toFixed(2).replace(/\.00$/, '') + 'B';
+    if (num >= 1e6) return '$' + (num / 1e6).toFixed(1).replace(/\.0$/, '') + 'M';
+    if (num >= 1e3) return '$' + Math.round(num / 1e3) + 'K';
+    return '$' + Math.round(num);
+  }
+
+  function buildMetaUrl(type, imdbId) {
+    if (!imdbId || !/^tt\d+$/i.test(imdbId)) return '';
+    const t = type === 'series' ? 'series' : 'movie';
+    return 'https://v3-cinemeta.strem.io/meta/' + t + '/' + imdbId + '.json';
+  }
+
+  function buildWikidataFinanceUrl(imdbId) {
+    if (!imdbId || !/^tt\d+$/i.test(imdbId)) return '';
+    const sparql = 'SELECT (MAX(?b) AS ?budget) (MAX(?bo) AS ?boxOffice) WHERE { ?item wdt:P345 "' + imdbId + '". OPTIONAL { ?item wdt:P2130 ?b. } OPTIONAL { ?item wdt:P2142 ?bo. } }';
+    return 'https://query.wikidata.org/sparql?format=json&query=' + encodeURIComponent(sparql);
+  }
+
+  return {
+    TYPES,
+    SORTS,
+    RATINGS,
+    GENRES,
+    YEARS,
+    CURATED_COLLECTIONS,
+    hdPosterUrl,
+    hdBackdropUrl,
+    matchesYearFilter,
+    normalizeYtsMovie,
+    normalizeCinemetaItem,
+    buildYtsUrl,
+    buildCinemetaUrls,
+    applyFiltersAndSort,
+    pickBestRezkaMatch,
+    formatMoney,
+    buildMetaUrl,
+    buildWikidataFinanceUrl
+  };
+});

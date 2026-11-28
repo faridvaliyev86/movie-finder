@@ -1,0 +1,1332 @@
+package com.moviefinder.cast;
+
+import android.Manifest;
+import android.annotation.SuppressLint;
+import android.app.AlertDialog;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.text.InputType;
+import android.text.TextUtils;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.KeyEvent;
+import android.view.View;
+import android.view.inputmethod.EditorInfo;
+import android.webkit.CookieManager;
+import android.webkit.JavascriptInterface;
+import android.webkit.WebChromeClient;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.ProgressBar;
+import android.widget.TextView;
+
+import androidx.activity.OnBackPressedCallback;
+import androidx.appcompat.app.AppCompatActivity;
+
+import com.google.android.gms.cast.framework.CastContext;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+public final class MainActivity extends AppCompatActivity {
+    private static final int REQUEST_NOTIFICATIONS = 4202;
+    private static final int REQUEST_PHONE_PLAYER = 4203;
+    private static final String DEFAULT_UA =
+        "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
+
+    private static final String STREAM_SNIFFER_JS =
+        "(function(){"
+        + "if(window.__mfHooked)return;window.__mfHooked=true;"
+        + "function report(u,k){if(typeof u==='string'&&u.indexOf('http')===0&&window.__mfNative){try{window.__mfNative.onMediaUrl(u,k||'video');}catch(e){}}}"
+        + "var origFetch=window.fetch;if(origFetch){window.fetch=function(i){try{var u=typeof i==='string'?i:(i&&i.url);report(u,'net');}catch(e){}return origFetch.apply(this,arguments);};}"
+        + "var origOpen=XMLHttpRequest.prototype.open;XMLHttpRequest.prototype.open=function(m,u){try{report(u,'net');}catch(e){}return origOpen.apply(this,arguments);};"
+        + "function scan(){try{"
+        + "document.querySelectorAll('video,source').forEach(function(el){if(el.src)report(el.src,'video');if(el.currentSrc)report(el.currentSrc,'video');});"
+        + "document.querySelectorAll('track').forEach(function(tr){if(tr.src)report(tr.src,'sub:'+(tr.label||tr.srclang||'Sub'));});"
+        + "}catch(e){}}"
+        + "setInterval(scan,1500);scan();"
+        + "})();";
+
+    private static final String REZKA_EXTRACT_JS =
+        "(function(){"
+        + "try{"
+        + "var html=document.documentElement?document.documentElement.innerHTML:'';"
+        + "var titleText=document.title||'';"
+        + "var isChallenge=titleText.indexOf('Проверяем')!==-1||html.indexOf('within.website')!==-1||html.indexOf('cf-browser-verification')!==-1;"
+        + "if(isChallenge){window.__mfNative.onRezkaExtract(JSON.stringify({challenge:true,url:location.href}));return;}"
+        + "var h1=document.querySelector('h1[itemprop=\"name\"],.b-post__title h1');"
+        + "var orig=document.querySelector('.b-post__origtitle');"
+        + "var desc=document.querySelector('.b-post__description_text');"
+        + "var img=document.querySelector('.b-sidecover img');"
+        + "var imdb=document.querySelector('.b-post__info_rates .imdb .bold');"
+        + "var kp=document.querySelector('.b-post__info_rates .kp .bold');"
+        + "var idEl=document.querySelector('#send-video-issue,[data-id]');"
+        + "var id=idEl?idEl.getAttribute('data-id'):'';"
+        + "if(!id){var mId=location.pathname.match(/\\/(\\d+)-/);if(mId)id=mId[1];}"
+        + "var translators=[];"
+        + "document.querySelectorAll('#translators-list .b-translator__item').forEach(function(el){"
+        + "  translators.push({"
+        + "    id:el.getAttribute('data-translator_id')||'',"
+        + "    name:(el.textContent||'').trim(),"
+        + "    active:el.classList.contains('active'),"
+        + "    camrip:el.getAttribute('data-camrip')||'0',"
+        + "    ads:el.getAttribute('data-ads')||'0',"
+        + "    director:el.getAttribute('data-director')||'0'"
+        + "  });"
+        + "});"
+        + "var seasons=[];"
+        + "document.querySelectorAll('#simple-seasons-tabs .b-simple_season__item').forEach(function(el){"
+        + "  seasons.push({id:el.getAttribute('data-tab_id')||'',name:(el.textContent||'').trim(),active:el.classList.contains('active')});"
+        + "});"
+        + "var episodes=[];"
+        + "document.querySelectorAll('#simple-episodes-tabs .b-simple_episode__item').forEach(function(el){"
+        + "  episodes.push({season:el.getAttribute('data-season_id')||'',episode:el.getAttribute('data-episode_id')||'',name:(el.textContent||'').trim(),active:el.classList.contains('active')});"
+        + "});"
+        + "var isSeries=seasons.length>0||episodes.length>0||html.indexOf('initCDNSeriesEvents')!==-1;"
+        + "var rawStreams='';var rawSubtitles='';var defTransId='';"
+        + "if(window.CDNPlayerInfo){rawStreams=CDNPlayerInfo.streams||'';rawSubtitles=CDNPlayerInfo.subtitle||'';}"
+        + "var scripts=document.querySelectorAll('script');"
+        + "for(var i=0;i<scripts.length;i++){"
+        + "  var st=scripts[i].textContent||'';"
+        + "  var mi=st.match(/initCDN(?:Movies|Series)Events\\s*\\(\\s*(\\d+)\\s*,\\s*(\\d+)/);"
+        + "  if(mi){if(!id)id=mi[1];defTransId=mi[2];}"
+        + "  if(!rawStreams){var ms=st.match(/\"streams\"\\s*:\\s*\"([^\"]+)\"/);if(ms)rawStreams=ms[1].replace(/\\\\\\//g,'/');}"
+        + "  if(!rawSubtitles){var msub=st.match(/\"subtitle\"\\s*:\\s*\"([^\"]+)\"/);if(msub)rawSubtitles=msub[1].replace(/\\\\\\//g,'/');}"
+        + "}"
+        + "if(translators.length===0&&defTransId){translators.push({id:defTransId,name:'Default',active:true,camrip:'0',ads:'0',director:'0'});}"
+        + "var infoLines=[];"
+        + "document.querySelectorAll('.b-post__info tr').forEach(function(tr){"
+        + "  var tds=tr.querySelectorAll('td');if(tds.length>=2){"
+        + "    var k=(tds[0].textContent||'').trim();var v=(tds[1].textContent||'').replace(/\\s+/g,' ').trim();"
+        + "    if(/Год|Страна|Жанр|Время|Режиссер/i.test(k)&&v)infoLines.push(v);"
+        + "  }"
+        + "});"
+        + "var ratingParts=[];"
+        + "if(imdb&&imdb.textContent)ratingParts.push('IMDb '+imdb.textContent.trim());"
+        + "if(kp&&kp.textContent)ratingParts.push('KP '+kp.textContent.trim());"
+        + "window.__mfNative.onRezkaExtract(JSON.stringify({"
+        + "  challenge:false,"
+        + "  id:id,"
+        + "  url:location.href,"
+        + "  title:h1?(h1.textContent||'').trim():titleText,"
+        + "  origTitle:orig?(orig.textContent||'').trim():'',"
+        + "  posterUrl:img?(img.src||''):'',"
+        + "  description:desc?(desc.textContent||'').trim():'',"
+        + "  rating:ratingParts.join(' · '),"
+        + "  meta:infoLines.slice(0,4).join(' · '),"
+        + "  isSeries:isSeries,"
+        + "  translators:translators,"
+        + "  seasons:seasons,"
+        + "  episodes:episodes,"
+        + "  rawStreams:rawStreams,"
+        + "  rawSubtitles:rawSubtitles"
+        + "}));"
+        + "}catch(e){window.__mfNative.onRezkaExtract(JSON.stringify({error:String(e)}));}"
+        + "})();";
+
+    private final ExecutorService workers = Executors.newFixedThreadPool(6);
+    private final Map<String, StreamDetector.DetectedStream> detectedStreams = new LinkedHashMap<>();
+    private final Map<String, String> detectedSubtitles = new LinkedHashMap<>();
+
+    private CastController castController;
+    private DlnaController dlnaController;
+    private WebView uiWebView;
+    private WebView siteWebView;
+    private LinearLayout siteContainer;
+    private EditText urlInput;
+    private ProgressBar siteProgress;
+    private TextView siteCastStatusBtn;
+    private LinearLayout streamBar;
+    private TextView streamSummaryText;
+    private Button castNowBtn;
+    private Button phonePlayBtn;
+    private Button qualityPickerBtn;
+
+    private String currentSiteTitle = "";
+    private String currentSitePoster = "";
+    private String currentSiteUrl = "";
+    private String selectedStreamUrl = "";
+    private boolean useProxyForCast = true;
+    private String pendingExtractReqId = null;
+    private boolean extractAutoHid = false;
+    private CastController.PendingCastRequest pendingUnifiedCast = null;
+
+    @SuppressLint("SetJavaScriptEnabled")
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        requestNotificationPermission();
+
+        FrameLayout root = new FrameLayout(this);
+        root.setBackgroundColor(Color.parseColor("#0A1220"));
+        root.setOnApplyWindowInsetsListener((view, insets) -> {
+            view.setPadding(
+                insets.getSystemWindowInsetLeft(),
+                insets.getSystemWindowInsetTop(),
+                insets.getSystemWindowInsetRight(),
+                insets.getSystemWindowInsetBottom()
+            );
+            return insets;
+        });
+
+        uiWebView = createUiWebView();
+        root.addView(uiWebView, new FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT
+        ));
+
+        siteContainer = createSiteBrowserOverlay();
+        siteContainer.setVisibility(View.GONE);
+        root.addView(siteContainer, new FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT
+        ));
+
+        setContentView(root);
+
+        CastController.StateListener castStateListener = new CastController.StateListener() {
+            @Override
+            public void onStateChanged(JSONObject state) {
+                if (!state.optBoolean("connected", false) && dlnaController != null && dlnaController.isConnected()) {
+                    return;
+                }
+                emitStateToUi(state);
+            }
+
+            @Override
+            public void onCastEvent(String type, String message) {
+                emitEventToUi(type, message);
+            }
+        };
+
+        CastController.StateListener dlnaStateListener = new CastController.StateListener() {
+            @Override
+            public void onStateChanged(JSONObject state) {
+                if (!state.optBoolean("connected", false) && castController != null && castController.isConnected()) {
+                    return;
+                }
+                emitStateToUi(state);
+            }
+
+            @Override
+            public void onCastEvent(String type, String message) {
+                emitEventToUi(type, message);
+            }
+        };
+
+        castController = new CastController(this, castStateListener);
+        dlnaController = new DlnaController(this, dlnaStateListener);
+
+        uiWebView.loadUrl("file:///android_asset/index.html");
+
+        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                if (siteContainer != null && siteContainer.getVisibility() == View.VISIBLE) {
+                    if (siteWebView != null && siteWebView.canGoBack()) {
+                        siteWebView.goBack();
+                        return;
+                    }
+                    closeSiteOverlay(false);
+                    return;
+                }
+                if (uiWebView != null) {
+                    uiWebView.evaluateJavascript("window.__handleBack ? window.__handleBack() : false", value -> {
+                        if (!"true".equals(value)) {
+                            finish();
+                        }
+                    });
+                } else {
+                    finish();
+                }
+            }
+        });
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (castController != null) castController.onResume();
+    }
+
+    @Override
+    protected void onPause() {
+        if (castController != null) castController.onPause();
+        super.onPause();
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (castController != null) castController.onDestroy();
+        if (dlnaController != null) dlnaController.onDestroy();
+        workers.shutdownNow();
+        super.onDestroy();
+    }
+
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        if (dlnaController != null && dlnaController.isConnected() && event.getAction() == KeyEvent.ACTION_DOWN) {
+            if (event.getKeyCode() == KeyEvent.KEYCODE_VOLUME_UP) {
+                dlnaController.adjustVolume(0.06);
+                return true;
+            }
+            if (event.getKeyCode() == KeyEvent.KEYCODE_VOLUME_DOWN) {
+                dlnaController.adjustVolume(-0.06);
+                return true;
+            }
+        }
+        try {
+            CastContext ctx = CastContext.getSharedInstance(this);
+            if (ctx != null && ctx.onDispatchVolumeKeyEventBeforeJellyBean(event)) {
+                return true;
+            }
+        } catch (Exception ignored) {
+        }
+        return super.dispatchKeyEvent(event);
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQUEST_PHONE_PLAYER && data != null) {
+            String action = data.getStringExtra(PhonePlayerActivity.RESULT_ACTION);
+            double posSec = data.getDoubleExtra(PhonePlayerActivity.RESULT_POSITION_SEC, 0.0);
+            double durSec = data.getDoubleExtra(PhonePlayerActivity.RESULT_DURATION_SEC, 0.0);
+            String mediaKey = data.getStringExtra(PhonePlayerActivity.RESULT_MEDIA_KEY);
+            int qIdx = data.getIntExtra(PhonePlayerActivity.RESULT_QUALITY_INDEX, 0);
+            String trId = data.getStringExtra(PhonePlayerActivity.RESULT_TRANSLATOR_ID);
+            int subIdx = data.getIntExtra(PhonePlayerActivity.RESULT_SUBTITLE_INDEX, -1);
+            if (action != null && uiWebView != null) {
+                try {
+                    JSONObject payload = new JSONObject();
+                    payload.put("positionSec", posSec);
+                    payload.put("durationSec", durSec);
+                    payload.put("mediaKey", mediaKey == null ? "" : mediaKey);
+                    payload.put("index", qIdx);
+                    payload.put("translatorId", trId == null ? "" : trId);
+                    payload.put("subtitleIndex", subIdx);
+                    uiWebView.evaluateJavascript(
+                        "window.__phonePlayerAction && window.__phonePlayerAction("
+                            + JSONObject.quote(action) + "," + JSONObject.quote(payload.toString()) + ")",
+                        null
+                    );
+                } catch (Exception ignored) {
+                }
+            }
+        }
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private WebView createUiWebView() {
+        WebView wv = new WebView(this);
+        wv.setBackgroundColor(Color.parseColor("#0A1220"));
+        WebSettings s = wv.getSettings();
+        s.setJavaScriptEnabled(true);
+        s.setDomStorageEnabled(true);
+        s.setAllowFileAccess(true);
+        s.setAllowContentAccess(false);
+        s.setAllowFileAccessFromFileURLs(false);
+        s.setAllowUniversalAccessFromFileURLs(false);
+        s.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
+        wv.setWebViewClient(new WebViewClient() {
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                Uri uri = request.getUrl();
+                if ("file".equals(uri.getScheme()) && "/android_asset/index.html".equals(uri.getPath())) {
+                    return false;
+                }
+                openSiteOverlay(uri.toString(), "", "");
+                return true;
+            }
+        });
+        wv.addJavascriptInterface(new UiBridge(), "MovieFinderNative");
+        return wv;
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private LinearLayout createSiteBrowserOverlay() {
+        LinearLayout container = new LinearLayout(this);
+        container.setOrientation(LinearLayout.VERTICAL);
+        container.setBackgroundColor(Color.parseColor("#0A1220"));
+
+        // Top navigation bar
+        LinearLayout topBar = new LinearLayout(this);
+        topBar.setOrientation(LinearLayout.HORIZONTAL);
+        topBar.setGravity(Gravity.CENTER_VERTICAL);
+        topBar.setBackgroundColor(Color.parseColor("#0D1726"));
+        topBar.setPadding(dp(8), dp(8), dp(8), dp(8));
+
+        TextView closeBtn = makeNavButton("←", v -> closeSiteOverlay(false));
+        topBar.addView(closeBtn);
+
+        TextView backBtn = makeNavButton("‹", v -> {
+            if (siteWebView != null && siteWebView.canGoBack()) siteWebView.goBack();
+        });
+        topBar.addView(backBtn);
+
+        TextView fwdBtn = makeNavButton("›", v -> {
+            if (siteWebView != null && siteWebView.canGoForward()) siteWebView.goForward();
+        });
+        topBar.addView(fwdBtn);
+
+        urlInput = new EditText(this);
+        urlInput.setSingleLine(true);
+        urlInput.setHint("https://rezka.ag/");
+        urlInput.setHintTextColor(Color.parseColor("#6D8296"));
+        urlInput.setTextColor(Color.parseColor("#E8EDF5"));
+        urlInput.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        urlInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        urlInput.setImeOptions(EditorInfo.IME_ACTION_GO);
+        urlInput.setPadding(dp(10), dp(6), dp(10), dp(6));
+        GradientDrawable inputBg = new GradientDrawable();
+        inputBg.setColor(Color.parseColor("#18283B"));
+        inputBg.setCornerRadius(dp(9));
+        inputBg.setStroke(dp(1), Color.parseColor("#33475D"));
+        urlInput.setBackground(inputBg);
+        urlInput.setOnEditorActionListener((v, actionId, event) -> {
+            if (actionId == EditorInfo.IME_ACTION_GO || (event != null && event.getKeyCode() == KeyEvent.KEYCODE_ENTER)) {
+                String raw = urlInput.getText().toString().trim();
+                if (!raw.isEmpty()) {
+                    if (!raw.startsWith("http://") && !raw.startsWith("https://")) {
+                        raw = "https://" + raw;
+                    }
+                    loadSiteUrl(raw);
+                }
+                return true;
+            }
+            return false;
+        });
+        LinearLayout.LayoutParams urlLp = new LinearLayout.LayoutParams(0, dp(36), 1f);
+        urlLp.setMargins(dp(4), 0, dp(4), 0);
+        topBar.addView(urlInput, urlLp);
+
+        TextView reloadBtn = makeNavButton("↻", v -> {
+            if (siteWebView != null) siteWebView.reload();
+        });
+        topBar.addView(reloadBtn);
+
+        siteCastStatusBtn = makeNavButton("Cast", v -> openUnifiedTvPicker());
+        siteCastStatusBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        siteCastStatusBtn.setPadding(dp(10), dp(6), dp(10), dp(6));
+        topBar.addView(siteCastStatusBtn);
+
+        container.addView(topBar, new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        ));
+
+        siteProgress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        siteProgress.setMax(100);
+        siteProgress.setVisibility(View.GONE);
+        container.addView(siteProgress, new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, dp(3)
+        ));
+
+        // Embedded site WebView
+        siteWebView = new WebView(this);
+        siteWebView.setBackgroundColor(Color.parseColor("#0A1220"));
+        WebSettings ws = siteWebView.getSettings();
+        ws.setJavaScriptEnabled(true);
+        ws.setDomStorageEnabled(true);
+        ws.setUseWideViewPort(true);
+        ws.setLoadWithOverviewMode(true);
+        ws.setBuiltInZoomControls(true);
+        ws.setDisplayZoomControls(false);
+        ws.setLayoutAlgorithm(WebSettings.LayoutAlgorithm.TEXT_AUTOSIZING);
+        ws.setMediaPlaybackRequiresUserGesture(false);
+        ws.setSupportMultipleWindows(false);
+        ws.setJavaScriptCanOpenWindowsAutomatically(false);
+        ws.setUserAgentString(DEFAULT_UA);
+        ws.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
+        CookieManager.getInstance().setAcceptCookie(true);
+        CookieManager.getInstance().setAcceptThirdPartyCookies(siteWebView, true);
+
+        siteWebView.addJavascriptInterface(new Object() {
+            @JavascriptInterface
+            public void onMediaUrl(String url, String kind) {
+                if (kind != null && kind.startsWith("sub:")) {
+                    registerSubtitle(url, kind.substring(4));
+                } else {
+                    inspectCandidateUrl(url);
+                }
+            }
+
+            @JavascriptInterface
+            public void onRezkaExtract(String json) {
+                runOnUiThread(() -> handleRezkaExtractResult(json));
+            }
+
+            @JavascriptInterface
+            public void onRezkaAjax(String requestId, boolean ok, String json) {
+                replyToJs(requestId, ok, json);
+            }
+        }, "__mfNative");
+
+        siteWebView.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public void onProgressChanged(WebView view, int newProgress) {
+                if (newProgress < 100) {
+                    siteProgress.setVisibility(View.VISIBLE);
+                    siteProgress.setProgress(newProgress);
+                } else {
+                    siteProgress.setVisibility(View.GONE);
+                }
+            }
+
+            @Override
+            public void onReceivedTitle(WebView view, String title) {
+                if (title != null && !title.trim().isEmpty() && currentSiteTitle.isEmpty()) {
+                    currentSiteTitle = cleanPageTitle(title);
+                }
+            }
+        });
+
+        siteWebView.setWebViewClient(new WebViewClient() {
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                String url = request.getUrl().toString();
+                if (StreamDetector.isBlockedAdUrl(url)) {
+                    return true;
+                }
+                if (!url.startsWith("http://") && !url.startsWith("https://")) {
+                    return true;
+                }
+                return false;
+            }
+
+            @Override
+            public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
+                currentSiteUrl = url;
+                if (urlInput != null && !urlInput.hasFocus()) {
+                    urlInput.setText(url);
+                }
+                clearDetectedStreams();
+            }
+
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                currentSiteUrl = url;
+                if (urlInput != null && !urlInput.hasFocus()) {
+                    urlInput.setText(url);
+                }
+                view.evaluateJavascript(STREAM_SNIFFER_JS, null);
+                if (pendingExtractReqId != null) {
+                    view.postDelayed(() -> {
+                        if (pendingExtractReqId != null && siteWebView != null) {
+                            siteWebView.evaluateJavascript(REZKA_EXTRACT_JS, null);
+                        }
+                    }, 350L);
+                }
+            }
+
+            @Override
+            public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+                String url = request.getUrl().toString();
+                if (StreamDetector.isBlockedAdUrl(url)) {
+                    return new WebResourceResponse("text/plain", "utf-8", new ByteArrayInputStream(new byte[0]));
+                }
+                inspectCandidateUrl(url);
+                return super.shouldInterceptRequest(view, request);
+            }
+        });
+
+        container.addView(siteWebView, new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f
+        ));
+
+        // Bottom Detected Streams bar
+        streamBar = new LinearLayout(this);
+        streamBar.setOrientation(LinearLayout.VERTICAL);
+        streamBar.setBackgroundColor(Color.parseColor("#122338"));
+        streamBar.setPadding(dp(12), dp(10), dp(12), dp(12));
+
+        streamSummaryText = new TextView(this);
+        streamSummaryText.setText("Tap Play on the video to detect stream for TV casting");
+        streamSummaryText.setTextColor(Color.parseColor("#9FB1C3"));
+        streamSummaryText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        streamSummaryText.setSingleLine(true);
+        streamSummaryText.setEllipsize(TextUtils.TruncateAt.END);
+        streamBar.addView(streamSummaryText);
+
+        LinearLayout actionRow = new LinearLayout(this);
+        actionRow.setOrientation(LinearLayout.HORIZONTAL);
+        actionRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        );
+        rowLp.topMargin = dp(8);
+
+        castNowBtn = makeActionButton("▶ Play", true, v -> {
+            if ((dlnaController != null && dlnaController.isConnected())
+                || (castController != null && castController.isConnected())) {
+                castSelectedStream();
+            } else {
+                playSelectedStreamOnPhone();
+            }
+        });
+        castNowBtn.setEnabled(false);
+        castNowBtn.setAlpha(0.45f);
+        LinearLayout.LayoutParams castLp = new LinearLayout.LayoutParams(0, dp(40), 1.6f);
+        actionRow.addView(castNowBtn, castLp);
+
+        phonePlayBtn = makeActionButton("Phone", false, v -> playSelectedStreamOnPhone());
+        phonePlayBtn.setVisibility(View.GONE);
+        actionRow.addView(phonePlayBtn);
+
+        qualityPickerBtn = makeActionButton("Quality", false, v -> showQualityPickerDialog());
+        qualityPickerBtn.setEnabled(false);
+        qualityPickerBtn.setAlpha(0.45f);
+        LinearLayout.LayoutParams qualLp = new LinearLayout.LayoutParams(0, dp(40), 0.9f);
+        qualLp.leftMargin = dp(8);
+        actionRow.addView(qualityPickerBtn, qualLp);
+
+        streamBar.addView(actionRow, rowLp);
+
+        container.addView(streamBar, new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        ));
+
+        return container;
+    }
+
+    private TextView makeNavButton(String label, View.OnClickListener listener) {
+        TextView tv = new TextView(this);
+        tv.setText(label);
+        tv.setTextColor(Color.parseColor("#DBE6EF"));
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
+        tv.setTypeface(Typeface.DEFAULT_BOLD);
+        tv.setGravity(Gravity.CENTER);
+        tv.setPadding(dp(9), dp(6), dp(9), dp(6));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(Color.parseColor("#18283B"));
+        bg.setCornerRadius(dp(9));
+        bg.setStroke(dp(1), Color.parseColor("#33475D"));
+        tv.setBackground(bg);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT, dp(36)
+        );
+        lp.setMargins(dp(2), 0, dp(2), 0);
+        tv.setLayoutParams(lp);
+        tv.setOnClickListener(listener);
+        return tv;
+    }
+
+    private Button makeActionButton(String label, boolean primary, View.OnClickListener listener) {
+        Button btn = new Button(this);
+        btn.setText(label);
+        btn.setAllCaps(false);
+        btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        btn.setTypeface(Typeface.DEFAULT_BOLD);
+        btn.setTextColor(primary ? Color.parseColor("#172231") : Color.parseColor("#E8EDF5"));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(primary ? Color.parseColor("#DDB05F") : Color.parseColor("#2A4258"));
+        bg.setCornerRadius(dp(10));
+        btn.setBackground(bg);
+        btn.setOnClickListener(listener);
+        return btn;
+    }
+
+    private void updateSiteCastButton(boolean connected, String deviceName) {
+        if (siteCastStatusBtn == null) return;
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(dp(9));
+        if (connected) {
+            bg.setColor(Color.parseColor("#DDB05F"));
+            siteCastStatusBtn.setTextColor(Color.parseColor("#172231"));
+            siteCastStatusBtn.setText("TV");
+            siteCastStatusBtn.setContentDescription("Connected to " + deviceName);
+        } else {
+            bg.setColor(Color.parseColor("#18283B"));
+            bg.setStroke(dp(1), Color.parseColor("#33475D"));
+            siteCastStatusBtn.setTextColor(Color.parseColor("#DBE6EF"));
+            siteCastStatusBtn.setText("Cast");
+        }
+        siteCastStatusBtn.setBackground(bg);
+    }
+
+    private void openSiteOverlay(String url, String title, String posterUrl) {
+        runOnUiThread(() -> {
+            currentSiteTitle = title == null ? "" : title;
+            currentSitePoster = posterUrl == null ? "" : posterUrl;
+            siteContainer.setVisibility(View.VISIBLE);
+            if (url != null && !url.isEmpty()) {
+                loadSiteUrl(url);
+            }
+        });
+    }
+
+    private void closeSiteOverlay(boolean switchToRemote) {
+        runOnUiThread(() -> {
+            pauseSiteVideos();
+            siteContainer.setVisibility(View.GONE);
+            if (switchToRemote && uiWebView != null) {
+                uiWebView.evaluateJavascript("window.__openRemoteTab && window.__openRemoteTab()", null);
+            }
+        });
+    }
+
+    private void loadSiteUrl(String url) {
+        clearDetectedStreams();
+        currentSiteUrl = url;
+        if (urlInput != null) urlInput.setText(url);
+        siteWebView.loadUrl(url);
+    }
+
+    private void pauseSiteVideos() {
+        if (siteWebView != null) {
+            siteWebView.evaluateJavascript(
+                "document.querySelectorAll('video').forEach(function(v){try{v.pause();}catch(e){}});", null
+            );
+        }
+    }
+
+    private void clearDetectedStreams() {
+        synchronized (detectedStreams) {
+            detectedStreams.clear();
+            detectedSubtitles.clear();
+            selectedStreamUrl = "";
+        }
+        runOnUiThread(this::refreshStreamBar);
+    }
+
+    private void inspectCandidateUrl(String url) {
+        if (StreamDetector.isSubtitleUrl(url)) {
+            registerSubtitle(url, "Subtitle");
+            return;
+        }
+        StreamDetector.DetectedStream stream = StreamDetector.classifyVideoUrl(url);
+        if (stream == null) return;
+        boolean changed = false;
+        synchronized (detectedStreams) {
+            if (!detectedStreams.containsKey(stream.url)) {
+                detectedStreams.put(stream.url, stream);
+                changed = true;
+            }
+            if (selectedStreamUrl.isEmpty()) {
+                selectedStreamUrl = pickBestStreamUrl();
+            } else {
+                StreamDetector.DetectedStream current = detectedStreams.get(selectedStreamUrl);
+                if (current == null || stream.score > current.score) {
+                    selectedStreamUrl = stream.url;
+                }
+            }
+        }
+        if (changed) {
+            runOnUiThread(this::refreshStreamBar);
+        }
+    }
+
+    private void registerSubtitle(String url, String label) {
+        if (url == null || !url.startsWith("http")) return;
+        synchronized (detectedStreams) {
+            if (!detectedSubtitles.containsKey(url)) {
+                detectedSubtitles.put(url, (label == null || label.isEmpty()) ? "Subtitle" : label);
+            }
+        }
+        runOnUiThread(this::refreshStreamBar);
+    }
+
+    private String pickBestStreamUrl() {
+        StreamDetector.DetectedStream best = null;
+        for (StreamDetector.DetectedStream s : detectedStreams.values()) {
+            if (best == null || s.score > best.score) {
+                best = s;
+            }
+        }
+        return best != null ? best.url : "";
+    }
+
+    private void refreshStreamBar() {
+        StreamDetector.DetectedStream active;
+        int count;
+        int subCount;
+        synchronized (detectedStreams) {
+            active = detectedStreams.get(selectedStreamUrl);
+            count = detectedStreams.size();
+            subCount = detectedSubtitles.size();
+        }
+        if (active == null) {
+            streamSummaryText.setText("Tap Play on the video to detect stream for TV casting");
+            streamSummaryText.setTextColor(Color.parseColor("#9FB1C3"));
+            castNowBtn.setEnabled(false);
+            castNowBtn.setAlpha(0.45f);
+            castNowBtn.setText("Cast to TV");
+            phonePlayBtn.setEnabled(false);
+            phonePlayBtn.setAlpha(0.45f);
+            qualityPickerBtn.setEnabled(false);
+            qualityPickerBtn.setAlpha(0.45f);
+            qualityPickerBtn.setText("Quality");
+        } else {
+            String subSuffix = subCount > 0 ? (" · " + subCount + " sub" + (subCount > 1 ? "s" : "")) : "";
+            streamSummaryText.setText("Ready: " + active.quality + " " + active.format + subSuffix);
+            streamSummaryText.setTextColor(Color.parseColor("#E7B968"));
+            castNowBtn.setEnabled(true);
+            castNowBtn.setAlpha(1f);
+            castNowBtn.setText("Cast " + active.quality);
+            phonePlayBtn.setEnabled(true);
+            phonePlayBtn.setAlpha(1f);
+            qualityPickerBtn.setEnabled(count > 1);
+            qualityPickerBtn.setAlpha(count > 1 ? 1f : 0.45f);
+            qualityPickerBtn.setText("Streams (" + count + ")");
+        }
+    }
+
+    private void showQualityPickerDialog() {
+        List<StreamDetector.DetectedStream> list;
+        synchronized (detectedStreams) {
+            list = new ArrayList<>(detectedStreams.values());
+        }
+        if (list.isEmpty()) return;
+        Collections.sort(list, (a, b) -> Integer.compare(b.score, a.score));
+        String[] labels = new String[list.size()];
+        for (int i = 0; i < list.size(); i++) {
+            StreamDetector.DetectedStream s = list.get(i);
+            String mark = s.url.equals(selectedStreamUrl) ? "✓ " : "";
+            labels[i] = mark + s.quality + " (" + s.format + ")";
+        }
+        new AlertDialog.Builder(this)
+            .setTitle("Choose detected stream")
+            .setItems(labels, (dialog, which) -> {
+                selectedStreamUrl = list.get(which).url;
+                refreshStreamBar();
+            })
+            .show();
+    }
+
+    private void castSelectedStream() {
+        StreamDetector.DetectedStream active;
+        JSONArray subs = new JSONArray();
+        synchronized (detectedStreams) {
+            active = detectedStreams.get(selectedStreamUrl);
+            int idx = 1;
+            for (Map.Entry<String, String> entry : detectedSubtitles.entrySet()) {
+                try {
+                    JSONObject o = new JSONObject();
+                    o.put("url", entry.getKey());
+                    o.put("label", entry.getValue() + " " + idx++);
+                    o.put("lang", "ru");
+                    subs.put(o);
+                } catch (Exception ignored) {
+                }
+            }
+        }
+        if (active == null) return;
+
+        pauseSiteVideos();
+        String title = currentSiteTitle.isEmpty() ? cleanPageTitle(siteWebView.getTitle()) : currentSiteTitle;
+        String referer = currentSiteUrl;
+        String cookie = CookieManager.getInstance().getCookie(currentSiteUrl);
+
+        // Save to watch history in UI WebView
+        try {
+            JSONObject rec = new JSONObject();
+            rec.put("title", title);
+            rec.put("pageUrl", currentSiteUrl);
+            rec.put("streamUrl", active.url);
+            rec.put("posterUrl", currentSitePoster);
+            rec.put("quality", active.quality);
+            rec.put("referer", referer);
+            rec.put("mimeType", active.mimeType);
+            uiWebView.evaluateJavascript("window.__recordWatch && window.__recordWatch(" + rec.toString() + ")", null);
+        } catch (Exception ignored) {
+        }
+
+        CastController.PendingCastRequest req = new CastController.PendingCastRequest(
+            active.url, title, active.quality + " " + active.format, currentSitePoster,
+            active.mimeType, referer, DEFAULT_UA, cookie, subs.toString(), -1, 0.0, useProxyForCast
+        );
+        dispatchCastRequest(req);
+        closeSiteOverlay(true);
+    }
+
+    private void emitStateToUi(JSONObject state) {
+        runOnUiThread(() -> {
+            boolean connected = state.optBoolean("connected", false);
+            String device = state.optString("deviceName", "");
+            updateSiteCastButton(connected, device);
+            if (uiWebView != null) {
+                uiWebView.evaluateJavascript(
+                    "window.__onCastState && window.__onCastState(" + state.toString() + ")", null
+                );
+            }
+        });
+    }
+
+    private void emitEventToUi(String type, String message) {
+        runOnUiThread(() -> {
+            if (uiWebView != null) {
+                uiWebView.evaluateJavascript(
+                    "window.__onCastEvent && window.__onCastEvent("
+                        + JSONObject.quote(type) + "," + JSONObject.quote(message) + ")", null
+                );
+            }
+        });
+    }
+
+    private void dispatchCastRequest(CastController.PendingCastRequest req) {
+        runOnUiThread(() -> {
+            if (dlnaController != null && dlnaController.isConnected()) {
+                dlnaController.castMedia(req);
+            } else if (castController != null && castController.isConnected()) {
+                castController.castMedia(req);
+            } else {
+                pendingUnifiedCast = req;
+                emitEventToUi("info", "Select your TV to start casting...");
+                showUnifiedChooserDialog();
+            }
+        });
+    }
+
+    private void openUnifiedTvPicker() {
+        runOnUiThread(() -> {
+            if (dlnaController != null && dlnaController.isConnected()) {
+                new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                    .setTitle(dlnaController.getDeviceName() + " (DLNA)")
+                    .setItems(new String[]{"Disconnect", "Switch TV"}, (d, which) -> {
+                        if (which == 0) {
+                            dlnaController.disconnect();
+                        } else {
+                            dlnaController.disconnect();
+                            showUnifiedChooserDialog();
+                        }
+                    })
+                    .show();
+                return;
+            }
+            if (castController != null && castController.isConnected()) {
+                castController.openCastPicker();
+                return;
+            }
+            showUnifiedChooserDialog();
+        });
+    }
+
+    private void showUnifiedChooserDialog() {
+        List<String> labels = new ArrayList<>();
+        List<DlnaController.DlnaDevice> dlnaDevices = new ArrayList<>();
+        labels.add("Google TV / Chromecast…");
+        labels.add("Scanning Wi-Fi for DLNA Smart TVs…");
+
+        android.widget.ArrayAdapter<String> adapter = new android.widget.ArrayAdapter<>(
+            this, android.R.layout.simple_list_item_1, labels
+        );
+
+        AlertDialog dialog = new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Connect to TV")
+            .setAdapter(adapter, (d, which) -> {
+                CastController.PendingCastRequest req = pendingUnifiedCast;
+                pendingUnifiedCast = null;
+                if (which == 0) {
+                    if (castController != null) {
+                        if (req != null) castController.castMedia(req);
+                        else castController.openCastPicker();
+                    }
+                } else {
+                    int dlnaIdx = which - 1;
+                    if (dlnaIdx >= 0 && dlnaIdx < dlnaDevices.size() && dlnaController != null) {
+                        if (castController != null && castController.isConnected()) castController.disconnect();
+                        dlnaController.connect(dlnaDevices.get(dlnaIdx));
+                        if (req != null) dlnaController.castMedia(req);
+                    }
+                }
+            })
+            .setNegativeButton("Cancel", (d, w) -> pendingUnifiedCast = null)
+            .setOnCancelListener(d -> pendingUnifiedCast = null)
+            .create();
+        dialog.show();
+
+        if (dlnaController != null) {
+            dlnaController.discoverDevices(found -> {
+                if (!dialog.isShowing()) return;
+                labels.clear();
+                dlnaDevices.clear();
+                labels.add("Google TV / Chromecast…");
+                if (found.isEmpty()) {
+                    labels.add("No DLNA TVs found on Wi-Fi");
+                } else {
+                    for (DlnaController.DlnaDevice dev : found) {
+                        dlnaDevices.add(dev);
+                        labels.add(dev.friendlyName + " (DLNA)");
+                    }
+                }
+                adapter.notifyDataSetChanged();
+            });
+        }
+    }
+
+    private void handleRezkaExtractResult(String json) {
+        String reqId = pendingExtractReqId;
+        if (reqId == null) return;
+        try {
+            JSONObject obj = new JSONObject(json);
+            if (obj.optBoolean("challenge", false)) {
+                // Let the user's browser complete the site's own verification visibly; keep pendingExtractReqId active
+                extractAutoHid = true;
+                siteContainer.setVisibility(View.VISIBLE);
+                return;
+            }
+            pendingExtractReqId = null;
+            if (extractAutoHid) {
+                extractAutoHid = false;
+                siteContainer.setVisibility(View.GONE);
+            }
+            pauseSiteVideos();
+            if (obj.has("error")) {
+                replyToJs(reqId, false, obj.optString("error", "Extraction failed"));
+            } else {
+                replyToJs(reqId, true, json);
+            }
+        } catch (Exception e) {
+            pendingExtractReqId = null;
+            replyToJs(reqId, false, "Could not parse movie details");
+        }
+    }
+
+    private void playSelectedStreamOnPhone() {
+        StreamDetector.DetectedStream active;
+        synchronized (detectedStreams) {
+            active = detectedStreams.get(selectedStreamUrl);
+        }
+        if (active == null) return;
+        pauseSiteVideos();
+        String title = currentSiteTitle.isEmpty() ? cleanPageTitle(siteWebView.getTitle()) : currentSiteTitle;
+        String cookie = CookieManager.getInstance().getCookie(currentSiteUrl);
+        launchPhonePlayer(active.url, title, currentSiteUrl, cookie, 0, "[]", 0, "[]", "", "[]", -1, false, false, currentSiteUrl);
+    }
+
+    private void launchPhonePlayer(
+        String url, String title, String referer, String cookie, int resumeMs,
+        String qualitiesJson, int qualityIndex,
+        String translatorsJson, String translatorId,
+        String subtitlesJson, int subtitleIndex,
+        boolean hasPrev, boolean hasNext, String mediaKey
+    ) {
+        Intent intent = new Intent(this, PhonePlayerActivity.class);
+        intent.putExtra(PhonePlayerActivity.EXTRA_URL, url);
+        intent.putExtra(PhonePlayerActivity.EXTRA_TITLE, title);
+        intent.putExtra(PhonePlayerActivity.EXTRA_REFERER, referer);
+        intent.putExtra(PhonePlayerActivity.EXTRA_USER_AGENT, DEFAULT_UA);
+        intent.putExtra(PhonePlayerActivity.EXTRA_COOKIE, cookie);
+        intent.putExtra(PhonePlayerActivity.EXTRA_RESUME_MS, resumeMs);
+        intent.putExtra(PhonePlayerActivity.EXTRA_QUALITIES_JSON, qualitiesJson == null ? "[]" : qualitiesJson);
+        intent.putExtra(PhonePlayerActivity.EXTRA_QUALITY_INDEX, qualityIndex);
+        intent.putExtra(PhonePlayerActivity.EXTRA_TRANSLATORS_JSON, translatorsJson == null ? "[]" : translatorsJson);
+        intent.putExtra(PhonePlayerActivity.EXTRA_TRANSLATOR_ID, translatorId == null ? "" : translatorId);
+        intent.putExtra(PhonePlayerActivity.EXTRA_SUBTITLES_JSON, subtitlesJson == null ? "[]" : subtitlesJson);
+        intent.putExtra(PhonePlayerActivity.EXTRA_SUBTITLE_INDEX, subtitleIndex);
+        intent.putExtra(PhonePlayerActivity.EXTRA_HAS_PREV, hasPrev);
+        intent.putExtra(PhonePlayerActivity.EXTRA_HAS_NEXT, hasNext);
+        intent.putExtra(PhonePlayerActivity.EXTRA_MEDIA_KEY, mediaKey == null ? "" : mediaKey);
+        startActivityForResult(intent, REQUEST_PHONE_PLAYER);
+    }
+
+    private static String cleanPageTitle(String raw) {
+        if (raw == null) return "Movie";
+        String cleaned = raw.replaceAll("(?i)\\s*[-–|].*?(rezka|смотреть онлайн).*$", "").trim();
+        return cleaned.isEmpty() ? raw.trim() : cleaned;
+    }
+
+    private void requestNotificationPermission() {
+        if (Build.VERSION.SDK_INT >= 33
+            && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, REQUEST_NOTIFICATIONS);
+        }
+    }
+
+    private int dp(int value) {
+        return (int) TypedValue.applyDimension(
+            TypedValue.COMPLEX_UNIT_DIP, value, getResources().getDisplayMetrics()
+        );
+    }
+
+    private void replyToJs(String requestId, boolean ok, String payload) {
+        runOnUiThread(() -> {
+            if (uiWebView != null) {
+                uiWebView.evaluateJavascript(
+                    "window.__nativeReply && window.__nativeReply("
+                        + JSONObject.quote(requestId) + "," + ok + "," + JSONObject.quote(payload) + ")", null
+                );
+            }
+        });
+    }
+
+    private final class UiBridge {
+        @JavascriptInterface
+        public String getAppVersion() {
+            return "2.5.0";
+        }
+
+        @JavascriptInterface
+        public long getSavedProgress(String mediaKey) {
+            if (mediaKey == null || mediaKey.isEmpty()) return 0L;
+            return getSharedPreferences(PhonePlayerActivity.PREFS_PROGRESS, MODE_PRIVATE)
+                .getLong("pos_" + mediaKey, 0L);
+        }
+
+        @JavascriptInterface
+        public void saveProgress(String mediaKey, double posSec, double durSec) {
+            if (mediaKey == null || mediaKey.isEmpty()) return;
+            long p = Math.max(0L, (long) posSec);
+            long d = Math.max(0L, (long) durSec);
+            if (d > 60 && p > d - 15) p = 0L;
+            getSharedPreferences(PhonePlayerActivity.PREFS_PROGRESS, MODE_PRIVATE)
+                .edit()
+                .putLong("pos_" + mediaKey, p)
+                .putLong("dur_" + mediaKey, d)
+                .apply();
+        }
+
+        @JavascriptInterface
+        public String getCastState() {
+            if (dlnaController != null && dlnaController.isConnected()) {
+                return dlnaController.buildStateJson().toString();
+            }
+            return castController != null ? castController.getCachedStateJson() : "{}";
+        }
+
+        @JavascriptInterface
+        public void setUseProxy(boolean enabled) {
+            useProxyForCast = enabled;
+        }
+
+        @JavascriptInterface
+        public void openCastPicker() {
+            openUnifiedTvPicker();
+        }
+
+        @JavascriptInterface
+        public void openWebPage(String url, String title, String posterUrl) {
+            pendingExtractReqId = null;
+            extractAutoHid = false;
+            openSiteOverlay(url, title, posterUrl);
+        }
+
+        @JavascriptInterface
+        public void loadRezkaMovie(String requestId, String url) {
+            runOnUiThread(() -> {
+                pendingExtractReqId = requestId;
+                extractAutoHid = false;
+                currentSiteUrl = url;
+                if (urlInput != null) urlInput.setText(url);
+                siteWebView.loadUrl(url);
+            });
+        }
+
+        @JavascriptInterface
+        public void fetchRezkaStreams(
+            String requestId, String movieId, String translatorId, boolean isSeries,
+            String season, String episode, String camrip, String ads, String director
+        ) {
+            runOnUiThread(() -> {
+                String action = isSeries ? "get_stream" : "get_movie";
+                StringBuilder body = new StringBuilder();
+                body.append("id=").append(Uri.encode(movieId))
+                    .append("&translator_id=").append(Uri.encode(translatorId))
+                    .append("&action=").append(action);
+                if (isSeries) {
+                    body.append("&season=").append(Uri.encode(season == null || season.isEmpty() ? "1" : season))
+                        .append("&episode=").append(Uri.encode(episode == null || episode.isEmpty() ? "1" : episode));
+                } else {
+                    body.append("&is_camrip=").append(Uri.encode(camrip == null ? "0" : camrip))
+                        .append("&is_ads=").append(Uri.encode(ads == null ? "0" : ads))
+                        .append("&is_director=").append(Uri.encode(director == null ? "0" : director));
+                }
+                String js = "(function(){"
+                    + "fetch('/ajax/get_cdn_series/?t='+Date.now(),{"
+                    + "  method:'POST',credentials:'include',"
+                    + "  headers:{'Content-Type':'application/x-www-form-urlencoded; charset=UTF-8','X-Requested-With':'XMLHttpRequest'},"
+                    + "  body:" + JSONObject.quote(body.toString())
+                    + "}).then(function(r){return r.text();}).then(function(txt){"
+                    + "  try{"
+                    + "    var j=JSON.parse(txt);"
+                    + "    var seasons=[];var episodes=[];"
+                    + "    if(j.seasons){var d1=document.createElement('div');d1.innerHTML=j.seasons;d1.querySelectorAll('.b-simple_season__item').forEach(function(el){seasons.push({id:el.getAttribute('data-tab_id')||'',name:(el.textContent||'').trim(),active:el.classList.contains('active')});});}"
+                    + "    if(j.episodes){var d2=document.createElement('div');d2.innerHTML=j.episodes;d2.querySelectorAll('.b-simple_episode__item').forEach(function(el){episodes.push({season:el.getAttribute('data-season_id')||'',episode:el.getAttribute('data-episode_id')||'',name:(el.textContent||'').trim(),active:el.classList.contains('active')});});}"
+                    + "    window.__mfNative.onRezkaAjax(" + JSONObject.quote(requestId) + ",true,JSON.stringify({success:!!j.success,message:j.message||'',rawStreams:j.url||'',rawSubtitles:j.subtitle||'',seasons:seasons,episodes:episodes}));"
+                    + "  }catch(e){window.__mfNative.onRezkaAjax(" + JSONObject.quote(requestId) + ",false,'Invalid response from rezka');}"
+                    + "}).catch(function(e){window.__mfNative.onRezkaAjax(" + JSONObject.quote(requestId) + ",false,String(e));});"
+                    + "})();";
+                siteWebView.evaluateJavascript(js, null);
+            });
+        }
+
+        @JavascriptInterface
+        public void castDirect(
+            String streamUrl, String title, String subtitle, String posterUrl,
+            String mimeType, String referer, double resumeSec
+        ) {
+            castWithSubtitles(streamUrl, title, subtitle, posterUrl, mimeType, referer, "[]", -1, resumeSec);
+        }
+
+        @JavascriptInterface
+        public void castWithSubtitles(
+            String streamUrl, String title, String subtitle, String posterUrl,
+            String mimeType, String referer, String subtitlesJson, int activeSubtitleIndex, double resumeSec
+        ) {
+            String cookie = referer != null && !referer.isEmpty()
+                ? CookieManager.getInstance().getCookie(referer) : "";
+            CastController.PendingCastRequest req = new CastController.PendingCastRequest(
+                streamUrl, title, subtitle, posterUrl, mimeType,
+                referer, DEFAULT_UA, cookie, subtitlesJson, activeSubtitleIndex, resumeSec, useProxyForCast
+            );
+            dispatchCastRequest(req);
+        }
+
+        @JavascriptInterface
+        public void playOnPhone(String streamUrl, String title, String referer, double resumeSec) {
+            playOnPhoneFull(streamUrl, title, referer, resumeSec, "[]", 0, "[]", "", "[]", -1, false, false, referer != null && !referer.isEmpty() ? referer : streamUrl);
+        }
+
+        @JavascriptInterface
+        public void playOnPhoneFull(
+            String streamUrl, String title, String referer, double resumeSec,
+            String qualitiesJson, int qualityIndex,
+            String translatorsJson, String translatorId,
+            String subtitlesJson, int subtitleIndex,
+            boolean hasPrev, boolean hasNext, String mediaKey
+        ) {
+            String cookie = referer != null && !referer.isEmpty()
+                ? CookieManager.getInstance().getCookie(referer) : "";
+            runOnUiThread(() -> launchPhonePlayer(
+                streamUrl, title, referer, cookie, (int) (resumeSec * 1000.0),
+                qualitiesJson, qualityIndex, translatorsJson, translatorId,
+                subtitlesJson, subtitleIndex, hasPrev, hasNext, mediaKey
+            ));
+        }
+
+        @JavascriptInterface
+        public void togglePlayPause() {
+            if (dlnaController != null && dlnaController.isConnected()) dlnaController.togglePlayPause();
+            else if (castController != null) castController.togglePlayPause();
+        }
+
+        @JavascriptInterface
+        public void stopPlayback() {
+            if (dlnaController != null && dlnaController.isConnected()) dlnaController.stopPlayback();
+            else if (castController != null) castController.stopPlayback();
+        }
+
+        @JavascriptInterface
+        public void seekTo(double seconds) {
+            if (dlnaController != null && dlnaController.isConnected()) dlnaController.seekTo(seconds);
+            else if (castController != null) castController.seekTo(seconds);
+        }
+
+        @JavascriptInterface
+        public void seekBy(double deltaSeconds) {
+            if (dlnaController != null && dlnaController.isConnected()) dlnaController.seekBy(deltaSeconds);
+            else if (castController != null) castController.seekBy(deltaSeconds);
+        }
+
+        @JavascriptInterface
+        public void setVolume(double level) {
+            if (dlnaController != null && dlnaController.isConnected()) dlnaController.setVolume(level);
+            else if (castController != null) castController.setVolume(level);
+        }
+
+        @JavascriptInterface
+        public void adjustVolume(double delta) {
+            if (dlnaController != null && dlnaController.isConnected()) dlnaController.adjustVolume(delta);
+            else if (castController != null) castController.adjustVolume(delta);
+        }
+
+        @JavascriptInterface
+        public void toggleMute() {
+            if (dlnaController != null && dlnaController.isConnected()) dlnaController.toggleMute();
+            else if (castController != null) castController.toggleMute();
+        }
+
+        @JavascriptInterface
+        public void setSubtitleTrack(long trackId) {
+            if (castController != null && castController.isConnected()) castController.setSubtitleTrack(trackId);
+        }
+
+        @JavascriptInterface
+        public void disconnectCast() {
+            runOnUiThread(() -> {
+                if (dlnaController != null && dlnaController.isConnected()) dlnaController.disconnect();
+                if (castController != null) castController.disconnect();
+            });
+        }
+
+        @JavascriptInterface
+        public void fetchText(String requestId, String url) {
+            workers.execute(() -> {
+                HttpURLConnection conn = null;
+                try {
+                    if (!url.startsWith("http://") && !url.startsWith("https://")) {
+                        replyToJs(requestId, false, "Only HTTP/HTTPS URLs are supported.");
+                        return;
+                    }
+                    conn = (HttpURLConnection) new URL(url).openConnection();
+                    conn.setConnectTimeout(15_000);
+                    conn.setReadTimeout(20_000);
+                    conn.setInstanceFollowRedirects(true);
+                    if (url.contains("wikidata.org")) {
+                        conn.setRequestProperty("User-Agent", "MovieFinder/2.5.0 (Android; personal app)");
+                        conn.setRequestProperty("Accept", "application/sparql-results+json,application/json");
+                    } else if (url.contains(".json") || url.contains("/api/")) {
+                        conn.setRequestProperty("User-Agent", DEFAULT_UA);
+                        conn.setRequestProperty("Accept", "application/json,*/*;q=0.8");
+                    } else {
+                        conn.setRequestProperty("User-Agent", DEFAULT_UA);
+                        conn.setRequestProperty("Accept", "text/html,application/xhtml+xml,*/*;q=0.8");
+                        conn.setRequestProperty("Accept-Language", "ru-RU,ru;q=0.9,en-US;q=0.8,en;q=0.7");
+                    }
+                    String cookie = CookieManager.getInstance().getCookie(url);
+                    if (cookie != null && !cookie.isEmpty()) {
+                        conn.setRequestProperty("Cookie", cookie);
+                    }
+                    int code = conn.getResponseCode();
+                    InputStream in = code >= 400 ? conn.getErrorStream() : conn.getInputStream();
+                    ByteArrayOutputStream buf = new ByteArrayOutputStream();
+                    if (in != null) {
+                        byte[] chunk = new byte[16 * 1024];
+                        int n;
+                        int total = 0;
+                        while ((n = in.read(chunk)) != -1) {
+                            total += n;
+                            if (total > 3 * 1024 * 1024) break;
+                            buf.write(chunk, 0, n);
+                        }
+                        in.close();
+                    }
+                    String body = buf.toString(StandardCharsets.UTF_8.name());
+                    if (code >= 200 && code < 300) {
+                        replyToJs(requestId, true, body);
+                    } else {
+                        replyToJs(requestId, false, "HTTP " + code);
+                    }
+                } catch (Exception e) {
+                    replyToJs(requestId, false, e.getMessage() != null ? e.getMessage() : "Network error");
+                } finally {
+                    if (conn != null) conn.disconnect();
+                }
+            });
+        }
+    }
+}

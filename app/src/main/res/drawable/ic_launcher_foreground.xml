@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Rounded TV screen frame -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M29,34 L79,34 A6,6 0 0,1 85,40 L85,68 A6,6 0 0,1 79,74 L56,74"
+        android:strokeWidth="5"
+        android:strokeColor="#E7B968"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <!-- Cast waves bottom-left -->
+    <path
+        android:fillColor="#E7B968"
+        android:pathData="M27,73 A4,4 0 1,0 35,73 A4,4 0 1,0 27,73 Z" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M29,63 A13,13 0 0,1 42,76"
+        android:strokeWidth="4.2"
+        android:strokeColor="#E7B968"
+        android:strokeLineCap="round" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M29,54 A22,22 0 0,1 51,76"
+        android:strokeWidth="4.2"
+        android:strokeColor="#E7B968"
+        android:strokeLineCap="round" />
+    <!-- Play triangle inside screen -->
+    <path
+        android:fillColor="#E7B968"
+        android:pathData="M52,44 L70,54 L52,64 Z" />
+</vector>

@@ -1,0 +1,582 @@
+package com.moviefinder.cast;
+
+import android.content.Context;
+import android.net.wifi.WifiManager;
+import android.os.Handler;
+import android.os.Looper;
+import android.util.Log;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.DatagramPacket;
+import java.net.DatagramSocket;
+import java.net.HttpURLConnection;
+import java.net.InetAddress;
+import java.net.URI;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/**
+ * Pure-Java UPnP/DLNA controller (SSDP discovery + AVTransport & RenderingControl SOAP).
+ * Works with Samsung Tizen, LG WebOS, Sony, Hisense, Kodi, and any DLNA MediaRenderer TV.
+ */
+public final class DlnaController {
+    private static final String TAG = "DlnaController";
+    private static final String AV_TRANSPORT_TYPE = "urn:schemas-upnp-org:service:AVTransport:1";
+    private static final String RENDERING_CONTROL_TYPE = "urn:schemas-upnp-org:service:RenderingControl:1";
+
+    public interface DiscoveryListener {
+        void onDevicesFound(List<DlnaDevice> devices);
+    }
+
+    public static final class DlnaDevice {
+        public final String udn;
+        public final String friendlyName;
+        public final String location;
+        public final String avTransportControlUrl;
+        public final String renderingControlUrl;
+
+        public DlnaDevice(String udn, String friendlyName, String location, String avTransportControlUrl, String renderingControlUrl) {
+            this.udn = udn;
+            this.friendlyName = friendlyName;
+            this.location = location;
+            this.avTransportControlUrl = avTransportControlUrl;
+            this.renderingControlUrl = renderingControlUrl;
+        }
+    }
+
+    private final Context context;
+    private final CastController.StateListener listener;
+    private final ExecutorService workers = Executors.newCachedThreadPool();
+    private final Handler handler = new Handler(Looper.getMainLooper());
+
+    private volatile DlnaDevice activeDevice;
+    private volatile boolean polling;
+    private volatile String playerState = "IDLE";
+    private volatile double positionSec = 0.0;
+    private volatile double durationSec = 0.0;
+    private volatile double volume = 0.5;
+    private volatile boolean muted = false;
+    private volatile String lastTitle = "";
+    private volatile String lastSubtitle = "";
+    private volatile String lastPosterUrl = "";
+    private volatile String lastStreamUrl = "";
+
+    private final Runnable pollTask = new Runnable() {
+        @Override
+        public void run() {
+            if (!polling || activeDevice == null) return;
+            workers.execute(() -> {
+                pollDeviceState();
+                emitState();
+            });
+            handler.postDelayed(this, 1500L);
+        }
+    };
+
+    public DlnaController(Context context, CastController.StateListener listener) {
+        this.context = context.getApplicationContext();
+        this.listener = listener;
+    }
+
+    public boolean isConnected() {
+        return activeDevice != null;
+    }
+
+    public String getDeviceName() {
+        return activeDevice != null ? activeDevice.friendlyName : "";
+    }
+
+    public void discoverDevices(DiscoveryListener callback) {
+        workers.execute(() -> {
+            Map<String, DlnaDevice> found = new LinkedHashMap<>();
+            WifiManager.MulticastLock lock = null;
+            DatagramSocket socket = null;
+            try {
+                WifiManager wm = (WifiManager) context.getSystemService(Context.WIFI_SERVICE);
+                if (wm != null) {
+                    lock = wm.createMulticastLock("MovieFinder:SSDP");
+                    lock.setReferenceCounted(false);
+                    lock.acquire();
+                }
+
+                socket = new DatagramSocket();
+                socket.setReuseAddress(true);
+                socket.setSoTimeout(450);
+
+                String search = "M-SEARCH * HTTP/1.1\r\n"
+                    + "HOST: 239.255.255.250:1900\r\n"
+                    + "MAN: \"ssdp:discover\"\r\n"
+                    + "MX: 2\r\n"
+                    + "ST: " + AV_TRANSPORT_TYPE + "\r\n\r\n";
+                byte[] reqBytes = search.getBytes(StandardCharsets.US_ASCII);
+                InetAddress group = InetAddress.getByName("239.255.255.250");
+                DatagramPacket packet = new DatagramPacket(reqBytes, reqBytes.length, group, 1900);
+                socket.send(packet);
+                socket.send(packet); // Send twice to handle UDP packet loss
+
+                List<String> locations = new ArrayList<>();
+                byte[] buf = new byte[4096];
+                long deadline = System.currentTimeMillis() + 1800L;
+                while (System.currentTimeMillis() < deadline) {
+                    try {
+                        DatagramPacket resp = new DatagramPacket(buf, buf.length);
+                        socket.receive(resp);
+                        String text = new String(resp.getData(), 0, resp.getLength(), StandardCharsets.UTF_8);
+                        String loc = extractHeader(text, "LOCATION");
+                        if (loc != null && !loc.isEmpty() && !locations.contains(loc)) {
+                            locations.add(loc);
+                        }
+                    } catch (Exception ignored) {
+                    }
+                }
+
+                for (String loc : locations) {
+                    DlnaDevice dev = fetchDeviceDescription(loc);
+                    if (dev != null && !found.containsKey(dev.udn)) {
+                        found.put(dev.udn, dev);
+                    }
+                }
+            } catch (Exception e) {
+                Log.w(TAG, "SSDP discovery error: " + e.getMessage());
+            } finally {
+                if (socket != null) socket.close();
+                if (lock != null && lock.isHeld()) lock.release();
+            }
+
+            List<DlnaDevice> result = new ArrayList<>(found.values());
+            handler.post(() -> callback.onDevicesFound(result));
+        });
+    }
+
+    public void connect(DlnaDevice device) {
+        activeDevice = device;
+        playerState = "IDLE";
+        positionSec = 0;
+        durationSec = 0;
+        startPolling();
+        listener.onCastEvent("connected", "Connected to " + device.friendlyName + " (DLNA)");
+        emitState();
+    }
+
+    public void disconnect() {
+        DlnaDevice dev = activeDevice;
+        activeDevice = null;
+        stopPolling();
+        playerState = "IDLE";
+        positionSec = 0;
+        durationSec = 0;
+        lastTitle = "";
+        lastSubtitle = "";
+        lastPosterUrl = "";
+        lastStreamUrl = "";
+        if (dev != null) {
+            workers.execute(() -> {
+                try {
+                    soapCall(dev.avTransportControlUrl, AV_TRANSPORT_TYPE, "Stop", "<InstanceID>0</InstanceID>");
+                } catch (Exception ignored) {}
+            });
+        }
+        StreamProxyService.stop(context);
+        listener.onCastEvent("disconnected", "Disconnected from TV");
+        emitState();
+    }
+
+    public void castMedia(CastController.PendingCastRequest req) {
+        DlnaDevice dev = activeDevice;
+        if (dev == null) {
+            listener.onCastEvent("error", "No DLNA TV connected.");
+            return;
+        }
+        workers.execute(() -> {
+            try {
+                String streamUrlToCast = req.url;
+                String mime = (req.contentType != null && !req.contentType.isEmpty())
+                    ? req.contentType
+                    : (req.url.toLowerCase(Locale.ROOT).contains(".m3u8") ? "application/x-mpegurl" : "video/mp4");
+
+                if (req.useProxy) {
+                    StreamProxyService.start(context, req.title);
+                    LocalStreamProxy proxy = LocalStreamProxy.getInstance();
+                    proxy.start();
+                    LocalStreamProxy.StreamConfig cfg = new LocalStreamProxy.StreamConfig(
+                        req.url, req.referer, req.userAgent, req.cookie, mime
+                    );
+                    streamUrlToCast = proxy.registerStream(cfg, mime.contains("mpegurl") ? ".m3u8" : ".mp4");
+                }
+
+                // Register active subtitle if selected
+                String subtitleUrl = "";
+                if (req.activeSubtitleIndex >= 0 && req.subtitlesJson != null && !req.subtitlesJson.isEmpty()) {
+                    try {
+                        JSONArray arr = new JSONArray(req.subtitlesJson);
+                        JSONObject sub = arr.optJSONObject(req.activeSubtitleIndex);
+                        if (sub != null && !sub.optString("url", "").isEmpty()) {
+                            String rawSub = sub.optString("url");
+                            if (req.useProxy) {
+                                LocalStreamProxy.StreamConfig subCfg = new LocalStreamProxy.StreamConfig(
+                                    rawSub, req.referer, req.userAgent, req.cookie, "text/vtt"
+                                );
+                                subtitleUrl = LocalStreamProxy.getInstance().registerStream(subCfg, ".vtt");
+                            } else {
+                                subtitleUrl = rawSub;
+                            }
+                        }
+                    } catch (Exception ignored) {}
+                }
+
+                lastTitle = req.title == null ? "Movie" : req.title;
+                lastSubtitle = req.subtitle == null ? "" : req.subtitle;
+                lastPosterUrl = req.posterUrl == null ? "" : req.posterUrl;
+                lastStreamUrl = req.url;
+                playerState = "LOADING";
+                emitState();
+
+                String didl = buildDidlLite(lastTitle, streamUrlToCast, mime, subtitleUrl);
+                String setUriArgs = "<InstanceID>0</InstanceID>"
+                    + "<CurrentURI>" + xmlEscape(streamUrlToCast) + "</CurrentURI>"
+                    + "<CurrentURIMetaData>" + xmlEscape(didl) + "</CurrentURIMetaData>";
+                soapCall(dev.avTransportControlUrl, AV_TRANSPORT_TYPE, "SetAVTransportURI", setUriArgs);
+
+                String playArgs = "<InstanceID>0</InstanceID><Speed>1</Speed>";
+                soapCall(dev.avTransportControlUrl, AV_TRANSPORT_TYPE, "Play", playArgs);
+
+                playerState = "PLAYING";
+                listener.onCastEvent("casting", "Playing on " + dev.friendlyName);
+                emitState();
+
+                if (req.resumeSec > 5.0) {
+                    Thread.sleep(1200L);
+                    seekTo(req.resumeSec);
+                }
+            } catch (Exception e) {
+                Log.e(TAG, "DLNA cast error", e);
+                playerState = "IDLE";
+                listener.onCastEvent("error", "DLNA TV failed to play stream: " + e.getMessage());
+                emitState();
+            }
+        });
+    }
+
+    public void togglePlayPause() {
+        DlnaDevice dev = activeDevice;
+        if (dev == null) return;
+        workers.execute(() -> {
+            try {
+                if ("PLAYING".equals(playerState)) {
+                    soapCall(dev.avTransportControlUrl, AV_TRANSPORT_TYPE, "Pause", "<InstanceID>0</InstanceID>");
+                    playerState = "PAUSED";
+                } else {
+                    soapCall(dev.avTransportControlUrl, AV_TRANSPORT_TYPE, "Play", "<InstanceID>0</InstanceID><Speed>1</Speed>");
+                    playerState = "PLAYING";
+                }
+                emitState();
+            } catch (Exception ignored) {}
+        });
+    }
+
+    public void stopPlayback() {
+        DlnaDevice dev = activeDevice;
+        if (dev == null) return;
+        workers.execute(() -> {
+            try {
+                soapCall(dev.avTransportControlUrl, AV_TRANSPORT_TYPE, "Stop", "<InstanceID>0</InstanceID>");
+                playerState = "IDLE";
+                positionSec = 0;
+                emitState();
+            } catch (Exception ignored) {}
+        });
+    }
+
+    public void seekTo(double seconds) {
+        DlnaDevice dev = activeDevice;
+        if (dev == null) return;
+        workers.execute(() -> {
+            try {
+                long sec = Math.max(0L, (long) seconds);
+                String target = formatDlnaTime(sec);
+                String args = "<InstanceID>0</InstanceID><Unit>REL_TIME</Unit><Target>" + target + "</Target>";
+                soapCall(dev.avTransportControlUrl, AV_TRANSPORT_TYPE, "Seek", args);
+                positionSec = sec;
+                emitState();
+            } catch (Exception ignored) {}
+        });
+    }
+
+    public void seekBy(double deltaSeconds) {
+        double target = Math.max(0.0, positionSec + deltaSeconds);
+        if (durationSec > 0) target = Math.min(durationSec, target);
+        seekTo(target);
+    }
+
+    public void setVolume(double level) {
+        DlnaDevice dev = activeDevice;
+        if (dev == null || dev.renderingControlUrl.isEmpty()) return;
+        workers.execute(() -> {
+            try {
+                double clamped = Math.max(0.0, Math.min(1.0, level));
+                int vol100 = (int) Math.round(clamped * 100.0);
+                String args = "<InstanceID>0</InstanceID><Channel>Master</Channel><DesiredVolume>" + vol100 + "</DesiredVolume>";
+                soapCall(dev.renderingControlUrl, RENDERING_CONTROL_TYPE, "SetVolume", args);
+                volume = clamped;
+                emitState();
+            } catch (Exception ignored) {}
+        });
+    }
+
+    public void adjustVolume(double delta) {
+        setVolume(volume + delta);
+    }
+
+    public void toggleMute() {
+        DlnaDevice dev = activeDevice;
+        if (dev == null || dev.renderingControlUrl.isEmpty()) return;
+        workers.execute(() -> {
+            try {
+                boolean next = !muted;
+                String args = "<InstanceID>0</InstanceID><Channel>Master</Channel><DesiredMute>" + (next ? "1" : "0") + "</DesiredMute>";
+                soapCall(dev.renderingControlUrl, RENDERING_CONTROL_TYPE, "SetMute", args);
+                muted = next;
+                emitState();
+            } catch (Exception ignored) {}
+        });
+    }
+
+    public void onDestroy() {
+        stopPolling();
+        workers.shutdownNow();
+    }
+
+    public JSONObject buildStateJson() {
+        JSONObject obj = new JSONObject();
+        try {
+            boolean connected = isConnected();
+            boolean hasMedia = connected && !"IDLE".equals(playerState) && !lastTitle.isEmpty();
+            obj.put("connected", connected);
+            obj.put("deviceName", connected ? activeDevice.friendlyName : "");
+            obj.put("protocol", connected ? "dlna" : "");
+            obj.put("playerState", hasMedia ? playerState : "IDLE");
+            obj.put("positionSec", hasMedia ? positionSec : 0.0);
+            obj.put("durationSec", hasMedia ? durationSec : 0.0);
+            obj.put("volume", volume);
+            obj.put("muted", muted);
+            obj.put("title", hasMedia ? lastTitle : "");
+            obj.put("subtitle", hasMedia ? lastSubtitle : "");
+            obj.put("posterUrl", hasMedia ? lastPosterUrl : "");
+            obj.put("streamUrl", hasMedia ? lastStreamUrl : "");
+            obj.put("tracks", new JSONArray());
+            obj.put("activeTrackId", -1);
+        } catch (Exception ignored) {}
+        return obj;
+    }
+
+    private void pollDeviceState() {
+        DlnaDevice dev = activeDevice;
+        if (dev == null) return;
+        try {
+            String tResp = soapCall(dev.avTransportControlUrl, AV_TRANSPORT_TYPE, "GetTransportInfo", "<InstanceID>0</InstanceID>");
+            String st = extractXmlTag(tResp, "CurrentTransportState");
+            if ("PLAYING".equalsIgnoreCase(st)) playerState = "PLAYING";
+            else if ("PAUSED_PLAYBACK".equalsIgnoreCase(st)) playerState = "PAUSED";
+            else if ("TRANSITIONING".equalsIgnoreCase(st)) playerState = "BUFFERING";
+            else if ("STOPPED".equalsIgnoreCase(st) || "NO_MEDIA_PRESENT".equalsIgnoreCase(st)) playerState = "IDLE";
+
+            if (!"IDLE".equals(playerState)) {
+                String pResp = soapCall(dev.avTransportControlUrl, AV_TRANSPORT_TYPE, "GetPositionInfo", "<InstanceID>0</InstanceID>");
+                String rel = extractXmlTag(pResp, "RelTime");
+                String dur = extractXmlTag(pResp, "TrackDuration");
+                double p = parseDlnaTime(rel);
+                double d = parseDlnaTime(dur);
+                if (p >= 0) positionSec = p;
+                if (d > 0) durationSec = d;
+            }
+            if (!dev.renderingControlUrl.isEmpty()) {
+                String vResp = soapCall(dev.renderingControlUrl, RENDERING_CONTROL_TYPE, "GetVolume",
+                    "<InstanceID>0</InstanceID><Channel>Master</Channel>");
+                String volStr = extractXmlTag(vResp, "CurrentVolume");
+                if (volStr != null && !volStr.isEmpty()) {
+                    volume = Math.max(0.0, Math.min(1.0, Integer.parseInt(volStr.trim()) / 100.0));
+                }
+            }
+        } catch (Exception ignored) {}
+    }
+
+    private void startPolling() {
+        if (polling) return;
+        polling = true;
+        handler.removeCallbacks(pollTask);
+        handler.postDelayed(pollTask, 1500L);
+    }
+
+    private void stopPolling() {
+        polling = false;
+        handler.removeCallbacks(pollTask);
+    }
+
+    private void emitState() {
+        listener.onStateChanged(buildStateJson());
+    }
+
+    private static DlnaDevice fetchDeviceDescription(String location) {
+        HttpURLConnection conn = null;
+        try {
+            conn = (HttpURLConnection) new URL(location).openConnection();
+            conn.setConnectTimeout(2500);
+            conn.setReadTimeout(2500);
+            if (conn.getResponseCode() != 200) return null;
+            String xml = readStream(conn.getInputStream());
+            String friendlyName = extractXmlTag(xml, "friendlyName");
+            if (friendlyName == null || friendlyName.isEmpty()) return null;
+            String udn = extractXmlTag(xml, "UDN");
+            if (udn == null || udn.isEmpty()) udn = location;
+
+            String avCtrl = findServiceControlUrl(xml, AV_TRANSPORT_TYPE, location);
+            if (avCtrl == null || avCtrl.isEmpty()) return null;
+            String rcCtrl = findServiceControlUrl(xml, RENDERING_CONTROL_TYPE, location);
+            return new DlnaDevice(udn, friendlyName.trim(), location, avCtrl, rcCtrl == null ? "" : rcCtrl);
+        } catch (Exception e) {
+            return null;
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+    }
+
+    private static String findServiceControlUrl(String xml, String serviceType, String baseUrl) {
+        Pattern p = Pattern.compile("<service>(.*?)</service>", Pattern.DOTALL | Pattern.CASE_INSENSITIVE);
+        Matcher m = p.matcher(xml);
+        while (m.find()) {
+            String block = m.group(1);
+            if (block != null && block.contains(serviceType)) {
+                String ctrl = extractXmlTag(block, "controlURL");
+                if (ctrl != null && !ctrl.isEmpty()) {
+                    try {
+                        return URI.create(baseUrl).resolve(ctrl.trim()).toString();
+                    } catch (Exception e) {
+                        return ctrl.trim();
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
+    private static String soapCall(String controlUrl, String serviceType, String action, String bodyInner) throws Exception {
+        String envelope = "<?xml version=\"1.0\" encoding=\"utf-8\"?>"
+            + "<s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\" s:encodingStyle=\"http://schemas.xmlsoap.org/soap/encoding/\">"
+            + "<s:Body><u:" + action + " xmlns:u=\"" + serviceType + "\">"
+            + bodyInner
+            + "</u:" + action + "></s:Body></s:Envelope>";
+        byte[] bytes = envelope.getBytes(StandardCharsets.UTF_8);
+
+        HttpURLConnection conn = (HttpURLConnection) new URL(controlUrl).openConnection();
+        try {
+            conn.setRequestMethod("POST");
+            conn.setConnectTimeout(5000);
+            conn.setReadTimeout(8000);
+            conn.setDoOutput(true);
+            conn.setRequestProperty("Content-Type", "text/xml; charset=\"utf-8\"");
+            conn.setRequestProperty("SOAPACTION", "\"" + serviceType + "#" + action + "\"");
+            conn.setFixedLengthStreamingMode(bytes.length);
+            try (OutputStream out = conn.getOutputStream()) {
+                out.write(bytes);
+            }
+            int code = conn.getResponseCode();
+            InputStream in = code >= 400 ? conn.getErrorStream() : conn.getInputStream();
+            String resp = in != null ? readStream(in) : "";
+            if (code >= 400) {
+                throw new Exception("SOAP HTTP " + code);
+            }
+            return resp;
+        } finally {
+            conn.disconnect();
+        }
+    }
+
+    private static String buildDidlLite(String title, String url, String mime, String subtitleUrl) {
+        String proto = "http-get:*:" + mime + ":DLNA.ORG_OP=01;DLNA.ORG_FLAGS=01700000000000000000000000000000";
+        StringBuilder sb = new StringBuilder();
+        sb.append("<DIDL-Lite xmlns=\"urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/\" ")
+          .append("xmlns:dc=\"http://purl.org/dc/elements/1.1/\" ")
+          .append("xmlns:upnp=\"urn:schemas-upnp-org:metadata-1-0/upnp/\" ")
+          .append("xmlns:sec=\"http://www.sec.co.kr/\">")
+          .append("<item id=\"0\" parentID=\"-1\" restricted=\"1\">")
+          .append("<dc:title>").append(xmlEscape(title)).append("</dc:title>")
+          .append("<upnp:class>object.item.videoItem.movie</upnp:class>")
+          .append("<res protocolInfo=\"").append(xmlEscape(proto)).append("\">").append(xmlEscape(url)).append("</res>");
+        if (subtitleUrl != null && !subtitleUrl.isEmpty()) {
+            sb.append("<sec:CaptionInfoEx sec:type=\"vtt\">").append(xmlEscape(subtitleUrl)).append("</sec:CaptionInfoEx>");
+            sb.append("<res protocolInfo=\"http-get:*:text/vtt:*\">").append(xmlEscape(subtitleUrl)).append("</res>");
+        }
+        sb.append("</item></DIDL-Lite>");
+        return sb.toString();
+    }
+
+    private static String extractHeader(String raw, String name) {
+        for (String line : raw.split("\\r?\\n")) {
+            int idx = line.indexOf(':');
+            if (idx > 0 && line.substring(0, idx).trim().equalsIgnoreCase(name)) {
+                return line.substring(idx + 1).trim();
+            }
+        }
+        return null;
+    }
+
+    private static String extractXmlTag(String xml, String tag) {
+        if (xml == null) return null;
+        Pattern p = Pattern.compile("<(?:[a-zA-Z0-9_-]+:)?" + tag + "[^>]*>(.*?)</(?:[a-zA-Z0-9_-]+:)?" + tag + ">",
+            Pattern.DOTALL | Pattern.CASE_INSENSITIVE);
+        Matcher m = p.matcher(xml);
+        return m.find() ? m.group(1).trim() : null;
+    }
+
+    private static String formatDlnaTime(long totalSeconds) {
+        long hrs = totalSeconds / 3600;
+        long mins = (totalSeconds % 3600) / 60;
+        long secs = totalSeconds % 60;
+        return String.format(Locale.US, "%02d:%02d:%02d", hrs, mins, secs);
+    }
+
+    private static double parseDlnaTime(String str) {
+        if (str == null) return -1;
+        String[] parts = str.trim().split(":");
+        if (parts.length != 3) return -1;
+        try {
+            return Integer.parseInt(parts[0]) * 3600.0
+                + Integer.parseInt(parts[1]) * 60.0
+                + Double.parseDouble(parts[2]);
+        } catch (Exception e) {
+            return -1;
+        }
+    }
+
+    private static String xmlEscape(String s) {
+        if (s == null) return "";
+        return s.replace("&", "&amp;")
+            .replace("<", "&lt;")
+            .replace(">", "&gt;")
+            .replace("\"", "&quot;")
+            .replace("'", "&apos;");
+    }
+
+    private static String readStream(InputStream in) throws Exception {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        byte[] buf = new byte[8192];
+        int n;
+        while ((n = in.read(buf)) != -1) out.write(buf, 0, n);
+        in.close();
+        return out.toString(StandardCharsets.UTF_8.name());
+    }
+}
