@@ -5,6 +5,7 @@ import android.content.Context;
 import androidx.annotation.NonNull;
 
 import com.google.android.gms.cast.CastMediaControlIntent;
+import com.google.android.gms.cast.LaunchOptions;
 import com.google.android.gms.cast.framework.CastOptions;
 import com.google.android.gms.cast.framework.OptionsProvider;
 import com.google.android.gms.cast.framework.SessionProvider;
@@ -22,9 +23,15 @@ public final class CastOptionsProvider implements OptionsProvider {
             .setNotificationOptions(null)
             .build();
 
+        // Force-relaunch the receiver app into TV foreground if it was previously backgrounded on Google TV.
+        LaunchOptions launchOptions = new LaunchOptions.Builder()
+            .setRelaunchIfRunning(true)
+            .build();
+
         return new CastOptions.Builder()
             .setReceiverApplicationId(CastMediaControlIntent.DEFAULT_MEDIA_RECEIVER_APPLICATION_ID)
             .setCastMediaOptions(mediaOptions)
+            .setLaunchOptions(launchOptions)
             .setStopReceiverApplicationWhenEndingSession(true)
             .setResumeSavedSession(true)
             .build();

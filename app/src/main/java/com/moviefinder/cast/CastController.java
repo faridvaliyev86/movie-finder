@@ -517,18 +517,33 @@ public final class CastController {
 
     public void disconnect() {
         activity.runOnUiThread(() -> {
+            pendingCast = null;
+            boolean endedViaSessionManager = false;
             try {
-                if (sessionManager != null) {
-                    sessionManager.endCurrentSession(true);
+                RemoteMediaClient client = getRemoteMediaClient();
+                if (client != null) {
+                    client.stop();
                 }
             } catch (Exception ignored) {
             }
             try {
-                MediaRouter router = MediaRouter.getInstance(activity);
-                if (!router.getSelectedRoute().isDefault()) {
-                    router.unselect(MediaRouter.UNSELECT_REASON_DISCONNECTED);
+                if (sessionManager != null && sessionManager.getCurrentCastSession() != null) {
+                    // Let endCurrentSession(true) send STOP to the TV receiver before unselecting the route.
+                    // Calling MediaRouter.unselect() immediately afterwards aborts the STOP message, leaving
+                    // the receiver app alive in the background on Google TV.
+                    sessionManager.endCurrentSession(true);
+                    endedViaSessionManager = true;
                 }
             } catch (Exception ignored) {
+            }
+            if (!endedViaSessionManager) {
+                try {
+                    MediaRouter router = MediaRouter.getInstance(activity);
+                    if (!router.getSelectedRoute().isDefault()) {
+                        router.unselect(MediaRouter.UNSELECT_REASON_DISCONNECTED);
+                    }
+                } catch (Exception ignored) {
+                }
             }
             detachSession();
             StreamProxyService.stop(activity);

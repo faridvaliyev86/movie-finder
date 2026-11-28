@@ -1391,10 +1391,19 @@
 }
 
 .episode-bar {
-  display: grid;
-  grid-template-columns: 1fr auto 1fr;
-  gap: var(--sp-2);
+  display: flex;
+  gap: 6px;
   align-items: center;
+}
+
+.episode-bar > .nf-btn {
+  flex: 1 1 0;
+  min-width: 0;
+  padding-left: 8px;
+  padding-right: 8px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .options-pill-row {
