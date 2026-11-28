@@ -123,6 +123,7 @@
     filterResetBtn: document.getElementById('filterResetBtn'),
     homeHideWatchedIconBtn: document.getElementById('homeHideWatchedIconBtn'),
     continueSection: document.getElementById('continueSection'),
+    continueSeeAllBtn: document.getElementById('continueSeeAllBtn'),
     continueList: document.getElementById('continueList'),
     forYouSection: document.getElementById('forYouSection'),
     forYouSeeAllBtn: document.getElementById('forYouSeeAllBtn'),
@@ -5524,6 +5525,9 @@
   els.surpriseMeBtn.addEventListener('click', () => openSurpriseMe());
   if (els.homeHideWatchedIconBtn) els.homeHideWatchedIconBtn.addEventListener('click', toggleHideWatched);
   if (els.searchHideWatchedBtn) els.searchHideWatchedBtn.addEventListener('click', toggleHideWatched);
+  if (els.continueSeeAllBtn) {
+    els.continueSeeAllBtn.addEventListener('click', () => switchTab('history'));
+  }
   if (els.forYouSeeAllBtn) {
     els.forYouSeeAllBtn.addEventListener('click', () => {
       selectCollection('forYou');
@@ -5814,7 +5818,7 @@
   });
 
   // Init
-  const version = native && native.getAppVersion ? native.getAppVersion() : '5.6.2';
+  const version = native && native.getAppVersion ? native.getAppVersion() : '5.6.3';
   els.appVersion.textContent = 'Movie Finder v' + version;
   applyTheme(settings.theme);
   applyLanguage(settings.lang, true);

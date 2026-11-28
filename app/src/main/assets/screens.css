@@ -377,7 +377,8 @@
   display: flex;
   gap: 10px;
   overflow-x: auto;
-  scroll-snap-type: x mandatory;
+  scroll-snap-type: x proximity;
+  overscroll-behavior-x: contain;
   -webkit-overflow-scrolling: touch;
   scrollbar-width: none;
   margin: 0 calc(var(--sp-4) * -1);
@@ -550,8 +551,9 @@
 }
 
 .home-rails {
-  display: grid;
-  gap: 0;
+  display: block;
+  width: 100%;
+  min-width: 0;
 }
 
 .rail-poster {
@@ -560,12 +562,14 @@
 }
 
 .nf-see-all {
+  flex: 0 0 auto;
   border: 0;
   background: transparent;
   color: var(--nf-text-2);
   font-size: var(--fs-meta);
   font-weight: 700;
   padding: 2px 0;
+  white-space: nowrap;
 }
 
 .search-summary {

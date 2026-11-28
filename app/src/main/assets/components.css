@@ -424,6 +424,7 @@
 
 /* ---- SECTION HEADING ---- */
 .nf-section {
+  min-width: 0;
   margin-bottom: var(--sp-6);
 }
 
@@ -433,13 +434,18 @@
   justify-content: space-between;
   gap: var(--sp-2);
   margin-bottom: 10px;
+  min-width: 0;
 }
 
 .nf-section-head h2 {
   margin: 0;
+  min-width: 0;
   font-size: var(--fs-section);
   font-weight: 800;
   letter-spacing: -0.02em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .nf-section-head span {
