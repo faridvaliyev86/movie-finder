@@ -335,7 +335,21 @@
       forYouTitle: 'Picked for You',
       forYouSubtitleSeeds: 'Because you loved {titles}',
       forYouSubtitleGenres: 'Matches your taste · {genres}',
-      forYouEmpty: 'Rate a few movies or add titles to My List so we can learn your taste.'
+      forYouEmpty: 'Rate a few movies or add titles to My List so we can learn your taste.',
+      // v5.4.0: Optional Markdown ratings sync
+      settingsMdSyncSection: 'Markdown ratings sync',
+      settingsMdSyncEnable: 'Auto-sync ratings to a Markdown (.md) file',
+      mdSyncChooseFile: 'Choose .md file',
+      mdSyncImportNow: 'Import',
+      settingsMdSyncHint: 'Pick your .md file from Google Drive or device storage. Ratings made in the app will update the file automatically.',
+      mdSyncNotLinked: 'No file selected yet.',
+      mdSyncLinkedWritable: 'Linked: {name} · Auto-sync active',
+      mdSyncLinkedReadOnly: 'Linked: {name} · Read-only via this storage provider',
+      toastMdSynced: 'Synced rating to {name}',
+      toastMdReadOnly: 'Could not write to {name} (read-only provider).',
+      toastMdSyncError: 'Markdown sync failed: {err}',
+      toastMdImported: 'Imported {n} ratings from {name}',
+      toastMdUnlinked: 'Disconnected Markdown file'
     },
     ru: {
       appTitle: 'Movie Finder',
@@ -661,7 +675,20 @@
       forYouTitle: 'Подобрано для вас',
       forYouSubtitleSeeds: 'Потому что вам понравились: {titles}',
       forYouSubtitleGenres: 'По вашему вкусу · {genres}',
-      forYouEmpty: 'Оцените несколько фильмов или добавьте их в «Мой список», чтобы мы узнали ваш вкус.'
+      forYouEmpty: 'Оцените несколько фильмов или добавьте их в «Мой список», чтобы мы узнали ваш вкус.',
+      settingsMdSyncSection: 'Синхронизация с Markdown',
+      settingsMdSyncEnable: 'Авто-синхронизация оценок с файлом (.md)',
+      mdSyncChooseFile: 'Выбрать .md файл',
+      mdSyncImportNow: 'Импорт',
+      settingsMdSyncHint: 'Выберите свой .md файл из Google Диска или памяти телефона. Новые оценки будут обновлять файл автоматически.',
+      mdSyncNotLinked: 'Файл ещё не выбран.',
+      mdSyncLinkedWritable: 'Подключено: {name} · Авто-синхронизация активна',
+      mdSyncLinkedReadOnly: 'Подключено: {name} · Только чтение у этого провайдера',
+      toastMdSynced: 'Оценка сохранена в {name}',
+      toastMdReadOnly: 'Не удалось записать в {name} (только чтение).',
+      toastMdSyncError: 'Ошибка синхронизации Markdown: {err}',
+      toastMdImported: 'Импортировано оценок: {n} ({name})',
+      toastMdUnlinked: 'Файл Markdown отключён'
     }
   };
 

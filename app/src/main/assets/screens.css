@@ -1650,6 +1650,20 @@ dialog::backdrop {
   line-height: 1.45;
 }
 
+.md-sync-box {
+  display: grid;
+  gap: 8px;
+  padding: 10px;
+  border-radius: var(--r-sm);
+  background: var(--nf-surface);
+  border: 1px solid var(--nf-divider);
+}
+
+.md-sync-status {
+  color: var(--nf-text-2);
+  font-weight: 600;
+}
+
 .version-label {
   font-size: 11px;
   color: var(--nf-text-3);

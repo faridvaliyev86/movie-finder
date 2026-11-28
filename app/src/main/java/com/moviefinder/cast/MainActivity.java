@@ -4,14 +4,18 @@ import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.AlertDialog;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
+import android.database.Cursor;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.provider.DocumentsContract;
+import android.provider.OpenableColumns;
 import android.text.InputType;
 import android.text.TextUtils;
 import android.util.Log;
@@ -52,6 +56,7 @@ import org.json.JSONObject;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -178,6 +183,11 @@ public final class MainActivity extends AppCompatActivity {
     private ActivityResultLauncher<Intent> phonePlayerLauncher;
     private ActivityResultLauncher<String> exportBackupLauncher;
     private ActivityResultLauncher<String[]> importBackupLauncher;
+    private ActivityResultLauncher<Intent> pickMdSyncLauncher;
+    private static final String MD_SYNC_PREFS = "mf_md_sync";
+    private static final String KEY_MD_URI = "uri";
+    private static final String KEY_MD_NAME = "name";
+    private static final String KEY_MD_WRITABLE = "writable";
     private String pendingBackupPayload = "";
     private String pendingDeepLinkImdbId = "";
     private boolean pendingOpenRemote = false;
@@ -284,6 +294,46 @@ public final class MainActivity extends AppCompatActivity {
                     } catch (Exception e) {
                         emitEventToUi("error", "Backup import failed: " + e.getMessage());
                     }
+                });
+            }
+        );
+
+        pickMdSyncLauncher = registerForActivityResult(
+            new ActivityResultContracts.StartActivityForResult(),
+            result -> {
+                Intent data = result.getData();
+                if (result.getResultCode() != RESULT_OK || data == null || data.getData() == null) return;
+                Uri uri = data.getData();
+                try {
+                    getContentResolver().takePersistableUriPermission(
+                        uri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                    );
+                } catch (Exception ignored) {
+                    try {
+                        getContentResolver().takePersistableUriPermission(
+                            uri,
+                            Intent.FLAG_GRANT_READ_URI_PERMISSION
+                        );
+                    } catch (Exception ignored2) {}
+                }
+                workers.execute(() -> {
+                    String name = queryDocumentDisplayName(uri);
+                    boolean writable = queryDocumentSupportsWrite(uri);
+                    getSharedPreferences(MD_SYNC_PREFS, MODE_PRIVATE).edit()
+                        .putString(KEY_MD_URI, uri.toString())
+                        .putString(KEY_MD_NAME, name)
+                        .putBoolean(KEY_MD_WRITABLE, writable)
+                        .apply();
+                    String infoJson = buildMdSyncInfoJson();
+                    runOnUiThread(() -> {
+                        if (uiWebView != null) {
+                            uiWebView.evaluateJavascript(
+                                "window.__onMdFilePicked && window.__onMdFilePicked(" + JSONObject.quote(infoJson) + ")",
+                                null
+                            );
+                        }
+                    });
                 });
             }
         );
@@ -606,10 +656,140 @@ public final class MainActivity extends AppCompatActivity {
                         null
                     ), 300L);
                 }
+                consumePendingSeedImport(view);
             }
         });
         wv.addJavascriptInterface(new UiBridge(), "MovieFinderNative");
         return wv;
+    }
+
+    private void consumePendingSeedImport(WebView view) {
+        File seedFile = new File(getFilesDir(), "pending_seed_import.json");
+        if (!seedFile.exists() || !seedFile.isFile()) return;
+        workers.execute(() -> {
+            try (InputStream is = new FileInputStream(seedFile)) {
+                ByteArrayOutputStream buf = new ByteArrayOutputStream();
+                byte[] chunk = new byte[8192];
+                int n;
+                int total = 0;
+                while ((n = is.read(chunk)) != -1) {
+                    total += n;
+                    if (total > 5 * 1024 * 1024) break;
+                    buf.write(chunk, 0, n);
+                }
+                String json = buf.toString(StandardCharsets.UTF_8.name());
+                // Delete before dispatching so it only runs once
+                //noinspection ResultOfMethodCallIgnored
+                seedFile.delete();
+                runOnUiThread(() -> {
+                    if (view != null) {
+                        view.postDelayed(() -> view.evaluateJavascript(
+                            "window.__onBackupImported && window.__onBackupImported(" + JSONObject.quote(json) + ")",
+                            null
+                        ), 450L);
+                    }
+                });
+            } catch (Exception e) {
+                Log.w("MovieFinder", "Pending seed import failed: " + e.getMessage());
+            }
+        });
+    }
+
+    private String queryDocumentDisplayName(Uri uri) {
+        String name = "MOVIES.md";
+        try (Cursor c = getContentResolver().query(uri, new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null)) {
+            if (c != null && c.moveToFirst()) {
+                int idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+                if (idx >= 0) {
+                    String v = c.getString(idx);
+                    if (v != null && !v.trim().isEmpty()) name = v.trim();
+                }
+            }
+        } catch (Exception ignored) {}
+        return name;
+    }
+
+    private boolean queryDocumentSupportsWrite(Uri uri) {
+        try (Cursor c = getContentResolver().query(uri, new String[]{DocumentsContract.Document.COLUMN_FLAGS}, null, null, null)) {
+            if (c != null && c.moveToFirst()) {
+                int idx = c.getColumnIndex(DocumentsContract.Document.COLUMN_FLAGS);
+                if (idx >= 0) {
+                    int flags = c.getInt(idx);
+                    return (flags & DocumentsContract.Document.FLAG_SUPPORTS_WRITE) != 0;
+                }
+            }
+        } catch (Exception ignored) {}
+        return true;
+    }
+
+    private String buildMdSyncInfoJson() {
+        SharedPreferences sp = getSharedPreferences(MD_SYNC_PREFS, MODE_PRIVATE);
+        String uriStr = sp.getString(KEY_MD_URI, "");
+        String name = sp.getString(KEY_MD_NAME, "");
+        boolean writable = sp.getBoolean(KEY_MD_WRITABLE, true);
+        boolean linked = uriStr != null && !uriStr.isEmpty();
+        try {
+            JSONObject obj = new JSONObject();
+            obj.put("linked", linked);
+            obj.put("name", name != null ? name : "");
+            obj.put("writable", writable);
+            obj.put("uri", linked ? uriStr : "");
+            return obj.toString();
+        } catch (Exception e) {
+            return "{\"linked\":false,\"name\":\"\",\"writable\":false,\"uri\":\"\"}";
+        }
+    }
+
+    private String readTextFromUri(Uri uri) throws Exception {
+        try (InputStream is = getContentResolver().openInputStream(uri)) {
+            if (is == null) throw new Exception("Cannot open file for reading");
+            ByteArrayOutputStream buf = new ByteArrayOutputStream();
+            byte[] chunk = new byte[8192];
+            int n;
+            int total = 0;
+            while ((n = is.read(chunk)) != -1) {
+                total += n;
+                if (total > 5 * 1024 * 1024) break;
+                buf.write(chunk, 0, n);
+            }
+            return buf.toString(StandardCharsets.UTF_8.name());
+        }
+    }
+
+    private void writeTextToUri(Uri uri, String content) throws Exception {
+        byte[] bytes = content.getBytes(StandardCharsets.UTF_8);
+        Exception firstErr = null;
+        boolean wrote = false;
+        try (OutputStream os = getContentResolver().openOutputStream(uri, "wt")) {
+            if (os != null) {
+                os.write(bytes);
+                os.flush();
+                wrote = true;
+            }
+        } catch (Exception e) {
+            firstErr = e;
+        }
+        if (!wrote) {
+            try (OutputStream os = getContentResolver().openOutputStream(uri, "w")) {
+                if (os == null) throw (firstErr != null ? firstErr : new Exception("Cannot open file for writing"));
+                if (os instanceof FileOutputStream) {
+                    try {
+                        ((FileOutputStream) os).getChannel().truncate(0);
+                    } catch (Exception ignored) {}
+                }
+                os.write(bytes);
+                os.flush();
+                wrote = true;
+            }
+        }
+        if (!wrote) {
+            throw (firstErr != null ? firstErr : new Exception("Write failed"));
+        }
+        // Read back to verify write persisted cleanly
+        String readBack = readTextFromUri(uri);
+        if (readBack == null || readBack.isEmpty()) {
+            throw new Exception("File read-back after write was empty");
+        }
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -1377,7 +1557,7 @@ public final class MainActivity extends AppCompatActivity {
     private final class UiBridge {
         @JavascriptInterface
         public String getAppVersion() {
-            return "5.3.2";
+            return "5.4.0";
         }
 
         @JavascriptInterface
@@ -1557,6 +1737,87 @@ public final class MainActivity extends AppCompatActivity {
         @JavascriptInterface
         public void importBackupJson() {
             runOnUiThread(() -> importBackupLauncher.launch(new String[]{"application/json", "text/plain", "*/*"}));
+        }
+
+        @JavascriptInterface
+        public void pickMarkdownSyncFile() {
+            runOnUiThread(() -> {
+                Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                intent.addCategory(Intent.CATEGORY_OPENABLE);
+                intent.setType("*/*");
+                intent.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{
+                    "text/markdown", "text/x-markdown", "text/plain", "application/octet-stream", "*/*"
+                });
+                intent.addFlags(
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                        | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                        | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
+                );
+                pickMdSyncLauncher.launch(intent);
+            });
+        }
+
+        @JavascriptInterface
+        public String getMarkdownSyncInfoJson() {
+            return buildMdSyncInfoJson();
+        }
+
+        @JavascriptInterface
+        public void unlinkMarkdownSyncFile() {
+            SharedPreferences sp = getSharedPreferences(MD_SYNC_PREFS, MODE_PRIVATE);
+            String uriStr = sp.getString(KEY_MD_URI, "");
+            if (uriStr != null && !uriStr.isEmpty()) {
+                try {
+                    getContentResolver().releasePersistableUriPermission(
+                        Uri.parse(uriStr),
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                    );
+                } catch (Exception ignored) {}
+            }
+            sp.edit().clear().apply();
+        }
+
+        @JavascriptInterface
+        public void readMarkdownSyncFile(String requestId) {
+            workers.execute(() -> {
+                try {
+                    SharedPreferences sp = getSharedPreferences(MD_SYNC_PREFS, MODE_PRIVATE);
+                    String uriStr = sp.getString(KEY_MD_URI, "");
+                    if (uriStr == null || uriStr.isEmpty()) {
+                        replyToJs(requestId, false, "No Markdown file linked.");
+                        return;
+                    }
+                    String text = readTextFromUri(Uri.parse(uriStr));
+                    replyToJs(requestId, true, text);
+                } catch (Exception e) {
+                    replyToJs(requestId, false, e.getMessage() != null ? e.getMessage() : "Read failed");
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void writeMarkdownSyncFile(String requestId, String content) {
+            workers.execute(() -> {
+                try {
+                    SharedPreferences sp = getSharedPreferences(MD_SYNC_PREFS, MODE_PRIVATE);
+                    String uriStr = sp.getString(KEY_MD_URI, "");
+                    if (uriStr == null || uriStr.isEmpty()) {
+                        replyToJs(requestId, false, "No Markdown file linked.");
+                        return;
+                    }
+                    Uri uri = Uri.parse(uriStr);
+                    writeTextToUri(uri, content == null ? "" : content);
+                    sp.edit().putBoolean(KEY_MD_WRITABLE, true).apply();
+                    replyToJs(requestId, true, "OK");
+                } catch (Exception e) {
+                    String msg = e.getMessage() != null ? e.getMessage() : "Write failed";
+                    if (msg.toLowerCase().contains("read-only") || msg.toLowerCase().contains("not supported")
+                        || msg.toLowerCase().contains("permission") || msg.toLowerCase().contains("writable")) {
+                        getSharedPreferences(MD_SYNC_PREFS, MODE_PRIVATE).edit().putBoolean(KEY_MD_WRITABLE, false).apply();
+                    }
+                    replyToJs(requestId, false, msg);
+                }
+            });
         }
 
         @JavascriptInterface

@@ -10,6 +10,7 @@
   <script defer src="imdb.js"></script>
   <script defer src="rezka.js"></script>
   <script defer src="storage.js"></script>
+  <script defer src="mdsync.js"></script>
   <script defer src="app.js"></script>
 </head>
 <body>
@@ -562,6 +563,21 @@
         <button id="importBackupBtn" type="button" class="nf-btn nf-btn--sm nf-btn--dark" style="flex:1" data-i18n="importJson">Import JSON</button>
       </div>
       <p class="hint" data-i18n="settingsBackupHint">Saves My List, Watched history, Ratings, Continue Watching, and Settings.</p>
+
+      <h3 data-i18n="settingsMdSyncSection">Markdown ratings sync</h3>
+      <label class="nf-switch-row">
+        <input id="mdSyncEnabledCheck" type="checkbox">
+        <span data-i18n="settingsMdSyncEnable">Auto-sync ratings to a Markdown (.md) file</span>
+      </label>
+      <div id="mdSyncControls" class="md-sync-box" hidden>
+        <p id="mdSyncStatusText" class="hint md-sync-status"></p>
+        <div class="inline-row">
+          <button id="mdSyncPickBtn" type="button" class="nf-btn nf-btn--sm nf-btn--dark" style="flex:1" data-i18n="mdSyncChooseFile">Choose .md file</button>
+          <button id="mdSyncImportBtn" type="button" class="nf-btn nf-btn--sm nf-btn--dark" hidden data-i18n="mdSyncImportNow">Import</button>
+          <button id="mdSyncUnlinkBtn" type="button" class="nf-btn nf-btn--sm nf-btn--outline" hidden data-i18n="disconnect">Disconnect</button>
+        </div>
+        <p class="hint" data-i18n="settingsMdSyncHint">Pick your .md file from Google Drive or device storage. Ratings made in the app will update the file automatically.</p>
+      </div>
 
       <h3 data-i18n="settingsCastSection">Chromecast streaming</h3>
       <label class="nf-switch-row">

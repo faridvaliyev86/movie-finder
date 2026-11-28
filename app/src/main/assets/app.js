@@ -4,6 +4,7 @@
   const imdb = window.ImdbEngine;
   const i18n = window.AppI18n;
   const store = window.LibraryStore;
+  const mdSync = window.MarkdownSync;
   const t = (key, vars) => (i18n ? i18n.t(key, vars) : key);
 
   const SETTINGS_KEY = store ? store.KEYS.SETTINGS : 'mf_settings_v1';
@@ -258,6 +259,12 @@
     useProxyCheck: document.getElementById('useProxyCheck'),
     exportBackupBtn: document.getElementById('exportBackupBtn'),
     importBackupBtn: document.getElementById('importBackupBtn'),
+    mdSyncEnabledCheck: document.getElementById('mdSyncEnabledCheck'),
+    mdSyncControls: document.getElementById('mdSyncControls'),
+    mdSyncStatusText: document.getElementById('mdSyncStatusText'),
+    mdSyncPickBtn: document.getElementById('mdSyncPickBtn'),
+    mdSyncImportBtn: document.getElementById('mdSyncImportBtn'),
+    mdSyncUnlinkBtn: document.getElementById('mdSyncUnlinkBtn'),
     customSiteInput: document.getElementById('customSiteInput'),
     openCustomSiteBtn: document.getElementById('openCustomSiteBtn'),
     inputDialog: document.getElementById('inputDialog'),
@@ -282,6 +289,7 @@
         autoNext: saved.autoNext !== false,
         autoCleanDownloads: Boolean(saved.autoCleanDownloads),
         hideWatched: Boolean(saved.hideWatched),
+        mdSyncEnabled: Boolean(saved.mdSyncEnabled),
         prefAudio: saved.prefAudio || 'default',
         prefQuality: saved.prefQuality || 'best',
         prefSub: saved.prefSub || 'off',
@@ -296,6 +304,7 @@
         autoNext: true,
         autoCleanDownloads: false,
         hideWatched: false,
+        mdSyncEnabled: false,
         prefAudio: 'default',
         prefQuality: 'best',
         prefSub: 'off',
@@ -390,6 +399,7 @@
       autoNext: next.autoNext !== false,
       autoCleanDownloads: Boolean(next.autoCleanDownloads),
       hideWatched: Boolean(next.hideWatched),
+      mdSyncEnabled: Boolean(next.mdSyncEnabled),
       prefAudio: next.prefAudio || 'default',
       prefQuality: next.prefQuality || 'best',
       prefSub: next.prefSub || 'off',
@@ -402,31 +412,206 @@
     if (settings.lang !== prevLang) applyLanguage(settings.lang, false);
   }
 
-  // ---- PERSONAL RATINGS, SURPRISE ME & BACKUP ----
+  // ---- PERSONAL RATINGS, MARKDOWN SYNC, SURPRISE ME & BACKUP ----
+
+  let cachedRatingsMap = null;
+  let cachedWatchedMap = null;
+  let cachedTitleIndex = null;
+
+  function invalidateLibraryCaches() {
+    cachedRatingsMap = null;
+    cachedWatchedMap = null;
+    cachedTitleIndex = null;
+  }
 
   function loadRatingsMap() {
-    try { return JSON.parse(localStorage.getItem(RATINGS_KEY) || '{}'); }
-    catch (_) { return {}; }
+    if (cachedRatingsMap) return cachedRatingsMap;
+    try { cachedRatingsMap = JSON.parse(localStorage.getItem(RATINGS_KEY) || '{}'); }
+    catch (_) { cachedRatingsMap = {}; }
+    return cachedRatingsMap;
   }
 
-  function getPersonalRating(key) {
-    if (!key) return null;
-    const entry = loadRatingsMap()[key];
-    return entry && entry.score ? entry : null;
+  function getRatingTitleIndex() {
+    if (cachedTitleIndex) return cachedTitleIndex;
+    cachedTitleIndex = mdSync
+      ? mdSync.buildTitleYearIndex(loadRatingsMap())
+      : { byNameYear: new Set(), byNameOnly: new Set() };
+    return cachedTitleIndex;
   }
+
+  function getPersonalRating(key, item) {
+    const map = loadRatingsMap();
+    if (key) {
+      const entry = map[key];
+      if (entry && entry.score) return entry;
+    }
+    if (item && mdSync) {
+      const hit = mdSync.findRatingForItem(item, map);
+      if (hit && hit.entry && hit.entry.score) return hit.entry;
+    }
+    return null;
+  }
+
+  function isItemWatched(item) {
+    if (!item) return false;
+    const key = getTitleKey(item);
+    if (isKeyWatched(key)) return true;
+    if (!mdSync) return false;
+    const idx = getRatingTitleIndex();
+    const yr = Number(item.year) || 0;
+    const names = [item.title, item.origTitle].map(mdSync.normalizeTitle).filter(Boolean);
+    for (const n of names) {
+      if (yr > 0 && idx.byNameYear.has(n + ':' + yr)) return true;
+      if (idx.byNameOnly.has(n)) return true;
+    }
+    return false;
+  }
+
+  function getMdSyncInfo() {
+    if (!native || !native.getMarkdownSyncInfoJson) {
+      return { linked: false, name: '', writable: false, uri: '' };
+    }
+    try { return JSON.parse(native.getMarkdownSyncInfoJson() || '{}'); }
+    catch (_) { return { linked: false, name: '', writable: false, uri: '' }; }
+  }
+
+  function refreshMdSyncUi() {
+    const enabled = Boolean(settings.mdSyncEnabled);
+    if (els.mdSyncEnabledCheck) els.mdSyncEnabledCheck.checked = enabled;
+    if (els.mdSyncControls) els.mdSyncControls.hidden = !enabled;
+    if (!enabled) return;
+    const info = getMdSyncInfo();
+    if (els.mdSyncStatusText) {
+      if (!info.linked) {
+        els.mdSyncStatusText.textContent = t('mdSyncNotLinked');
+      } else if (info.writable === false) {
+        els.mdSyncStatusText.textContent = t('mdSyncLinkedReadOnly', { name: info.name || 'MOVIES.md' });
+      } else {
+        els.mdSyncStatusText.textContent = t('mdSyncLinkedWritable', { name: info.name || 'MOVIES.md' });
+      }
+    }
+    if (els.mdSyncImportBtn) els.mdSyncImportBtn.hidden = !info.linked;
+    if (els.mdSyncUnlinkBtn) els.mdSyncUnlinkBtn.hidden = !info.linked;
+  }
+
+  async function importFromLinkedMarkdown(showSuccessToast) {
+    if (!mdSync || !native || !native.readMarkdownSyncFile) return 0;
+    const info = getMdSyncInfo();
+    if (!info.linked) return 0;
+    try {
+      const mdText = await callNativeAsync(id => native.readMarkdownSyncFile(id));
+      const rows = mdSync.parseMoviesMarkdown(mdText);
+      const rMap = Object.assign({}, loadRatingsMap());
+      const wMap = Object.assign({}, loadWatchedMap());
+      let imported = 0;
+
+      for (const row of rows) {
+        const ts = row.ratedOn ? Date.parse(row.ratedOn + 'T12:00:00Z') : Date.now();
+        const updatedAt = Number.isFinite(ts) ? ts : Date.now();
+        const existingHit = mdSync.findRatingForItem({
+          title: row.title,
+          origTitle: row.russianTitle,
+          year: row.year,
+          type: row.type
+        }, rMap);
+        const key = existingHit ? existingHit.key : (row.title.toLowerCase() + ':' + (row.year || ''));
+        const prev = rMap[key] || {};
+        rMap[key] = Object.assign({}, prev, {
+          score: row.score,
+          note: prev.note || '',
+          title: prev.title || row.title,
+          origTitle: row.title,
+          russianTitle: row.russianTitle || prev.russianTitle || '',
+          imdbId: prev.imdbId || '',
+          ytsId: Number(prev.ytsId) || 0,
+          year: row.year || prev.year || 0,
+          genres: (prev.genres && prev.genres.length) ? prev.genres : (row.genre ? [row.genre] : []),
+          type: row.type || prev.type || 'movie',
+          ratedOn: row.ratedOn || prev.ratedOn || '',
+          kinopoiskId: row.kinopoiskId || prev.kinopoiskId || '',
+          updatedAt
+        });
+        wMap[key] = Math.max(Number(wMap[key]) || 0, updatedAt);
+        imported++;
+      }
+
+      localStorage.setItem(RATINGS_KEY, JSON.stringify(rMap));
+      localStorage.setItem(WATCHED_KEY, JSON.stringify(wMap));
+      invalidateLibraryCaches();
+      loadPersonalizedRecommendations();
+      if (displayedItems.length > 0) renderMovieCards(displayedItems);
+      renderHomeRails();
+      if (currentMovie) renderMovieHeader();
+      if (showSuccessToast) {
+        showToast(t('toastMdImported', { n: imported, name: info.name || 'MOVIES.md' }));
+      }
+      return imported;
+    } catch (e) {
+      if (showSuccessToast) showToast(t('toastMdSyncError', { err: e.message || 'Read error' }));
+      return 0;
+    }
+  }
+
+  async function syncSingleRatingToMarkdown(metaItem, score) {
+    if (!settings.mdSyncEnabled || !mdSync || !native || !native.readMarkdownSyncFile || !native.writeMarkdownSyncFile) {
+      return;
+    }
+    const info = getMdSyncInfo();
+    if (!info.linked || !metaItem || !metaItem.title) return;
+    try {
+      const currentText = await callNativeAsync(id => native.readMarkdownSyncFile(id));
+      const res = mdSync.upsertRatingInMarkdown(currentText, {
+        title: metaItem.title,
+        origTitle: metaItem.origTitle || metaItem.title,
+        russianTitle: metaItem.russianTitle || '',
+        year: Number(metaItem.year) || 0,
+        type: metaItem.type || (metaItem.isSeries ? 'series' : 'movie'),
+        genres: metaItem.genres || [],
+        score: Number(score) || 0
+      });
+      if (res.action === 'noop') return;
+      await callNativeAsync(id => native.writeMarkdownSyncFile(id, res.text));
+      refreshMdSyncUi();
+      showToast(t('toastMdSynced', { name: info.name || 'MOVIES.md' }));
+    } catch (e) {
+      refreshMdSyncUi();
+      const msg = String((e && e.message) || '');
+      if (/read-only|not supported|permission|writable/i.test(msg)) {
+        showToast(t('toastMdReadOnly', { name: info.name || 'MOVIES.md' }));
+      } else {
+        showToast(t('toastMdSyncError', { err: msg || 'Write failed' }));
+      }
+    }
+  }
+
+  window.__onMdFilePicked = (infoJson) => {
+    try {
+      const info = JSON.parse(infoJson || '{}');
+      if (info && info.linked && !settings.mdSyncEnabled) {
+        saveSettings(Object.assign({}, settings, { mdSyncEnabled: true }));
+      }
+    } catch (_) {}
+    refreshMdSyncUi();
+    importFromLinkedMarkdown(true);
+  };
 
   function savePersonalRating(key, score, note, metaItem) {
     if (!key) return;
-    const map = loadRatingsMap();
+    const map = Object.assign({}, loadRatingsMap());
+    const existingHit = (!map[key] && metaItem && mdSync) ? mdSync.findRatingForItem(metaItem, map) : null;
+    const targetKey = existingHit ? existingHit.key : key;
     if (!score || score <= 0) {
+      delete map[targetKey];
       delete map[key];
     } else {
-      const prev = map[key] || {};
+      const prev = map[targetKey] || map[key] || {};
       const m = metaItem || {};
       map[key] = {
         score: Number(score),
         note: String(note || '').trim(),
         title: m.title || prev.title || '',
+        origTitle: m.origTitle || prev.origTitle || m.title || '',
+        russianTitle: m.russianTitle || prev.russianTitle || '',
         imdbId: m.imdbId || prev.imdbId || '',
         ytsId: Number(m.ytsId || prev.ytsId) || 0,
         year: Number(m.year || prev.year) || 0,
@@ -434,9 +619,14 @@
         type: m.type || (m.isSeries ? 'series' : (prev.type || 'movie')),
         updatedAt: Date.now()
       };
+      if (targetKey !== key) delete map[targetKey];
     }
     localStorage.setItem(RATINGS_KEY, JSON.stringify(map));
+    invalidateLibraryCaches();
     loadPersonalizedRecommendations();
+    if (metaItem && settings.mdSyncEnabled) {
+      syncSingleRatingToMarkdown(metaItem, score);
+    }
   }
 
   let activeInputSubmit = null;
@@ -481,7 +671,7 @@
   function openRatingSheet() {
     if (!currentMovie) return;
     const key = getTitleKey(currentMovie);
-    const existing = getPersonalRating(key);
+    const existing = getPersonalRating(key, currentMovie);
     activeSheetCancel = null;
     els.sheetTitle.textContent = t('sheetRate', { title: currentMovie.title });
     els.sheetList.textContent = '';
@@ -535,7 +725,7 @@
       clearBtn.textContent = t('optClearRating');
       clearBtn.addEventListener('click', () => {
         els.sheetBackdrop.hidden = true;
-        savePersonalRating(key, 0, '');
+        savePersonalRating(key, 0, '', currentMovie);
         showToast(t('toastRatingCleared'));
         renderMovieHeader();
         if (displayedItems.length > 0) renderMovieCards(displayedItems);
@@ -605,11 +795,12 @@
       if (Array.isArray(data.watchlist)) saveWatchlist(data.watchlist);
       if (Array.isArray(data.customLists)) saveCustomLists(data.customLists);
       if (data.watched && typeof data.watched === 'object') {
-        localStorage.setItem(WATCHED_KEY, JSON.stringify(Object.assign(loadWatchedMap(), data.watched)));
+        localStorage.setItem(WATCHED_KEY, JSON.stringify(Object.assign({}, loadWatchedMap(), data.watched)));
       }
       if (data.ratings && typeof data.ratings === 'object') {
-        localStorage.setItem(RATINGS_KEY, JSON.stringify(Object.assign(loadRatingsMap(), data.ratings)));
+        localStorage.setItem(RATINGS_KEY, JSON.stringify(Object.assign({}, loadRatingsMap(), data.ratings)));
       }
+      invalidateLibraryCaches();
       if (Array.isArray(data.continueList)) {
         localStorage.setItem(CONTINUE_KEY, JSON.stringify(data.continueList.slice(0, 10)));
       }
@@ -622,7 +813,10 @@
       updateWatchlistChipLabel();
       renderContinueList();
       renderWatchHistory();
+      loadPersonalizedRecommendations();
+      renderHomeRails();
       if (displayedItems.length > 0) renderMovieCards(displayedItems);
+      if (currentMovie) renderMovieHeader();
       loadReleaseRadar();
       showToast(t('toastBackupRestored', { saved: loadWatchlist().length, watched: Object.keys(loadWatchedMap()).length }));
     } catch (e) {
@@ -858,8 +1052,10 @@
   }
 
   function loadWatchedMap() {
-    try { return JSON.parse(localStorage.getItem(WATCHED_KEY) || '{}'); }
-    catch (_) { return {}; }
+    if (cachedWatchedMap) return cachedWatchedMap;
+    try { cachedWatchedMap = JSON.parse(localStorage.getItem(WATCHED_KEY) || '{}'); }
+    catch (_) { cachedWatchedMap = {}; }
+    return cachedWatchedMap;
   }
 
   function isKeyWatched(key) {
@@ -869,10 +1065,11 @@
 
   function setKeyWatched(key, watched) {
     if (!key) return;
-    const map = loadWatchedMap();
+    const map = Object.assign({}, loadWatchedMap());
     if (watched) map[key] = Date.now();
     else delete map[key];
     localStorage.setItem(WATCHED_KEY, JSON.stringify(map));
+    invalidateLibraryCaches();
   }
 
   function formatSubOffset(ms) {
@@ -2178,7 +2375,7 @@
   function renderSearchGrid(items) {
     lastSearchItems = Array.isArray(items) ? items : [];
     const visible = settings.hideWatched
-      ? lastSearchItems.filter(x => !isKeyWatched(getTitleKey(x)))
+      ? lastSearchItems.filter(x => !isItemWatched(x))
       : lastSearchItems;
     els.searchResultCount.textContent = visible.length
       ? t(visible.length === 1 ? 'titleSingular' : 'titlePlural', { n: visible.length })
@@ -3170,7 +3367,7 @@
     wlPath.setAttribute('d', saved ? 'M20 6 9 17l-5-5' : 'M12 5v14M5 12h14');
     els.detailWatchlistSvg.appendChild(wlPath);
 
-    const myRate = getPersonalRating(getTitleKey(currentMovie));
+    const myRate = getPersonalRating(getTitleKey(currentMovie), currentMovie);
     els.detailRateLabel.textContent = myRate ? ('★ ' + myRate.score) : t('rate');
     els.detailRateBtn.classList.toggle('is-active', Boolean(myRate));
     if (myRate && myRate.note) {
@@ -3183,7 +3380,7 @@
     els.detailTrailerBtn.hidden = !currentMovie.trailerId;
 
     const wKey = getEpisodeWatchedKey(currentMovie, currentMovie.selectedSeason, currentMovie.selectedEpisode);
-    const watched = isKeyWatched(wKey);
+    const watched = isKeyWatched(wKey) || (!currentMovie.isSeries && isItemWatched(currentMovie));
     els.detailWatchedLabel.textContent = watched ? t('watched') : t('markSeen');
     els.detailWatchedBtn.classList.toggle('is-active', watched);
 
@@ -3924,7 +4121,7 @@
     }
 
     const visible = settings.hideWatched
-      ? forYouItems.filter(x => !isKeyWatched(getTitleKey(x)))
+      ? forYouItems.filter(x => !isItemWatched(x))
       : forYouItems;
     els.forYouList.textContent = '';
     for (const item of visible.slice(0, 14)) {
@@ -3947,7 +4144,7 @@
     els.homeRailsContainer.textContent = '';
     for (const r of rails) {
       const raw = (imdb.CURATED_COLLECTIONS && imdb.CURATED_COLLECTIONS[r.key]) || [];
-      const items = settings.hideWatched ? raw.filter(x => !isKeyWatched(getTitleKey(x))) : raw;
+      const items = settings.hideWatched ? raw.filter(x => !isItemWatched(x)) : raw;
       if (!items.length) continue;
       const section = document.createElement('section');
       section.className = 'nf-section';
@@ -4393,14 +4590,14 @@
       card.appendChild(ratingTag);
     }
 
-    if (isKeyWatched(getTitleKey(item))) {
+    if (isItemWatched(item)) {
       const wTag = document.createElement('span');
       wTag.className = 'nf-poster-watched';
       wTag.textContent = '✓';
       card.appendChild(wTag);
     }
 
-    const myR = getPersonalRating(getTitleKey(item));
+    const myR = getPersonalRating(getTitleKey(item), item);
     if (myR) {
       const rTag = document.createElement('span');
       rTag.className = 'nf-poster-myrate';
@@ -4459,7 +4656,7 @@
 
   function renderMovieCards(items) {
     const applyHide = settings.hideWatched && queryState.scope !== 'watchlist';
-    const visible = applyHide ? items.filter(x => !isKeyWatched(getTitleKey(x))) : items;
+    const visible = applyHide ? items.filter(x => !isItemWatched(x)) : items;
     els.resultCount.textContent = t(visible.length === 1 ? 'titleSingular' : 'titlePlural', { n: visible.length });
     renderFeaturedHero(visible);
     els.results.textContent = '';
@@ -5102,9 +5299,11 @@
       autoNext: els.autoNextCheck.checked,
       autoCleanDownloads: Boolean(els.autoCleanDlCheck && els.autoCleanDlCheck.checked),
       hideWatched: Boolean(els.hideWatchedCheck && els.hideWatchedCheck.checked),
+      mdSyncEnabled: Boolean(els.mdSyncEnabledCheck && els.mdSyncEnabledCheck.checked),
       useProxy: els.useProxyCheck.checked
     });
     syncHideWatchedButtons();
+    refreshMdSyncUi();
     if (displayedItems.length > 0 && queryState.scope !== 'watchlist') renderMovieCards(displayedItems);
     renderHomeRails();
     renderForYouRail();
@@ -5121,7 +5320,9 @@
     els.autoNextCheck.checked = settings.autoNext;
     if (els.autoCleanDlCheck) els.autoCleanDlCheck.checked = Boolean(settings.autoCleanDownloads);
     if (els.hideWatchedCheck) els.hideWatchedCheck.checked = Boolean(settings.hideWatched);
+    if (els.mdSyncEnabledCheck) els.mdSyncEnabledCheck.checked = Boolean(settings.mdSyncEnabled);
     els.useProxyCheck.checked = settings.useProxy;
+    refreshMdSyncUi();
     els.settingsDialog.showModal();
   });
   [
@@ -5133,6 +5334,7 @@
     els.autoNextCheck,
     els.autoCleanDlCheck,
     els.hideWatchedCheck,
+    els.mdSyncEnabledCheck,
     els.useProxyCheck,
     els.mirrorInput,
     els.backupMirrorsInput
@@ -5150,6 +5352,24 @@
     if (native && native.importBackupJson) native.importBackupJson();
     else showToast(t('toastAndroidOnly'));
   });
+  if (els.mdSyncPickBtn) {
+    els.mdSyncPickBtn.addEventListener('click', () => {
+      if (native && native.pickMarkdownSyncFile) native.pickMarkdownSyncFile();
+      else showToast(t('toastAndroidOnly'));
+    });
+  }
+  if (els.mdSyncImportBtn) {
+    els.mdSyncImportBtn.addEventListener('click', () => {
+      importFromLinkedMarkdown(true);
+    });
+  }
+  if (els.mdSyncUnlinkBtn) {
+    els.mdSyncUnlinkBtn.addEventListener('click', () => {
+      if (native && native.unlinkMarkdownSyncFile) native.unlinkMarkdownSyncFile();
+      refreshMdSyncUi();
+      showToast(t('toastMdUnlinked'));
+    });
+  }
   els.openCustomSiteBtn.addEventListener('click', () => {
     const raw = els.customSiteInput.value.trim();
     if (!raw) return;
@@ -5159,7 +5379,7 @@
   });
 
   // Init
-  const version = native && native.getAppVersion ? native.getAppVersion() : '5.3.1';
+  const version = native && native.getAppVersion ? native.getAppVersion() : '5.4.0';
   els.appVersion.textContent = 'Movie Finder v' + version;
   applyTheme(settings.theme);
   applyLanguage(settings.lang, true);

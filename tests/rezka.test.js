@@ -378,3 +378,69 @@ test('ImdbEngine builds taste profile from ratings and ranks unwatched recommend
   assert.equal(recs[0].imdbId, 'tt0816692'); // Direct seed neighbor + Sci-Fi wins
   assert.equal(recs[1].imdbId, 'tt0133093');
 });
+
+test('MarkdownSync parses MOVIES.md, upserts ratings preserving metadata & sort order, and matches titles', () => {
+  const mdSync = require('../app/src/main/assets/mdsync.js');
+  const sample = [
+    '# Movies',
+    'Every film I watched.',
+    '',
+    '## Rated (2)',
+    '| Title | Russian title | Year | Type | Genre | Rating | Rated on | Kinopoisk |',
+    '|---|---|---|---|---|---|---|---|',
+    '| Back to the Future | Назад в будущее | 1985 | film | sci-fi | 10 | 2019-10-21 | 476 |',
+    '| Coherence | Связь | 2012 | film | sci-fi | 8 | 2022-03-24 | 760829 |',
+    ''
+  ].join('\n');
+
+  const parsed = mdSync.parseMoviesMarkdown(sample);
+  assert.equal(parsed.length, 2);
+  assert.equal(parsed[0].title, 'Back to the Future');
+  assert.equal(parsed[0].genre, 'Sci-Fi');
+  assert.equal(parsed[0].score, 10);
+
+  // Update existing row preserves Russian title & Kinopoisk ID, updates rating + date
+  const upd = mdSync.upsertRatingInMarkdown(sample, {
+    title: 'Coherence',
+    year: 2013, // +/-1 year tolerance
+    type: 'movie',
+    score: 9
+  }, new Date('2026-11-28T12:00:00Z'));
+  assert.equal(upd.action, 'updated');
+  assert.equal(upd.count, 2);
+  assert.ok(upd.text.includes('| Coherence | Связь | 2012 | film | sci-fi | 9 | 2026-11-28 | 760829 |'));
+
+  // Add new row updates heading count and keeps rating-desc / title-asc sort
+  const added = mdSync.upsertRatingInMarkdown(upd.text, {
+    title: 'Arrival',
+    year: 2016,
+    type: 'movie',
+    genres: ['Sci-Fi', 'Drama'],
+    score: 10
+  }, new Date('2026-11-28T12:00:00Z'));
+  assert.equal(added.action, 'added');
+  assert.equal(added.count, 3);
+  assert.ok(added.text.includes('## Rated (3)'));
+  const arrivalPos = added.text.indexOf('| Arrival |');
+  const bttfPos = added.text.indexOf('| Back to the Future |');
+  assert.ok(arrivalPos > 0 && arrivalPos < bttfPos);
+
+  // Removing rating deletes the row and updates count
+  const removed = mdSync.upsertRatingInMarkdown(added.text, {
+    title: 'Arrival',
+    year: 2016,
+    type: 'movie',
+    score: 0
+  });
+  assert.equal(removed.action, 'removed');
+  assert.equal(removed.count, 2);
+  assert.ok(removed.text.includes('## Rated (2)'));
+  assert.ok(!removed.text.includes('| Arrival |'));
+
+  // Title+year matching finds ratings even without IMDb ID
+  const ratingsMap = {
+    'coherence:2012': { score: 9, title: 'Coherence', year: 2012, type: 'movie' }
+  };
+  const hit = mdSync.findRatingForItem({ imdbId: 'tt2866360', title: 'Coherence', year: 2013, type: 'movie' }, ratingsMap);
+  assert.ok(hit && hit.entry.score === 9);
+});
