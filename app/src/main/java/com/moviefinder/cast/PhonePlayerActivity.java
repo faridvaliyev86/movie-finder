@@ -6,6 +6,7 @@ import android.app.PictureInPictureParams;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.Rect;
@@ -73,13 +74,32 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Fullscreen ExoPlayer (Media3) phone video player with Netflix-grade dark-glass controls:
- * double-tap +/-10s seek, swipe brightness/volume, pinch-to-zoom/aspect ratio, playback speed,
- * Picture-in-Picture, live WebVTT/SRT subtitles with size & timing sync + online OpenSubtitles search,
- * resolution/audio switching, auto-next episode countdown, and Cast-to-TV handoff.
+ * Fullscreen Netflix-styled Media3 ExoPlayer with seamless in-player quality/audio/episode switching,
+ * double-tap +/-10s seek, swipe brightness/volume, pinch-to-zoom, Screen Lock, Sleep Timer,
+ * playback speed, Picture-in-Picture, styled live WebVTT/SRT subtitles with quick sync & OpenSubtitles,
+ * auto-next episode countdown, EN/RU localization, and Cast-to-TV handoff.
  */
 @OptIn(markerClass = UnstableApi.class)
 public final class PhonePlayerActivity extends AppCompatActivity {
+    public interface StreamSwitchListener {
+        void onRequestSwitch(String reqId, String action, String payloadJson);
+    }
+
+    private static volatile StreamSwitchListener streamSwitchListener;
+    private static volatile PhonePlayerActivity activeInstance;
+    private static int switchSeq = 1;
+
+    public static void setStreamSwitchListener(StreamSwitchListener listener) {
+        streamSwitchListener = listener;
+    }
+
+    public static void deliverSeamlessStream(String reqId, String payloadJson) {
+        PhonePlayerActivity inst = activeInstance;
+        if (inst != null && !inst.isFinishing() && !inst.isDestroyed()) {
+            inst.runOnUiThread(() -> inst.applySeamlessStream(reqId, payloadJson));
+        }
+    }
+
     public static final String EXTRA_URL = "url";
     public static final String EXTRA_FALLBACK_URL = "fallbackUrl";
     public static final String EXTRA_TITLE = "title";
@@ -88,6 +108,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
     public static final String EXTRA_COOKIE = "cookie";
     public static final String EXTRA_RESUME_MS = "resumeMs";
     public static final String EXTRA_QUALITIES_JSON = "qualitiesJson";
+    public static final String EXTRA_STREAMS_JSON = "streamsJson";
     public static final String EXTRA_QUALITY_INDEX = "qualityIndex";
     public static final String EXTRA_TRANSLATORS_JSON = "translatorsJson";
     public static final String EXTRA_TRANSLATOR_ID = "translatorId";
@@ -102,6 +123,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
     public static final String EXTRA_SEASON = "season";
     public static final String EXTRA_EPISODE = "episode";
     public static final String EXTRA_AUTO_NEXT = "autoNext";
+    public static final String EXTRA_LANG = "lang";
 
     public static final String PREFS_PROGRESS = "mf_playback_progress";
     public static final String RESULT_ACTION = "playerAction";
@@ -116,16 +138,16 @@ public final class PhonePlayerActivity extends AppCompatActivity {
     public static final String RESULT_COMPLETED = "completed";
 
     private static final String PREF_SUB_SIZE_SP = "pref_sub_size_sp";
+    private static final String PREF_SUB_COLOR = "pref_sub_color";
+    private static final String PREF_SUB_BG = "pref_sub_bg";
+
     private static final float[] SPEEDS = {0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f};
-    private static final String[] SPEED_LABELS = {"0.5x", "0.75x", "1.0x (Normal)", "1.25x", "1.5x", "1.75x", "2.0x"};
     private static final int[] SUB_SIZES = {15, 18, 22, 26};
-    private static final String[] SUB_SIZE_LABELS = {"Small", "Medium (Default)", "Large", "Extra Large"};
     private static final int[] RESIZE_MODES = {
         AspectRatioFrameLayout.RESIZE_MODE_FIT,
         AspectRatioFrameLayout.RESIZE_MODE_ZOOM,
         AspectRatioFrameLayout.RESIZE_MODE_FILL
     };
-    private static final String[] RESIZE_LABELS = {"Fit", "Zoom", "Fill"};
 
     private static final Pattern CUE_TIME = Pattern.compile(
         "(?:(\\d+):)?(\\d{2}):(\\d{2})[.,](\\d{3})\\s*-->\\s*(?:(\\d+):)?(\\d{2}):(\\d{2})[.,](\\d{3})"
@@ -162,23 +184,42 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         }
     }
 
+    private static final class StreamVariant {
+        final String quality;
+        final String url;
+        final String mp4Url;
+        StreamVariant(String quality, String url, String mp4Url) {
+            this.quality = quality;
+            this.url = url;
+            this.mp4Url = mp4Url == null ? "" : mp4Url;
+        }
+    }
+
     private final Handler handler = new Handler(Looper.getMainLooper());
     private ExoPlayer player;
     private PlayerView playerView;
     private ProgressBar spinner;
     private FrameLayout overlay;
+    private TextView titleView;
     private TextView playPauseBtn;
     private SeekBar seekBar;
     private TextView elapsedText;
     private TextView durationText;
     private TextView subtitleView;
+    private TextView prevBtn;
+    private TextView nextBtn;
+    private TextView qualityBtn;
+    private TextView audioBtn;
     private TextView subBtn;
+    private TextView subMinusBtn;
+    private TextView subPlusBtn;
     private TextView speedBtn;
     private TextView zoomBtn;
+    private TextView sleepBtn;
+    private TextView unlockBtn;
     private TextView gestureHud;
     private LinearLayout nextUpBanner;
     private TextView nextUpLabel;
-    private TextView nextUpNowBtn;
 
     private String streamUrl = "";
     private String fallbackUrl = "";
@@ -193,6 +234,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
     private String season = "";
     private String episode = "";
     private boolean autoNextEnabled = true;
+    private boolean isRu = false;
 
     private int resumeMs = 0;
     private int currentQualityIndex = 0;
@@ -200,19 +242,28 @@ public final class PhonePlayerActivity extends AppCompatActivity {
     private int currentSubtitleIndex = -1;
     private int subtitleOffsetMs = 0;
     private int subtitleSizeSp = 18;
+    private int subtitleColorMode = 0; // 0=White, 1=Yellow
+    private int subtitleBgMode = 1; // 0=None, 1=Semi, 2=Solid
     private int resizeModeIndex = 0;
     private float currentSpeed = 1.0f;
     private boolean hasPrev = false;
     private boolean hasNext = false;
     private boolean isSeeking = false;
     private boolean controlsVisible = true;
+    private boolean screenLocked = false;
     private boolean completedSent = false;
     private boolean inPipMode = false;
     private int videoWidth = 16;
     private int videoHeight = 9;
     private String lastAddedSubJson = "";
+    private String pendingSwitchReqId = "";
+
+    // Sleep timer state
+    private long sleepDeadlineMs = 0L;
+    private boolean sleepEndOfVideo = false;
 
     private final List<String> qualities = new ArrayList<>();
+    private final List<StreamVariant> streams = new ArrayList<>();
     private final List<AudioTrack> translators = new ArrayList<>();
     private final List<SubTrack> subtitles = new ArrayList<>();
     private volatile List<SubtitleCue> activeCues = new ArrayList<>();
@@ -233,9 +284,16 @@ public final class PhonePlayerActivity extends AppCompatActivity {
     private int maxVolume = 15;
 
     private final Runnable hideControlsTask = () -> setControlsVisible(false);
+    private final Runnable hideUnlockTask = () -> {
+        if (unlockBtn != null) unlockBtn.setVisibility(View.GONE);
+    };
     private final Runnable hideHudTask = () -> {
         if (gestureHud != null) gestureHud.setVisibility(View.GONE);
     };
+
+    private String tr(String en, String ru) {
+        return isRu ? ru : en;
+    }
 
     private final Runnable autoNextTick = new Runnable() {
         @Override
@@ -245,11 +303,11 @@ public final class PhonePlayerActivity extends AppCompatActivity {
                 return;
             }
             if (autoNextCountdown <= 0) {
-                finishWithAction("nextEpisode");
+                requestEpisodeSwitch("nextEpisode");
                 return;
             }
             if (nextUpLabel != null) {
-                nextUpLabel.setText("Next episode in " + autoNextCountdown + "s");
+                nextUpLabel.setText(tr("Next episode in " + autoNextCountdown + "s", "След. серия через " + autoNextCountdown + "с"));
             }
             autoNextCountdown--;
             handler.postDelayed(this, 1000L);
@@ -271,13 +329,24 @@ public final class PhonePlayerActivity extends AppCompatActivity {
                 if (dur > 60_000 && pos >= (long) (dur * 0.90)) {
                     completedSent = true;
                 }
-                // Show quick "Next Episode" prompt during final 25s of a series episode
-                if (hasNext && !autoNextCancelled && !inPipMode && dur > 90_000
-                    && pos > dur - 25_000 && pos < dur - 500
+                if (hasNext && !autoNextCancelled && !inPipMode && !screenLocked && !sleepEndOfVideo
+                    && dur > 90_000 && pos > dur - 25_000 && pos < dur - 500
                     && nextUpBanner != null && nextUpBanner.getVisibility() != View.VISIBLE
                     && autoNextCountdown == 0) {
-                    nextUpLabel.setText("Up next · Next Episode");
+                    nextUpLabel.setText(tr("Up next · Next Episode", "Далее · След. серия"));
                     nextUpBanner.setVisibility(View.VISIBLE);
+                }
+                if (sleepDeadlineMs > 0L) {
+                    long rem = sleepDeadlineMs - System.currentTimeMillis();
+                    if (rem <= 0L) {
+                        sleepDeadlineMs = 0L;
+                        updateSleepButtonLabel();
+                        if (player.isPlaying()) player.pause();
+                        showHud(tr("🌙 Sleep timer paused playback", "🌙 Таймер сна поставил паузу"));
+                        setControlsVisible(true);
+                    } else {
+                        updateSleepButtonLabel();
+                    }
                 }
                 updateSubtitleOverlay((int) pos);
                 updatePlayPauseLabel();
@@ -289,6 +358,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        activeInstance = this;
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         audioManager = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
         if (audioManager != null) {
@@ -298,16 +368,23 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         readExtras();
         SharedPreferences prefs = getSharedPreferences(PREFS_PROGRESS, MODE_PRIVATE);
         subtitleSizeSp = prefs.getInt(PREF_SUB_SIZE_SP, 18);
+        subtitleColorMode = prefs.getInt(PREF_SUB_COLOR, 0);
+        subtitleBgMode = prefs.getInt(PREF_SUB_BG, 1);
         if (subtitleOffsetMs == 0 && !mediaKey.isEmpty()) {
             subtitleOffsetMs = prefs.getInt("sub_off_" + mediaKey, 0);
         }
 
         FrameLayout root = buildUi();
         setContentView(root);
+        applySubtitleAppearance();
         enterImmersiveMode();
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override
             public void handleOnBackPressed() {
+                if (screenLocked) {
+                    revealUnlockButton();
+                    return;
+                }
                 finishWithAction("closed");
             }
         });
@@ -336,17 +413,47 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         season = safeStr(in.getStringExtra(EXTRA_SEASON));
         episode = safeStr(in.getStringExtra(EXTRA_EPISODE));
         autoNextEnabled = in.getBooleanExtra(EXTRA_AUTO_NEXT, true);
+        isRu = "ru".equalsIgnoreCase(safeStr(in.getStringExtra(EXTRA_LANG)));
 
-        try {
-            JSONArray qArr = new JSONArray(safeStr(in.getStringExtra(EXTRA_QUALITIES_JSON)));
-            for (int i = 0; i < qArr.length(); i++) {
-                String q = qArr.optString(i, "");
-                if (!q.isEmpty()) qualities.add(q);
-            }
-        } catch (Exception ignored) {}
+        parseStreamsArray(safeStr(in.getStringExtra(EXTRA_STREAMS_JSON)), safeStr(in.getStringExtra(EXTRA_QUALITIES_JSON)));
+        parseTranslatorsArray(safeStr(in.getStringExtra(EXTRA_TRANSLATORS_JSON)));
+        parseSubtitlesArray(safeStr(in.getStringExtra(EXTRA_SUBTITLES_JSON)));
+    }
 
+    private void parseStreamsArray(String streamsJson, String qualitiesJson) {
+        streams.clear();
+        qualities.clear();
+        if (!streamsJson.isEmpty()) {
+            try {
+                JSONArray arr = new JSONArray(streamsJson);
+                for (int i = 0; i < arr.length(); i++) {
+                    JSONObject o = arr.optJSONObject(i);
+                    if (o == null) continue;
+                    String q = o.optString("quality", "");
+                    String u = o.optString("url", "");
+                    String mp4 = o.optString("mp4Url", "");
+                    if (!q.isEmpty() && !u.isEmpty()) {
+                        streams.add(new StreamVariant(q, u, mp4));
+                        qualities.add(q);
+                    }
+                }
+            } catch (Exception ignored) {}
+        }
+        if (qualities.isEmpty() && !qualitiesJson.isEmpty()) {
+            try {
+                JSONArray qArr = new JSONArray(qualitiesJson);
+                for (int i = 0; i < qArr.length(); i++) {
+                    String q = qArr.optString(i, "");
+                    if (!q.isEmpty()) qualities.add(q);
+                }
+            } catch (Exception ignored) {}
+        }
+    }
+
+    private void parseTranslatorsArray(String translatorsJson) {
+        translators.clear();
         try {
-            JSONArray tArr = new JSONArray(safeStr(in.getStringExtra(EXTRA_TRANSLATORS_JSON)));
+            JSONArray tArr = new JSONArray(translatorsJson);
             for (int i = 0; i < tArr.length(); i++) {
                 JSONObject o = tArr.optJSONObject(i);
                 if (o != null && !o.optString("id", "").isEmpty()) {
@@ -354,9 +461,12 @@ public final class PhonePlayerActivity extends AppCompatActivity {
                 }
             }
         } catch (Exception ignored) {}
+    }
 
+    private void parseSubtitlesArray(String subtitlesJson) {
+        subtitles.clear();
         try {
-            JSONArray sArr = new JSONArray(safeStr(in.getStringExtra(EXTRA_SUBTITLES_JSON)));
+            JSONArray sArr = new JSONArray(subtitlesJson);
             for (int i = 0; i < sArr.length(); i++) {
                 JSONObject o = sArr.optJSONObject(i);
                 if (o != null && !o.optString("url", "").isEmpty()) {
@@ -385,7 +495,6 @@ public final class PhonePlayerActivity extends AppCompatActivity {
             Gravity.CENTER
         ));
 
-        // Gesture capture layer
         View gestureLayer = new View(this);
         setupGestures(gestureLayer);
         root.addView(gestureLayer, new FrameLayout.LayoutParams(
@@ -394,16 +503,10 @@ public final class PhonePlayerActivity extends AppCompatActivity {
 
         // Live Subtitle overlay
         subtitleView = new TextView(this);
-        subtitleView.setTextColor(Color.WHITE);
-        subtitleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, subtitleSizeSp);
         subtitleView.setTypeface(Typeface.DEFAULT_BOLD);
         subtitleView.setGravity(Gravity.CENTER);
         subtitleView.setPadding(dp(14), dp(6), dp(14), dp(6));
         subtitleView.setShadowLayer(4f, 0f, 2f, Color.BLACK);
-        GradientDrawable subBg = new GradientDrawable();
-        subBg.setColor(Color.parseColor("#B8000000"));
-        subBg.setCornerRadius(dp(8));
-        subtitleView.setBackground(subBg);
         subtitleView.setVisibility(View.GONE);
         FrameLayout.LayoutParams subLp = new FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
@@ -414,16 +517,16 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         subLp.rightMargin = dp(20);
         root.addView(subtitleView, subLp);
 
-        // Gesture HUD pill (brightness / volume / seek / zoom)
+        // Gesture HUD pill (Netflix obsidian + red border accent)
         gestureHud = new TextView(this);
         gestureHud.setTextColor(Color.WHITE);
         gestureHud.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
         gestureHud.setTypeface(Typeface.DEFAULT_BOLD);
         gestureHud.setPadding(dp(18), dp(10), dp(18), dp(10));
         GradientDrawable hudBg = new GradientDrawable();
-        hudBg.setColor(Color.parseColor("#CC0A1220"));
-        hudBg.setCornerRadius(dp(14));
-        hudBg.setStroke(dp(1), Color.parseColor("#66F2C15A"));
+        hudBg.setColor(Color.parseColor("#DD141414"));
+        hudBg.setCornerRadius(dp(8));
+        hudBg.setStroke(dp(1), Color.parseColor("#AAFFFFFF"));
         gestureHud.setBackground(hudBg);
         gestureHud.setVisibility(View.GONE);
         FrameLayout.LayoutParams hudLp = new FrameLayout.LayoutParams(
@@ -432,15 +535,25 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         hudLp.bottomMargin = dp(86);
         root.addView(gestureHud, hudLp);
 
-        // Auto-next episode floating banner
+        // Screen Unlock button (visible only when locked)
+        unlockBtn = makePillButton(tr("🔓 Unlock", "🔓 Разблокировать"), true, v -> setScreenLocked(false));
+        unlockBtn.setVisibility(View.GONE);
+        FrameLayout.LayoutParams unlockLp = new FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
+            Gravity.TOP | Gravity.CENTER_HORIZONTAL
+        );
+        unlockLp.topMargin = dp(22);
+        root.addView(unlockBtn, unlockLp);
+
+        // Auto-next episode floating banner (Netflix OLED style)
         nextUpBanner = new LinearLayout(this);
         nextUpBanner.setOrientation(LinearLayout.HORIZONTAL);
         nextUpBanner.setGravity(Gravity.CENTER_VERTICAL);
         nextUpBanner.setPadding(dp(14), dp(10), dp(10), dp(10));
         GradientDrawable nextBg = new GradientDrawable();
-        nextBg.setColor(Color.parseColor("#E6101828"));
-        nextBg.setCornerRadius(dp(14));
-        nextBg.setStroke(dp(1), Color.parseColor("#88F2C15A"));
+        nextBg.setColor(Color.parseColor("#EB141414"));
+        nextBg.setCornerRadius(dp(8));
+        nextBg.setStroke(dp(1), Color.parseColor("#88E50914"));
         nextUpBanner.setBackground(nextBg);
         nextUpBanner.setVisibility(View.GONE);
 
@@ -451,9 +564,10 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         nextUpLabel.setPadding(0, 0, dp(10), 0);
         nextUpBanner.addView(nextUpLabel);
 
-        nextUpNowBtn = makePillButton("Play Next ▶", true, v -> {
+        TextView nextUpNowBtn = makePillButton(tr("Play Next ▶", "След. ▶"), true, v -> {
             handler.removeCallbacks(autoNextTick);
-            finishWithAction("nextEpisode");
+            nextUpBanner.setVisibility(View.GONE);
+            requestEpisodeSwitch("nextEpisode");
         });
         nextUpBanner.addView(nextUpNowBtn);
 
@@ -476,14 +590,15 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         nextLp.rightMargin = dp(18);
         root.addView(nextUpBanner, nextLp);
 
-        // Loading spinner
+        // Loading spinner (Netflix Red tint)
         spinner = new ProgressBar(this);
         spinner.setIndeterminate(true);
+        spinner.setIndeterminateTintList(ColorStateList.valueOf(Color.parseColor("#E50914")));
         root.addView(spinner, new FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER
         ));
 
-        // Dark-glass controls overlay
+        // Netflix-style pure black gradient controls overlay
         overlay = new FrameLayout(this);
         overlay.setOnClickListener(v -> setControlsVisible(false));
 
@@ -492,16 +607,15 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         topBar.setOrientation(LinearLayout.HORIZONTAL);
         topBar.setGravity(Gravity.CENTER_VERTICAL);
         topBar.setPadding(dp(14), dp(14), dp(14), dp(18));
-        GradientDrawable topGrad = new GradientDrawable(
+        topBar.setBackground(new GradientDrawable(
             GradientDrawable.Orientation.TOP_BOTTOM,
-            new int[]{Color.parseColor("#DD060911"), Color.TRANSPARENT}
-        );
-        topBar.setBackground(topGrad);
+            new int[]{Color.parseColor("#E0000000"), Color.TRANSPARENT}
+        ));
 
         TextView backBtn = makePillButton("←", false, v -> finishWithAction("closed"));
         topBar.addView(backBtn);
 
-        TextView titleView = new TextView(this);
+        titleView = new TextView(this);
         titleView.setText(title);
         titleView.setTextColor(Color.WHITE);
         titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f);
@@ -513,14 +627,21 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         titleLp.rightMargin = dp(10);
         topBar.addView(titleView, titleLp);
 
+        TextView lockBtn = makePillButton("🔒", false, v -> setScreenLocked(true));
+        LinearLayout.LayoutParams lockLp = new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        );
+        lockLp.rightMargin = dp(6);
+        topBar.addView(lockBtn, lockLp);
+
         TextView pipBtn = makePillButton("PiP", false, v -> enterPipNow());
         LinearLayout.LayoutParams pipLp = new LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
         );
-        pipLp.rightMargin = dp(8);
+        pipLp.rightMargin = dp(6);
         topBar.addView(pipBtn, pipLp);
 
-        TextView castBtn = makePillButton("Cast TV", true, v -> finishWithAction("castFromPhone"));
+        TextView castBtn = makePillButton(tr("Cast TV", "На ТВ"), true, v -> finishWithAction("castFromPhone"));
         topBar.addView(castBtn);
 
         overlay.addView(topBar, new FrameLayout.LayoutParams(
@@ -532,7 +653,10 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         centerRow.setOrientation(LinearLayout.HORIZONTAL);
         centerRow.setGravity(Gravity.CENTER);
 
-        TextView back10 = makeCircleButton("↺ 10", 56, false, v -> seekByMs(-10_000));
+        TextView back10 = makeCircleButton("↺ 10", 56, false, v -> {
+            seekByMs(-10_000);
+            showHud("« 10s");
+        });
         centerRow.addView(back10);
 
         playPauseBtn = makeCircleButton("⏸", 72, true, v -> togglePlayPause());
@@ -541,22 +665,24 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         ppLp.rightMargin = dp(28);
         centerRow.addView(playPauseBtn, ppLp);
 
-        TextView fwd10 = makeCircleButton("10 ↻", 56, false, v -> seekByMs(10_000));
+        TextView fwd10 = makeCircleButton("10 ↻", 56, false, v -> {
+            seekByMs(10_000);
+            showHud("10s »");
+        });
         centerRow.addView(fwd10);
 
         overlay.addView(centerRow, new FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER
         ));
 
-        // Bottom bar: scrubber + options row
+        // Bottom bar: Netflix red scrubber + scrollable pills
         LinearLayout bottomBar = new LinearLayout(this);
         bottomBar.setOrientation(LinearLayout.VERTICAL);
         bottomBar.setPadding(dp(16), dp(22), dp(16), dp(14));
-        GradientDrawable botGrad = new GradientDrawable(
+        bottomBar.setBackground(new GradientDrawable(
             GradientDrawable.Orientation.BOTTOM_TOP,
-            new int[]{Color.parseColor("#E6060911"), Color.TRANSPARENT}
-        );
-        bottomBar.setBackground(botGrad);
+            new int[]{Color.parseColor("#E8000000"), Color.TRANSPARENT}
+        ));
 
         LinearLayout scrubRow = new LinearLayout(this);
         scrubRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -564,16 +690,16 @@ public final class PhonePlayerActivity extends AppCompatActivity {
 
         elapsedText = new TextView(this);
         elapsedText.setText("0:00");
-        elapsedText.setTextColor(Color.parseColor("#E5ECF5"));
+        elapsedText.setTextColor(Color.WHITE);
         elapsedText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         scrubRow.addView(elapsedText);
 
         seekBar = new SeekBar(this);
         seekBar.setMax(100);
-        android.content.res.ColorStateList redTint = android.content.res.ColorStateList.valueOf(Color.parseColor("#E50914"));
+        ColorStateList redTint = ColorStateList.valueOf(Color.parseColor("#E50914"));
         seekBar.setProgressTintList(redTint);
         seekBar.setThumbTintList(redTint);
-        seekBar.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(Color.parseColor("#44FFFFFF")));
+        seekBar.setProgressBackgroundTintList(ColorStateList.valueOf(Color.parseColor("#44FFFFFF")));
         seekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override
             public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
@@ -598,42 +724,51 @@ public final class PhonePlayerActivity extends AppCompatActivity {
 
         durationText = new TextView(this);
         durationText.setText("0:00");
-        durationText.setTextColor(Color.parseColor("#9AA9BD"));
+        durationText.setTextColor(Color.parseColor("#B3B3B3"));
         durationText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         scrubRow.addView(durationText);
 
         bottomBar.addView(scrubRow);
 
-        // Action pills row (wrapped nicely inside a horizontal scroll so small/portrait screens never clip)
         android.widget.HorizontalScrollView pillsScroll = new android.widget.HorizontalScrollView(this);
         pillsScroll.setHorizontalScrollBarEnabled(false);
         LinearLayout pillsRow = new LinearLayout(this);
         pillsRow.setOrientation(LinearLayout.HORIZONTAL);
         pillsRow.setGravity(Gravity.CENTER_VERTICAL);
 
-        if (hasPrev) {
-            addPillSpacing(pillsRow, makePillButton("⏮ Prev", false, v -> finishWithAction("prevEpisode")));
-        }
-        if (qualities.size() > 1) {
-            String qLabel = currentQualityIndex >= 0 && currentQualityIndex < qualities.size()
-                ? qualities.get(currentQualityIndex) : "HD";
-            addPillSpacing(pillsRow, makePillButton("HD · " + qLabel, false, v -> showQualityPicker()));
-        }
-        if (translators.size() > 1) {
-            addPillSpacing(pillsRow, makePillButton("Audio", false, v -> showAudioPicker()));
-        }
+        prevBtn = makePillButton(tr("⏮ Prev", "⏮ Пред."), false, v -> requestEpisodeSwitch("prevEpisode"));
+        prevBtn.setVisibility(hasPrev ? View.VISIBLE : View.GONE);
+        addPillSpacing(pillsRow, prevBtn);
+
+        qualityBtn = makePillButton(getQualityButtonLabel(), false, v -> showQualityPicker());
+        qualityBtn.setVisibility(qualities.size() > 1 ? View.VISIBLE : View.GONE);
+        addPillSpacing(pillsRow, qualityBtn);
+
+        audioBtn = makePillButton(tr("Audio", "Озвучка"), false, v -> showAudioPicker());
+        audioBtn.setVisibility(translators.size() > 1 ? View.VISIBLE : View.GONE);
+        addPillSpacing(pillsRow, audioBtn);
+
         subBtn = makePillButton(getSubtitleButtonLabel(), false, v -> showSubtitlePicker());
         addPillSpacing(pillsRow, subBtn);
+
+        subMinusBtn = makePillButton("CC -0.5s", false, v -> nudgeSubtitleOffset(-500));
+        subPlusBtn = makePillButton("CC +0.5s", false, v -> nudgeSubtitleOffset(500));
+        addPillSpacing(pillsRow, subMinusBtn);
+        addPillSpacing(pillsRow, subPlusBtn);
+        updateQuickSubSyncVisibility();
 
         speedBtn = makePillButton("1.0x", false, v -> showSpeedPicker());
         addPillSpacing(pillsRow, speedBtn);
 
-        zoomBtn = makePillButton(RESIZE_LABELS[resizeModeIndex], false, v -> cycleResizeMode());
+        zoomBtn = makePillButton(getResizeLabel(resizeModeIndex), false, v -> cycleResizeMode());
         addPillSpacing(pillsRow, zoomBtn);
 
-        if (hasNext) {
-            addPillSpacing(pillsRow, makePillButton("Next ⏭", false, v -> finishWithAction("nextEpisode")));
-        }
+        sleepBtn = makePillButton(tr("🌙 Sleep", "🌙 Сон"), false, v -> showSleepTimerDialog());
+        addPillSpacing(pillsRow, sleepBtn);
+
+        nextBtn = makePillButton(tr("Next ⏭", "След. ⏭"), false, v -> requestEpisodeSwitch("nextEpisode"));
+        nextBtn.setVisibility(hasNext ? View.VISIBLE : View.GONE);
+        addPillSpacing(pillsRow, nextBtn);
 
         pillsScroll.addView(pillsRow);
         LinearLayout.LayoutParams prLp = new LinearLayout.LayoutParams(
@@ -653,17 +788,122 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         return root;
     }
 
+    private void setScreenLocked(boolean locked) {
+        screenLocked = locked;
+        if (locked) {
+            setControlsVisible(false);
+            if (nextUpBanner != null) nextUpBanner.setVisibility(View.GONE);
+            revealUnlockButton();
+            showHud(tr("🔒 Screen locked", "🔒 Экран заблокирован"));
+        } else {
+            handler.removeCallbacks(hideUnlockTask);
+            if (unlockBtn != null) unlockBtn.setVisibility(View.GONE);
+            setControlsVisible(true);
+            showHud(tr("🔓 Screen unlocked", "🔓 Экран разблокирован"));
+        }
+    }
+
+    private void revealUnlockButton() {
+        if (unlockBtn == null) return;
+        unlockBtn.setVisibility(View.VISIBLE);
+        handler.removeCallbacks(hideUnlockTask);
+        handler.postDelayed(hideUnlockTask, 2800L);
+    }
+
+    private void applySubtitleAppearance() {
+        if (subtitleView == null) return;
+        subtitleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, subtitleSizeSp);
+        subtitleView.setTextColor(subtitleColorMode == 1 ? Color.parseColor("#FFE047") : Color.WHITE);
+        GradientDrawable subBg = new GradientDrawable();
+        int bgColor = subtitleBgMode == 0
+            ? Color.TRANSPARENT
+            : (subtitleBgMode == 2 ? Color.parseColor("#E6000000") : Color.parseColor("#99000000"));
+        subBg.setColor(bgColor);
+        subBg.setCornerRadius(dp(6));
+        subtitleView.setBackground(subBg);
+    }
+
+    private void updateQuickSubSyncVisibility() {
+        int vis = currentSubtitleIndex >= 0 ? View.VISIBLE : View.GONE;
+        if (subMinusBtn != null) subMinusBtn.setVisibility(vis);
+        if (subPlusBtn != null) subPlusBtn.setVisibility(vis);
+    }
+
+    private void nudgeSubtitleOffset(int deltaMs) {
+        subtitleOffsetMs += deltaMs;
+        if (!mediaKey.isEmpty()) {
+            getSharedPreferences(PREFS_PROGRESS, MODE_PRIVATE)
+                .edit().putInt("sub_off_" + mediaKey, subtitleOffsetMs).apply();
+        }
+        showHud(tr("CC sync: ", "Субтитры: ") + formatOffset(subtitleOffsetMs));
+    }
+
+    private void updateSleepButtonLabel() {
+        if (sleepBtn == null) return;
+        if (sleepEndOfVideo) {
+            sleepBtn.setText(tr("🌙 End", "🌙 До конца"));
+        } else if (sleepDeadlineMs > 0L) {
+            long mins = Math.max(1L, (sleepDeadlineMs - System.currentTimeMillis() + 59_999L) / 60_000L);
+            sleepBtn.setText("🌙 " + mins + (isRu ? "м" : "m"));
+        } else {
+            sleepBtn.setText(tr("🌙 Sleep", "🌙 Сон"));
+        }
+    }
+
+    private void showSleepTimerDialog() {
+        handler.removeCallbacks(hideControlsTask);
+        String[] labels = {
+            tr("Off", "Выкл"),
+            tr("15 minutes", "15 минут"),
+            tr("30 minutes", "30 минут"),
+            tr("45 minutes", "45 минут"),
+            tr("60 minutes", "60 минут"),
+            tr("End of current video", "В конце видео")
+        };
+        int[] mins = {0, 15, 30, 45, 60, -1};
+        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle(tr("Sleep Timer", "Таймер сна"))
+            .setItems(labels, (d, which) -> {
+                int m = mins[which];
+                if (m == 0) {
+                    sleepDeadlineMs = 0L;
+                    sleepEndOfVideo = false;
+                    showHud(tr("Sleep timer off", "Таймер сна выкл"));
+                } else if (m < 0) {
+                    sleepDeadlineMs = 0L;
+                    sleepEndOfVideo = true;
+                    showHud(tr("🌙 Will pause at end of video", "🌙 Пауза в конце видео"));
+                } else {
+                    sleepEndOfVideo = false;
+                    sleepDeadlineMs = System.currentTimeMillis() + m * 60_000L;
+                    showHud("🌙 " + labels[which]);
+                }
+                updateSleepButtonLabel();
+                scheduleHideControls();
+            })
+            .setOnDismissListener(d -> scheduleHideControls())
+            .show();
+    }
+
     @SuppressLint("ClickableViewAccessibility")
     private void setupGestures(View target) {
         gestureDetector = new GestureDetector(this, new GestureDetector.SimpleOnGestureListener() {
             @Override
             public boolean onSingleTapConfirmed(@NonNull MotionEvent e) {
+                if (screenLocked) {
+                    revealUnlockButton();
+                    return true;
+                }
                 setControlsVisible(!controlsVisible);
                 return true;
             }
 
             @Override
             public boolean onDoubleTap(@NonNull MotionEvent e) {
+                if (screenLocked) {
+                    revealUnlockButton();
+                    return true;
+                }
                 int w = target.getWidth();
                 if (w <= 0) return false;
                 if (e.getX() < w * 0.45f) {
@@ -682,6 +922,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         scaleGestureDetector = new ScaleGestureDetector(this, new ScaleGestureDetector.SimpleOnScaleGestureListener() {
             @Override
             public boolean onScale(@NonNull ScaleGestureDetector detector) {
+                if (screenLocked) return false;
                 float factor = detector.getScaleFactor();
                 if (factor > 1.12f && resizeModeIndex != 1) {
                     setResizeMode(1);
@@ -697,6 +938,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         target.setOnTouchListener((v, event) -> {
             scaleGestureDetector.onTouchEvent(event);
             gestureDetector.onTouchEvent(event);
+            if (screenLocked) return true;
             if (event.getPointerCount() > 1) {
                 gestureMode = 0;
                 return true;
@@ -745,9 +987,26 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         });
     }
 
+    private void loadMediaIntoPlayer(String url, long seekPosMs) {
+        if (player == null || url == null || url.isEmpty()) return;
+        triedFallback = false;
+        streamUrl = url;
+        MediaItem.Builder itemBuilder = new MediaItem.Builder().setUri(Uri.parse(url));
+        if (url.toLowerCase(Locale.ROOT).contains(".m3u8")) {
+            itemBuilder.setMimeType(MimeTypes.APPLICATION_M3U8);
+        }
+        player.setMediaItem(itemBuilder.build());
+        if (seekPosMs > 2500L) {
+            player.seekTo(seekPosMs);
+        }
+        player.setPlaybackParameters(new PlaybackParameters(currentSpeed));
+        player.prepare();
+        player.setPlayWhenReady(true);
+    }
+
     private void initPlayer() {
         if (streamUrl.isEmpty()) {
-            Toast.makeText(this, "No stream URL", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, tr("No stream URL", "Нет ссылки на видео"), Toast.LENGTH_SHORT).show();
             finish();
             return;
         }
@@ -771,16 +1030,6 @@ public final class PhonePlayerActivity extends AppCompatActivity {
             .build();
         playerView.setPlayer(player);
 
-        MediaItem.Builder itemBuilder = new MediaItem.Builder().setUri(Uri.parse(streamUrl));
-        if (streamUrl.toLowerCase(Locale.ROOT).contains(".m3u8")) {
-            itemBuilder.setMimeType(MimeTypes.APPLICATION_M3U8);
-        }
-        player.setMediaItem(itemBuilder.build());
-        if (resumeMs > 3000) {
-            player.seekTo(resumeMs);
-        }
-        player.setPlayWhenReady(true);
-
         player.addListener(new Player.Listener() {
             @Override
             public void onPlaybackStateChanged(int state) {
@@ -793,7 +1042,12 @@ public final class PhonePlayerActivity extends AppCompatActivity {
                     spinner.setVisibility(View.GONE);
                     completedSent = true;
                     saveCurrentProgress(true);
-                    if (hasNext && autoNextEnabled && !autoNextCancelled && !inPipMode) {
+                    if (sleepEndOfVideo) {
+                        sleepEndOfVideo = false;
+                        updateSleepButtonLabel();
+                        showHud(tr("🌙 Sleep timer finished", "🌙 Таймер сна завершён"));
+                        setControlsVisible(true);
+                    } else if (hasNext && autoNextEnabled && !autoNextCancelled && !inPipMode) {
                         autoNextCountdown = 8;
                         nextUpBanner.setVisibility(View.VISIBLE);
                         handler.removeCallbacks(autoNextTick);
@@ -826,7 +1080,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
                     triedFallback = true;
                     long pos = Math.max(0L, player.getCurrentPosition());
                     streamUrl = fallbackUrl;
-                    showHud("Switching to MP4 stream...");
+                    showHud(tr("Switching to MP4 stream...", "Переход на MP4 поток..."));
                     spinner.setVisibility(View.VISIBLE);
                     player.setMediaItem(MediaItem.fromUri(Uri.parse(fallbackUrl)));
                     if (pos > 2000) player.seekTo(pos);
@@ -836,17 +1090,148 @@ public final class PhonePlayerActivity extends AppCompatActivity {
                 }
                 spinner.setVisibility(View.GONE);
                 String msg = error.getMessage() != null ? error.getMessage() : "Stream error";
-                Toast.makeText(PhonePlayerActivity.this, "Playback failed: " + msg, Toast.LENGTH_LONG).show();
+                Toast.makeText(PhonePlayerActivity.this, tr("Playback failed: ", "Ошибка воспроизведения: ") + msg, Toast.LENGTH_LONG).show();
                 setControlsVisible(true);
             }
         });
 
-        player.prepare();
+        loadMediaIntoPlayer(streamUrl, resumeMs);
 
         if (currentSubtitleIndex >= 0 && currentSubtitleIndex < subtitles.size()) {
             loadSubtitleTrack(currentSubtitleIndex);
         }
         handler.post(tickTask);
+    }
+
+    // ---- SEAMLESS IN-PLAYER SWITCHING (ZERO FLASH BACK TO DETAILS!) ----
+
+    private void switchQualityInPlace(int newIdx) {
+        if (newIdx < 0 || newIdx >= streams.size() || player == null) {
+            currentQualityIndex = newIdx;
+            finishWithAction("switchQuality");
+            return;
+        }
+        StreamVariant v = streams.get(newIdx);
+        currentQualityIndex = newIdx;
+        long pos = Math.max(0L, player.getCurrentPosition());
+        fallbackUrl = v.mp4Url;
+        spinner.setVisibility(View.VISIBLE);
+        showHud("HD · " + v.quality);
+        if (qualityBtn != null) qualityBtn.setText(getQualityButtonLabel());
+        loadMediaIntoPlayer(v.url, pos);
+    }
+
+    private void requestSeamlessAudioSwitch(String newTranslatorId, String translatorName) {
+        if (streamSwitchListener == null) {
+            currentTranslatorId = newTranslatorId;
+            finishWithAction("switchAudio");
+            return;
+        }
+        long posSec = player != null ? Math.max(0L, player.getCurrentPosition() / 1000L) : 0L;
+        String reqId = "sw" + (switchSeq++);
+        pendingSwitchReqId = reqId;
+        spinner.setVisibility(View.VISIBLE);
+        showHud(tr("Switching audio: ", "Озвучка: ") + translatorName);
+        try {
+            JSONObject payload = new JSONObject();
+            payload.put("translatorId", newTranslatorId);
+            payload.put("positionSec", posSec);
+            streamSwitchListener.onRequestSwitch(reqId, "switchAudio", payload.toString());
+        } catch (Exception ignored) {}
+    }
+
+    private void requestEpisodeSwitch(String action) {
+        if (streamSwitchListener == null) {
+            finishWithAction(action);
+            return;
+        }
+        saveCurrentProgress(completedSent);
+        handler.removeCallbacks(autoNextTick);
+        if (nextUpBanner != null) nextUpBanner.setVisibility(View.GONE);
+        String reqId = "sw" + (switchSeq++);
+        pendingSwitchReqId = reqId;
+        spinner.setVisibility(View.VISIBLE);
+        showHud(tr("Loading episode...", "Загрузка серии..."));
+        try {
+            JSONObject payload = new JSONObject();
+            payload.put("positionSec", 0);
+            streamSwitchListener.onRequestSwitch(reqId, action, payload.toString());
+        } catch (Exception ignored) {}
+    }
+
+    private void applySeamlessStream(String reqId, String payloadJson) {
+        if (!pendingSwitchReqId.isEmpty() && !pendingSwitchReqId.equals(reqId)) return;
+        pendingSwitchReqId = "";
+        try {
+            JSONObject p = new JSONObject(payloadJson == null ? "{}" : payloadJson);
+            String err = p.optString("error", "");
+            if (!err.isEmpty()) {
+                spinner.setVisibility(View.GONE);
+                Toast.makeText(this, err, Toast.LENGTH_SHORT).show();
+                return;
+            }
+            String nextUrl = p.optString("streamUrl", "");
+            if (nextUrl.isEmpty()) {
+                spinner.setVisibility(View.GONE);
+                return;
+            }
+            fallbackUrl = p.optString("fallbackUrl", "");
+            String nextTitle = p.optString("title", "");
+            if (!nextTitle.isEmpty()) {
+                title = nextTitle;
+                if (titleView != null) titleView.setText(title);
+            }
+            if (p.has("streamsJson")) {
+                parseStreamsArray(p.optString("streamsJson", "[]"), "[]");
+            }
+            currentQualityIndex = p.optInt("qualityIndex", 0);
+            if (p.has("translatorId")) currentTranslatorId = p.optString("translatorId", currentTranslatorId);
+            if (p.has("subtitlesJson")) {
+                parseSubtitlesArray(p.optString("subtitlesJson", "[]"));
+            }
+            currentSubtitleIndex = p.optInt("subtitleIndex", -1);
+            hasPrev = p.optBoolean("hasPrev", hasPrev);
+            hasNext = p.optBoolean("hasNext", hasNext);
+            if (p.has("mediaKey")) mediaKey = p.optString("mediaKey", mediaKey);
+            if (p.has("season")) season = p.optString("season", season);
+            if (p.has("episode")) episode = p.optString("episode", episode);
+            completedSent = false;
+            autoNextCancelled = false;
+            autoNextCountdown = 0;
+
+            if (prevBtn != null) prevBtn.setVisibility(hasPrev ? View.VISIBLE : View.GONE);
+            if (nextBtn != null) nextBtn.setVisibility(hasNext ? View.VISIBLE : View.GONE);
+            if (qualityBtn != null) {
+                qualityBtn.setVisibility(qualities.size() > 1 ? View.VISIBLE : View.GONE);
+                qualityBtn.setText(getQualityButtonLabel());
+            }
+            if (subBtn != null) subBtn.setText(getSubtitleButtonLabel());
+            updateQuickSubSyncVisibility();
+
+            long seekMs = p.optLong("resumeMs", 0L);
+            loadMediaIntoPlayer(nextUrl, seekMs);
+
+            if (currentSubtitleIndex >= 0 && currentSubtitleIndex < subtitles.size()) {
+                loadSubtitleTrack(currentSubtitleIndex);
+            } else {
+                activeCues = new ArrayList<>();
+                if (subtitleView != null) subtitleView.setVisibility(View.GONE);
+            }
+        } catch (Exception e) {
+            spinner.setVisibility(View.GONE);
+        }
+    }
+
+    private String getQualityButtonLabel() {
+        String qLabel = currentQualityIndex >= 0 && currentQualityIndex < qualities.size()
+            ? qualities.get(currentQualityIndex) : "HD";
+        return "HD · " + qLabel;
+    }
+
+    private String getResizeLabel(int idx) {
+        if (idx == 1) return tr("Zoom", "Зум");
+        if (idx == 2) return tr("Fill", "Заполнить");
+        return tr("Fit", "По размеру");
     }
 
     private void addPillSpacing(LinearLayout row, View pill) {
@@ -858,17 +1243,17 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         row.addView(pill, lp);
     }
 
-    private TextView makePillButton(String label, boolean accent, View.OnClickListener listener) {
+    private TextView makePillButton(String label, boolean primary, View.OnClickListener listener) {
         TextView tv = new TextView(this);
         tv.setText(label);
-        tv.setTextColor(accent ? Color.parseColor("#101521") : Color.WHITE);
+        tv.setTextColor(primary ? Color.BLACK : Color.WHITE);
         tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
         tv.setTypeface(Typeface.DEFAULT_BOLD);
-        tv.setPadding(dp(12), dp(8), dp(12), dp(8));
+        tv.setPadding(dp(12), dp(7), dp(12), dp(7));
         GradientDrawable bg = new GradientDrawable();
-        bg.setColor(accent ? Color.parseColor("#F2C15A") : Color.parseColor("#66162033"));
-        bg.setCornerRadius(dp(10));
-        if (!accent) bg.setStroke(dp(1), Color.parseColor("#55FFFFFF"));
+        bg.setColor(primary ? Color.WHITE : Color.parseColor("#B8141414"));
+        bg.setCornerRadius(dp(6));
+        if (!primary) bg.setStroke(dp(1), Color.parseColor("#38FFFFFF"));
         tv.setBackground(bg);
         tv.setOnClickListener(v -> {
             scheduleHideControls();
@@ -877,17 +1262,17 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         return tv;
     }
 
-    private TextView makeCircleButton(String label, int sizeDp, boolean accent, View.OnClickListener listener) {
+    private TextView makeCircleButton(String label, int sizeDp, boolean primary, View.OnClickListener listener) {
         TextView tv = new TextView(this);
         tv.setText(label);
         tv.setGravity(Gravity.CENTER);
-        tv.setTextColor(accent ? Color.parseColor("#101521") : Color.WHITE);
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, accent ? 24 : 13);
+        tv.setTextColor(primary ? Color.BLACK : Color.WHITE);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, primary ? 24 : 13);
         tv.setTypeface(Typeface.DEFAULT_BOLD);
         GradientDrawable bg = new GradientDrawable();
         bg.setShape(GradientDrawable.OVAL);
-        bg.setColor(accent ? Color.parseColor("#F2C15A") : Color.parseColor("#880D1624"));
-        if (!accent) bg.setStroke(dp(1), Color.parseColor("#66FFFFFF"));
+        bg.setColor(primary ? Color.WHITE : Color.parseColor("#99000000"));
+        if (!primary) bg.setStroke(dp(1), Color.parseColor("#55FFFFFF"));
         tv.setBackground(bg);
         tv.setLayoutParams(new LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp)));
         tv.setOnClickListener(v -> {
@@ -902,7 +1287,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         gestureHud.setText(msg);
         gestureHud.setVisibility(View.VISIBLE);
         handler.removeCallbacks(hideHudTask);
-        handler.postDelayed(hideHudTask, 900L);
+        handler.postDelayed(hideHudTask, 1000L);
     }
 
     private void togglePlayPause() {
@@ -928,7 +1313,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
     }
 
     private void setControlsVisible(boolean visible) {
-        if (inPipMode) visible = false;
+        if (inPipMode || screenLocked) visible = false;
         controlsVisible = visible;
         if (overlay != null) overlay.setVisibility(visible ? View.VISIBLE : View.GONE);
         handler.removeCallbacks(hideControlsTask);
@@ -950,24 +1335,27 @@ public final class PhonePlayerActivity extends AppCompatActivity {
     private void setResizeMode(int idx) {
         resizeModeIndex = idx;
         if (playerView != null) playerView.setResizeMode(RESIZE_MODES[idx]);
-        if (zoomBtn != null) zoomBtn.setText(RESIZE_LABELS[idx]);
-        showHud("Aspect: " + RESIZE_LABELS[idx]);
+        if (zoomBtn != null) zoomBtn.setText(getResizeLabel(idx));
+        showHud(getResizeLabel(idx));
     }
 
     private void showSpeedPicker() {
         handler.removeCallbacks(hideControlsTask);
         int checked = 2;
+        String[] speedLabels = {
+            "0.5x", "0.75x", tr("1.0x (Normal)", "1.0x (Обычная)"), "1.25x", "1.5x", "1.75x", "2.0x"
+        };
         for (int i = 0; i < SPEEDS.length; i++) {
             if (Math.abs(SPEEDS[i] - currentSpeed) < 0.01f) checked = i;
         }
         new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle("Playback Speed")
-            .setSingleChoiceItems(SPEED_LABELS, checked, (dialog, which) -> {
+            .setTitle(tr("Playback Speed", "Скорость"))
+            .setSingleChoiceItems(speedLabels, checked, (dialog, which) -> {
                 dialog.dismiss();
                 currentSpeed = SPEEDS[which];
                 if (player != null) player.setPlaybackParameters(new PlaybackParameters(currentSpeed));
                 if (speedBtn != null) speedBtn.setText(String.format(Locale.US, "%.2gx", currentSpeed));
-                showHud("Speed " + String.format(Locale.US, "%.2gx", currentSpeed));
+                showHud(String.format(Locale.US, "%.2gx", currentSpeed));
                 scheduleHideControls();
             })
             .setOnDismissListener(d -> scheduleHideControls())
@@ -981,11 +1369,10 @@ public final class PhonePlayerActivity extends AppCompatActivity {
             items[i] = (i == currentQualityIndex ? "✓ " : "") + qualities.get(i);
         }
         new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle("Resolution")
+            .setTitle(tr("Video Quality", "Качество видео"))
             .setItems(items, (dialog, which) -> {
                 if (which != currentQualityIndex) {
-                    currentQualityIndex = which;
-                    finishWithAction("switchQuality");
+                    switchQualityInPlace(which);
                 }
             })
             .setOnDismissListener(d -> scheduleHideControls())
@@ -1000,12 +1387,11 @@ public final class PhonePlayerActivity extends AppCompatActivity {
             items[i] = (t.id.equals(currentTranslatorId) ? "✓ " : "") + t.name;
         }
         new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle("Audio Track / Voiceover")
+            .setTitle(tr("Audio Track / Voiceover", "Озвучка / Аудиодорожка"))
             .setItems(items, (dialog, which) -> {
                 AudioTrack picked = translators.get(which);
                 if (!picked.id.equals(currentTranslatorId)) {
-                    currentTranslatorId = picked.id;
-                    finishWithAction("switchAudio");
+                    requestSeamlessAudioSwitch(picked.id, picked.name);
                 }
             })
             .setOnDismissListener(d -> scheduleHideControls())
@@ -1015,35 +1401,41 @@ public final class PhonePlayerActivity extends AppCompatActivity {
     private void showSubtitlePicker() {
         handler.removeCallbacks(hideControlsTask);
         List<String> labels = new ArrayList<>();
-        labels.add((currentSubtitleIndex < 0 ? "✓ " : "") + "Off");
+        labels.add((currentSubtitleIndex < 0 ? "✓ " : "") + tr("Off", "Выкл"));
         for (int i = 0; i < subtitles.size(); i++) {
             labels.add((i == currentSubtitleIndex ? "✓ " : "") + subtitles.get(i).label);
         }
         final int idxOnline = !imdbId.isEmpty() ? labels.size() : -1;
-        if (idxOnline >= 0) labels.add("🔍 Find more subtitles online…");
+        if (idxOnline >= 0) labels.add(tr("🔍 Find more subtitles online…", "🔍 Найти субтитры онлайн…"));
         final int idxSync = labels.size();
-        labels.add("⏱ Timing sync (" + formatOffset(subtitleOffsetMs) + ")");
+        labels.add(tr("⏱ Timing sync (", "⏱ Синхронизация (") + formatOffset(subtitleOffsetMs) + ")");
         final int idxSize = labels.size();
-        labels.add("Aa Text size (" + subtitleSizeSp + "sp)");
+        labels.add(tr("Aa Text size (", "Aa Размер (") + subtitleSizeSp + "sp)");
+        final int idxStyle = labels.size();
+        labels.add(tr("🎨 Style (Color & Background)", "🎨 Стиль (Цвет и фон)"));
 
         new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle("Subtitles")
+            .setTitle(tr("Subtitles", "Субтитры"))
             .setItems(labels.toArray(new String[0]), (dialog, which) -> {
                 if (which == 0) {
                     currentSubtitleIndex = -1;
                     activeCues = new ArrayList<>();
                     subtitleView.setVisibility(View.GONE);
                     if (subBtn != null) subBtn.setText(getSubtitleButtonLabel());
+                    updateQuickSubSyncVisibility();
                 } else if (which <= subtitles.size()) {
                     currentSubtitleIndex = which - 1;
                     loadSubtitleTrack(currentSubtitleIndex);
                     if (subBtn != null) subBtn.setText(getSubtitleButtonLabel());
+                    updateQuickSubSyncVisibility();
                 } else if (which == idxOnline) {
                     searchOnlineSubtitles();
                 } else if (which == idxSync) {
                     showSubtitleSyncDialog();
                 } else if (which == idxSize) {
                     showSubtitleSizeDialog();
+                } else if (which == idxStyle) {
+                    showSubtitleStyleDialog();
                 }
                 scheduleHideControls();
             })
@@ -1051,13 +1443,44 @@ public final class PhonePlayerActivity extends AppCompatActivity {
             .show();
     }
 
+    private void showSubtitleStyleDialog() {
+        String[] opts = {
+            (subtitleColorMode == 0 ? "✓ " : "") + tr("White text", "Белый текст"),
+            (subtitleColorMode == 1 ? "✓ " : "") + tr("Yellow text (Cinema)", "Жёлтый текст (Кино)"),
+            (subtitleBgMode == 0 ? "✓ " : "") + tr("Background: Transparent", "Фон: Прозрачный"),
+            (subtitleBgMode == 1 ? "✓ " : "") + tr("Background: Semi-dark", "Фон: Полупрозрачный"),
+            (subtitleBgMode == 2 ? "✓ " : "") + tr("Background: Solid black", "Фон: Чёрный")
+        };
+        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle(tr("Subtitle Style", "Стиль субтитров"))
+            .setItems(opts, (d, which) -> {
+                if (which == 0) subtitleColorMode = 0;
+                else if (which == 1) subtitleColorMode = 1;
+                else if (which == 2) subtitleBgMode = 0;
+                else if (which == 3) subtitleBgMode = 1;
+                else if (which == 4) subtitleBgMode = 2;
+                applySubtitleAppearance();
+                getSharedPreferences(PREFS_PROGRESS, MODE_PRIVATE)
+                    .edit()
+                    .putInt(PREF_SUB_COLOR, subtitleColorMode)
+                    .putInt(PREF_SUB_BG, subtitleBgMode)
+                    .apply();
+                showHud(tr("Subtitle style updated", "Стиль субтитров обновлён"));
+            })
+            .show();
+    }
+
     private void showSubtitleSyncDialog() {
         String[] opts = {
-            "-2.0s (earlier)", "-0.5s (earlier)", "Reset (0.0s)", "+0.5s (later)", "+2.0s (later)"
+            tr("-2.0s (earlier)", "-2.0с (раньше)"),
+            tr("-0.5s (earlier)", "-0.5с (раньше)"),
+            tr("Reset (0.0s)", "Сброс (0.0с)"),
+            tr("+0.5s (later)", "+0.5с (позже)"),
+            tr("+2.0s (later)", "+2.0с (позже)")
         };
         int[] deltas = {-2000, -500, 0, 500, 2000};
         new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle("Subtitle Sync · " + formatOffset(subtitleOffsetMs))
+            .setTitle(tr("Subtitle Sync · ", "Синхронизация · ") + formatOffset(subtitleOffsetMs))
             .setItems(opts, (d, which) -> {
                 if (which == 2) subtitleOffsetMs = 0;
                 else subtitleOffsetMs += deltas[which];
@@ -1065,31 +1488,37 @@ public final class PhonePlayerActivity extends AppCompatActivity {
                     getSharedPreferences(PREFS_PROGRESS, MODE_PRIVATE)
                         .edit().putInt("sub_off_" + mediaKey, subtitleOffsetMs).apply();
                 }
-                showHud("Sub sync: " + formatOffset(subtitleOffsetMs));
+                showHud(tr("Sub sync: ", "Субтитры: ") + formatOffset(subtitleOffsetMs));
             })
             .show();
     }
 
     private void showSubtitleSizeDialog() {
         int checked = 1;
+        String[] sizeLabels = {
+            tr("Small", "Мелкий"),
+            tr("Medium (Default)", "Средний"),
+            tr("Large", "Крупный"),
+            tr("Extra Large", "Очень крупный")
+        };
         for (int i = 0; i < SUB_SIZES.length; i++) {
             if (SUB_SIZES[i] == subtitleSizeSp) checked = i;
         }
         new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle("Subtitle Text Size")
-            .setSingleChoiceItems(SUB_SIZE_LABELS, checked, (d, which) -> {
+            .setTitle(tr("Subtitle Text Size", "Размер субтитров"))
+            .setSingleChoiceItems(sizeLabels, checked, (d, which) -> {
                 d.dismiss();
                 subtitleSizeSp = SUB_SIZES[which];
-                subtitleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, subtitleSizeSp);
+                applySubtitleAppearance();
                 getSharedPreferences(PREFS_PROGRESS, MODE_PRIVATE)
                     .edit().putInt(PREF_SUB_SIZE_SP, subtitleSizeSp).apply();
-                showHud("Subtitle size: " + SUB_SIZE_LABELS[which]);
+                showHud(sizeLabels[which]);
             })
             .show();
     }
 
     private void searchOnlineSubtitles() {
-        Toast.makeText(this, "Searching OpenSubtitles...", Toast.LENGTH_SHORT).show();
+        Toast.makeText(this, tr("Searching OpenSubtitles...", "Поиск OpenSubtitles..."), Toast.LENGTH_SHORT).show();
         new Thread(() -> {
             HttpURLConnection conn = null;
             try {
@@ -1100,7 +1529,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
                 conn = (HttpURLConnection) u.openConnection();
                 conn.setConnectTimeout(10_000);
                 conn.setReadTimeout(12_000);
-                conn.setRequestProperty("User-Agent", "MovieFinder/4.0.0");
+                conn.setRequestProperty("User-Agent", "MovieFinder/5.0.0");
                 if (conn.getResponseCode() != 200) throw new Exception("HTTP " + conn.getResponseCode());
                 String body = readAllUtf8(conn.getInputStream());
                 JSONObject json = new JSONObject(body);
@@ -1124,13 +1553,13 @@ public final class PhonePlayerActivity extends AppCompatActivity {
                 handler.post(() -> {
                     if (isFinishing() || isDestroyed()) return;
                     if (found.isEmpty()) {
-                        Toast.makeText(this, "No online subtitles found for this title.", Toast.LENGTH_SHORT).show();
+                        Toast.makeText(this, tr("No online subtitles found.", "Субтитры онлайн не найдены."), Toast.LENGTH_SHORT).show();
                         return;
                     }
                     String[] labels = new String[found.size()];
                     for (int i = 0; i < found.size(); i++) labels[i] = found.get(i).label;
                     new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-                        .setTitle("Online Subtitles (OpenSubtitles)")
+                        .setTitle("OpenSubtitles")
                         .setItems(labels, (d, which) -> {
                             SubTrack picked = found.get(which);
                             subtitles.add(picked);
@@ -1144,11 +1573,12 @@ public final class PhonePlayerActivity extends AppCompatActivity {
                             } catch (Exception ignored) {}
                             loadSubtitleTrack(currentSubtitleIndex);
                             if (subBtn != null) subBtn.setText(getSubtitleButtonLabel());
+                            updateQuickSubSyncVisibility();
                         })
                         .show();
                 });
             } catch (Exception e) {
-                handler.post(() -> Toast.makeText(this, "Online subtitles failed: " + e.getMessage(), Toast.LENGTH_SHORT).show());
+                handler.post(() -> Toast.makeText(this, "OpenSubtitles: " + e.getMessage(), Toast.LENGTH_SHORT).show());
             } finally {
                 if (conn != null) conn.disconnect();
             }
@@ -1161,7 +1591,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
             if (lbl.length() > 12) lbl = lbl.substring(0, 12) + "…";
             return "CC · " + lbl;
         }
-        return "CC";
+        return tr("CC", "Субт.");
     }
 
     private void loadSubtitleTrack(int index) {
@@ -1171,7 +1601,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
             return;
         }
         SubTrack track = subtitles.get(index);
-        Toast.makeText(this, "Loading subtitles: " + track.label, Toast.LENGTH_SHORT).show();
+        showHud("CC · " + track.label);
         new Thread(() -> {
             if (track.url.startsWith("file://")) {
                 try (FileInputStream fis = new FileInputStream(new File(URI.create(track.url)))) {
@@ -1215,7 +1645,6 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         int n = cues.size();
         String found = null;
 
-        // O(1) fast path around last matched cue
         if (lastCueIndex >= 0 && lastCueIndex < n) {
             SubtitleCue cur = cues.get(lastCueIndex);
             if (adj >= cur.startMs && adj <= cur.endMs) {
@@ -1229,7 +1658,6 @@ public final class PhonePlayerActivity extends AppCompatActivity {
             }
         }
 
-        // O(log N) binary search fallback after seeking
         if (found == null) {
             int lo = 0;
             int hi = n - 1;
@@ -1340,6 +1768,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         if (isInPictureInPictureMode) {
             if (overlay != null) overlay.setVisibility(View.GONE);
             if (nextUpBanner != null) nextUpBanner.setVisibility(View.GONE);
+            if (unlockBtn != null) unlockBtn.setVisibility(View.GONE);
             if (subtitleView != null) subtitleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
         } else {
             if (subtitleView != null) subtitleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, subtitleSizeSp);
@@ -1400,8 +1829,10 @@ public final class PhonePlayerActivity extends AppCompatActivity {
 
     @Override
     protected void onDestroy() {
+        if (activeInstance == this) activeInstance = null;
         handler.removeCallbacks(tickTask);
         handler.removeCallbacks(hideControlsTask);
+        handler.removeCallbacks(hideUnlockTask);
         handler.removeCallbacks(hideHudTask);
         handler.removeCallbacks(autoNextTick);
         if (player != null) {

@@ -223,6 +223,16 @@ public final class MainActivity extends AppCompatActivity {
             result -> handlePhonePlayerResult(result.getData())
         );
 
+        PhonePlayerActivity.setStreamSwitchListener((reqId, action, payloadJson) -> runOnUiThread(() -> {
+            if (uiWebView != null) {
+                uiWebView.evaluateJavascript(
+                    "window.__seamlessPlayerSwitch && window.__seamlessPlayerSwitch("
+                        + JSONObject.quote(reqId) + "," + JSONObject.quote(action) + "," + JSONObject.quote(payloadJson) + ")",
+                    null
+                );
+            }
+        }));
+
         exportBackupLauncher = registerForActivityResult(
             new ActivityResultContracts.CreateDocument("application/json"),
             uri -> {
@@ -477,6 +487,7 @@ public final class MainActivity extends AppCompatActivity {
 
     @Override
     protected void onDestroy() {
+        PhonePlayerActivity.setStreamSwitchListener(null);
         StreamProxyService.setRemoteActionHandler(null);
         if (downloadManager != null) downloadManager.setListener(null);
         if (castController != null) castController.onDestroy();
@@ -584,13 +595,13 @@ public final class MainActivity extends AppCompatActivity {
     private LinearLayout createSiteBrowserOverlay() {
         LinearLayout container = new LinearLayout(this);
         container.setOrientation(LinearLayout.VERTICAL);
-        container.setBackgroundColor(Color.parseColor("#0A1220"));
+        container.setBackgroundColor(Color.BLACK);
 
-        // Top navigation bar
+        // Top navigation bar (Netflix OLED)
         LinearLayout topBar = new LinearLayout(this);
         topBar.setOrientation(LinearLayout.HORIZONTAL);
         topBar.setGravity(Gravity.CENTER_VERTICAL);
-        topBar.setBackgroundColor(Color.parseColor("#0D1726"));
+        topBar.setBackgroundColor(Color.parseColor("#121212"));
         topBar.setPadding(dp(8), dp(8), dp(8), dp(8));
 
         TextView closeBtn = makeNavButton("←", v -> closeSiteOverlay(false));
@@ -609,16 +620,16 @@ public final class MainActivity extends AppCompatActivity {
         urlInput = new EditText(this);
         urlInput.setSingleLine(true);
         urlInput.setHint("https://rezka.ag/");
-        urlInput.setHintTextColor(Color.parseColor("#6D8296"));
-        urlInput.setTextColor(Color.parseColor("#E8EDF5"));
+        urlInput.setHintTextColor(Color.parseColor("#737373"));
+        urlInput.setTextColor(Color.WHITE);
         urlInput.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
         urlInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         urlInput.setImeOptions(EditorInfo.IME_ACTION_GO);
         urlInput.setPadding(dp(10), dp(6), dp(10), dp(6));
         GradientDrawable inputBg = new GradientDrawable();
-        inputBg.setColor(Color.parseColor("#18283B"));
-        inputBg.setCornerRadius(dp(9));
-        inputBg.setStroke(dp(1), Color.parseColor("#33475D"));
+        inputBg.setColor(Color.parseColor("#222222"));
+        inputBg.setCornerRadius(dp(6));
+        inputBg.setStroke(dp(1), Color.parseColor("#2AFFFFFF"));
         urlInput.setBackground(inputBg);
         urlInput.setOnEditorActionListener((v, actionId, event) -> {
             if (actionId == EditorInfo.IME_ACTION_GO || (event != null && event.getKeyCode() == KeyEvent.KEYCODE_ENTER)) {
@@ -770,15 +781,15 @@ public final class MainActivity extends AppCompatActivity {
             LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f
         ));
 
-        // Bottom Detected Streams bar
+        // Bottom Detected Streams bar (Netflix OLED style)
         streamBar = new LinearLayout(this);
         streamBar.setOrientation(LinearLayout.VERTICAL);
-        streamBar.setBackgroundColor(Color.parseColor("#122338"));
+        streamBar.setBackgroundColor(Color.parseColor("#121212"));
         streamBar.setPadding(dp(12), dp(10), dp(12), dp(12));
 
         streamSummaryText = new TextView(this);
         streamSummaryText.setText("Tap Play on the video to detect stream for TV casting");
-        streamSummaryText.setTextColor(Color.parseColor("#9FB1C3"));
+        streamSummaryText.setTextColor(Color.parseColor("#B3B3B3"));
         streamSummaryText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         streamSummaryText.setSingleLine(true);
         streamSummaryText.setEllipsize(TextUtils.TruncateAt.END);
@@ -828,15 +839,15 @@ public final class MainActivity extends AppCompatActivity {
     private TextView makeNavButton(String label, View.OnClickListener listener) {
         TextView tv = new TextView(this);
         tv.setText(label);
-        tv.setTextColor(Color.parseColor("#DBE6EF"));
+        tv.setTextColor(Color.WHITE);
         tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
         tv.setTypeface(Typeface.DEFAULT_BOLD);
         tv.setGravity(Gravity.CENTER);
         tv.setPadding(dp(9), dp(6), dp(9), dp(6));
         GradientDrawable bg = new GradientDrawable();
-        bg.setColor(Color.parseColor("#18283B"));
-        bg.setCornerRadius(dp(9));
-        bg.setStroke(dp(1), Color.parseColor("#33475D"));
+        bg.setColor(Color.parseColor("#222222"));
+        bg.setCornerRadius(dp(6));
+        bg.setStroke(dp(1), Color.parseColor("#2AFFFFFF"));
         tv.setBackground(bg);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.WRAP_CONTENT, dp(36)
@@ -853,10 +864,10 @@ public final class MainActivity extends AppCompatActivity {
         btn.setAllCaps(false);
         btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
         btn.setTypeface(Typeface.DEFAULT_BOLD);
-        btn.setTextColor(primary ? Color.parseColor("#172231") : Color.parseColor("#E8EDF5"));
+        btn.setTextColor(primary ? Color.BLACK : Color.WHITE);
         GradientDrawable bg = new GradientDrawable();
-        bg.setColor(primary ? Color.parseColor("#DDB05F") : Color.parseColor("#2A4258"));
-        bg.setCornerRadius(dp(10));
+        bg.setColor(primary ? Color.WHITE : Color.parseColor("#262626"));
+        bg.setCornerRadius(dp(6));
         btn.setBackground(bg);
         btn.setOnClickListener(listener);
         return btn;
@@ -865,16 +876,16 @@ public final class MainActivity extends AppCompatActivity {
     private void updateSiteCastButton(boolean connected, String deviceName) {
         if (siteCastStatusBtn == null) return;
         GradientDrawable bg = new GradientDrawable();
-        bg.setCornerRadius(dp(9));
+        bg.setCornerRadius(dp(6));
         if (connected) {
-            bg.setColor(Color.parseColor("#DDB05F"));
-            siteCastStatusBtn.setTextColor(Color.parseColor("#172231"));
+            bg.setColor(Color.parseColor("#E50914"));
+            siteCastStatusBtn.setTextColor(Color.WHITE);
             siteCastStatusBtn.setText("TV");
             siteCastStatusBtn.setContentDescription("Connected to " + deviceName);
         } else {
-            bg.setColor(Color.parseColor("#18283B"));
-            bg.setStroke(dp(1), Color.parseColor("#33475D"));
-            siteCastStatusBtn.setTextColor(Color.parseColor("#DBE6EF"));
+            bg.setColor(Color.parseColor("#222222"));
+            bg.setStroke(dp(1), Color.parseColor("#2AFFFFFF"));
+            siteCastStatusBtn.setTextColor(Color.WHITE);
             siteCastStatusBtn.setText("Cast");
         }
         siteCastStatusBtn.setBackground(bg);
@@ -983,7 +994,7 @@ public final class MainActivity extends AppCompatActivity {
         }
         if (active == null) {
             streamSummaryText.setText("Tap Play on the video to detect stream for TV casting");
-            streamSummaryText.setTextColor(Color.parseColor("#9FB1C3"));
+            streamSummaryText.setTextColor(Color.parseColor("#B3B3B3"));
             castNowBtn.setEnabled(false);
             castNowBtn.setAlpha(0.45f);
             castNowBtn.setText("Cast to TV");
@@ -995,7 +1006,7 @@ public final class MainActivity extends AppCompatActivity {
         } else {
             String subSuffix = subCount > 0 ? (" · " + subCount + " sub" + (subCount > 1 ? "s" : "")) : "";
             streamSummaryText.setText("Ready: " + active.quality + " " + active.format + subSuffix);
-            streamSummaryText.setTextColor(Color.parseColor("#E7B968"));
+            streamSummaryText.setTextColor(Color.parseColor("#46D369"));
             castNowBtn.setEnabled(true);
             castNowBtn.setAlpha(1f);
             castNowBtn.setText("Cast " + active.quality);
@@ -1265,6 +1276,22 @@ public final class MainActivity extends AppCompatActivity {
         boolean hasPrev, boolean hasNext, String mediaKey,
         String imdbId, boolean isSeries, String season, String episode, boolean autoNext
     ) {
+        launchPhonePlayer(
+            url, fallbackUrl, title, referer, cookie, resumeMs,
+            qualitiesJson, "[]", qualityIndex, translatorsJson, translatorId,
+            subtitlesJson, subtitleIndex, subtitleOffsetMs,
+            hasPrev, hasNext, mediaKey, imdbId, isSeries, season, episode, autoNext, "en"
+        );
+    }
+
+    private void launchPhonePlayer(
+        String url, String fallbackUrl, String title, String referer, String cookie, int resumeMs,
+        String qualitiesJson, String streamsJson, int qualityIndex,
+        String translatorsJson, String translatorId,
+        String subtitlesJson, int subtitleIndex, int subtitleOffsetMs,
+        boolean hasPrev, boolean hasNext, String mediaKey,
+        String imdbId, boolean isSeries, String season, String episode, boolean autoNext, String lang
+    ) {
         Intent intent = new Intent(this, PhonePlayerActivity.class);
         intent.putExtra(PhonePlayerActivity.EXTRA_URL, url);
         intent.putExtra(PhonePlayerActivity.EXTRA_FALLBACK_URL, fallbackUrl == null ? "" : fallbackUrl);
@@ -1274,6 +1301,7 @@ public final class MainActivity extends AppCompatActivity {
         intent.putExtra(PhonePlayerActivity.EXTRA_COOKIE, cookie);
         intent.putExtra(PhonePlayerActivity.EXTRA_RESUME_MS, resumeMs);
         intent.putExtra(PhonePlayerActivity.EXTRA_QUALITIES_JSON, qualitiesJson == null ? "[]" : qualitiesJson);
+        intent.putExtra(PhonePlayerActivity.EXTRA_STREAMS_JSON, streamsJson == null ? "[]" : streamsJson);
         intent.putExtra(PhonePlayerActivity.EXTRA_QUALITY_INDEX, qualityIndex);
         intent.putExtra(PhonePlayerActivity.EXTRA_TRANSLATORS_JSON, translatorsJson == null ? "[]" : translatorsJson);
         intent.putExtra(PhonePlayerActivity.EXTRA_TRANSLATOR_ID, translatorId == null ? "" : translatorId);
@@ -1288,6 +1316,7 @@ public final class MainActivity extends AppCompatActivity {
         intent.putExtra(PhonePlayerActivity.EXTRA_SEASON, season == null ? "" : season);
         intent.putExtra(PhonePlayerActivity.EXTRA_EPISODE, episode == null ? "" : episode);
         intent.putExtra(PhonePlayerActivity.EXTRA_AUTO_NEXT, autoNext);
+        intent.putExtra(PhonePlayerActivity.EXTRA_LANG, lang == null ? "en" : lang);
         phonePlayerLauncher.launch(intent);
     }
 
@@ -1324,7 +1353,12 @@ public final class MainActivity extends AppCompatActivity {
     private final class UiBridge {
         @JavascriptInterface
         public String getAppVersion() {
-            return "4.2.1";
+            return "5.0.0";
+        }
+
+        @JavascriptInterface
+        public void deliverSeamlessStream(String reqId, String payloadJson) {
+            PhonePlayerActivity.deliverSeamlessStream(reqId, payloadJson);
         }
 
         @JavascriptInterface
@@ -1782,13 +1816,30 @@ public final class MainActivity extends AppCompatActivity {
             boolean hasPrev, boolean hasNext, String mediaKey,
             String imdbId, boolean isSeries, String season, String episode, boolean autoNext
         ) {
+            playOnPhoneV4(
+                streamUrl, fallbackUrl, title, referer, resumeSec,
+                qualitiesJson, "[]", qualityIndex, translatorsJson, translatorId,
+                subtitlesJson, subtitleIndex, subtitleOffsetMs,
+                hasPrev, hasNext, mediaKey, imdbId, isSeries, season, episode, autoNext, "en"
+            );
+        }
+
+        @JavascriptInterface
+        public void playOnPhoneV4(
+            String streamUrl, String fallbackUrl, String title, String referer, double resumeSec,
+            String qualitiesJson, String streamsJson, int qualityIndex,
+            String translatorsJson, String translatorId,
+            String subtitlesJson, int subtitleIndex, int subtitleOffsetMs,
+            boolean hasPrev, boolean hasNext, String mediaKey,
+            String imdbId, boolean isSeries, String season, String episode, boolean autoNext, String lang
+        ) {
             String cookie = referer != null && !referer.isEmpty()
                 ? CookieManager.getInstance().getCookie(referer) : "";
             runOnUiThread(() -> launchPhonePlayer(
                 streamUrl, fallbackUrl, title, referer, cookie, (int) (resumeSec * 1000.0),
-                qualitiesJson, qualityIndex, translatorsJson, translatorId,
+                qualitiesJson, streamsJson, qualityIndex, translatorsJson, translatorId,
                 subtitlesJson, subtitleIndex, subtitleOffsetMs,
-                hasPrev, hasNext, mediaKey, imdbId, isSeries, season, episode, autoNext
+                hasPrev, hasNext, mediaKey, imdbId, isSeries, season, episode, autoNext, lang
             ));
         }
 

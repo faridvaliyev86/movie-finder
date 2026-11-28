@@ -404,6 +404,25 @@
   white-space: nowrap;
 }
 
+.home-rails {
+  display: grid;
+  gap: 0;
+}
+
+.rail-poster {
+  flex: 0 0 108px;
+  scroll-snap-align: start;
+}
+
+.nf-see-all {
+  border: 0;
+  background: transparent;
+  color: var(--nf-text-2);
+  font-size: var(--fs-meta);
+  font-weight: 700;
+  padding: 2px 0;
+}
+
 .search-summary {
   margin: -4px 0 12px;
   color: var(--nf-text-2);
@@ -1287,7 +1306,7 @@
 
 .remote-footer-actions {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(3, 1fr);
   gap: var(--sp-2);
   border-top: 1px solid var(--nf-divider);
   padding-top: var(--sp-3);

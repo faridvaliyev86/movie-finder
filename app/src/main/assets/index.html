@@ -63,6 +63,9 @@
         <button type="button" class="nf-pill nf-pill--subtle" id="filterResetBtn" hidden data-i18n="reset">Reset</button>
       </div>
 
+      <!-- My List Filters & Custom Lists Row (shown only on My List) -->
+      <div id="myListFiltersRow" class="nf-pill-row home-filters-row" hidden></div>
+
       <!-- NETFLIX PORTRAIT HERO BILLBOARD -->
       <section id="featuredHero" class="nf-hero" hidden>
         <img id="featuredBackdrop" class="nf-hero-img" alt="">
@@ -99,6 +102,9 @@
         </div>
         <div id="radarList" class="nf-rail" aria-label="New episodes"></div>
       </section>
+
+      <!-- NETFLIX HORIZONTAL DISCOVERY RAILS (Default Home) -->
+      <div id="homeRailsContainer" class="home-rails" hidden></div>
 
       <!-- MAIN 3-COLUMN NETFLIX POSTER GRID -->
       <section class="nf-section">
@@ -183,13 +189,14 @@
             </button>
           </div>
 
-          <!-- Compact 1-Line Stream Options Strip (Quality / Audio / Subtitles / Season / Episode) -->
+          <!-- Compact 1-Line Stream Options Strip (Quality / Audio / Subtitles / Season / Episode / Mirror) -->
           <div id="detailStreamBar" class="detail-stream-bar" hidden>
             <button id="qualityPickerBtn" class="nf-pill nf-pill--subtle" type="button" hidden>1080p ▾</button>
             <button id="audioPickerBtn" class="nf-pill nf-pill--subtle" type="button" hidden>Audio ▾</button>
             <button id="subPickerBtn" class="nf-pill nf-pill--subtle" type="button" hidden>CC: Off ▾</button>
             <button id="seasonPickerBtn" class="nf-pill nf-pill--subtle" type="button" hidden>Season 1 ▾</button>
             <button id="episodePickerBtn" class="nf-pill nf-pill--subtle" type="button" hidden>Episode 1 ▾</button>
+            <button id="mirrorSwitchBtn" class="nf-pill nf-pill--subtle" type="button" hidden data-i18n="switchMirrorBtn">Mirror ▾</button>
           </div>
           <p id="detailStatus" class="detail-status" aria-live="polite" hidden></p>
 
@@ -379,6 +386,7 @@
 
           <div class="remote-footer-actions">
             <button id="btnStopCast" class="nf-btn nf-btn--sm nf-btn--dark" type="button" data-i18n="stop">Stop</button>
+            <button id="btnRemoteSleep" class="nf-btn nf-btn--sm nf-btn--dark" type="button" data-i18n="sleepBtn">🌙 Sleep</button>
             <button id="btnOpenMovieFromRemote" class="nf-btn nf-btn--sm nf-btn--dark" type="button" data-i18n="detailsBtn">Details</button>
           </div>
         </div>
