@@ -591,16 +591,18 @@
 
   function matchPreferredAudio(translators, pref) {
     if (!Array.isArray(translators) || translators.length === 0 || !pref || pref === 'default') return null;
+    const freePool = translators.filter(t => !t.premium);
+    const pool = freePool.length > 0 ? freePool : translators;
     if (pref === 'original') {
-      return translators.find(t => /оригинал|original|eng|субтитр/i.test(t.name || '')) || null;
+      return pool.find(t => /оригинал|original|eng|субтитр/i.test(t.name || '')) || null;
     }
     if (pref === 'russian') {
-      return translators.find(t => /дубляж|hdrezka|lostfilm|кубик|пифагор|newstudio|rhs/i.test(t.name || ''))
-        || translators.find(t => !/оригинал|original|eng/i.test(t.name || ''))
+      return pool.find(t => /дубляж|hdrezka|lostfilm|кубик|пифагор|newstudio|rhs/i.test(t.name || ''))
+        || pool.find(t => !/оригинал|original|eng/i.test(t.name || ''))
         || null;
     }
     const lower = String(pref).toLowerCase();
-    return translators.find(t => String(t.name || '').toLowerCase().includes(lower)) || null;
+    return pool.find(t => String(t.name || '').toLowerCase().includes(lower)) || null;
   }
 
   function matchPreferredQuality(streams, pref) {

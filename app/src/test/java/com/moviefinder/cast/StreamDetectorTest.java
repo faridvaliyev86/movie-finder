@@ -51,4 +51,20 @@ public class StreamDetectorTest {
         assertNull(StreamDetector.classifyVideoUrl("https://cdn.example.com/seg-001.ts"));
         assertNull(StreamDetector.classifyVideoUrl("https://cdn.example.com/ads/preroll.mp4"));
     }
+
+    @Test
+    public void parsesHlsMediaDurationAndMasterVariantUrl() {
+        String stubM3u8 = "#EXTM3U\n#EXT-X-TARGETDURATION:10\n"
+            + "#EXTINF:10.0,\nseg1.ts\n#EXTINF:10.0,\nseg2.ts\n"
+            + "#EXTINF:10.0,\nseg3.ts\n#EXTINF:10.0,\nseg4.ts\n"
+            + "#EXTINF:10.0,\nseg5.ts\n#EXTINF:10.0,\nseg6.ts\n#EXT-X-ENDLIST\n";
+        assertEquals(60.0, StreamDetector.parseHlsDurationSeconds(stubM3u8), 0.01);
+
+        String masterM3u8 = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=2500000,RESOLUTION=1280x720\n720/index.m3u8\n";
+        assertEquals(-1.0, StreamDetector.parseHlsDurationSeconds(masterM3u8), 0.01);
+        assertEquals(
+            "https://cdn.example.com/video/720/index.m3u8",
+            StreamDetector.extractFirstHlsVariantUrl(masterM3u8, "https://cdn.example.com/video/master.m3u8")
+        );
+    }
 }

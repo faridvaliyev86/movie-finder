@@ -276,6 +276,52 @@
     return filtered;
   }
 
+  const STUB_MAX_SECONDS = 125;
+
+  function applyDurationProbe(streams, durations) {
+    if (!Array.isArray(streams) || streams.length === 0) {
+      return { streams: [], allStubs: false, droppedStubs: 0, verifiedFullCount: 0 };
+    }
+    const durs = Array.isArray(durations) ? durations : [];
+    const annotated = streams.map((s, idx) => {
+      const d = Number(durs[idx]);
+      const valid = Number.isFinite(d) && d > 0;
+      const isStub = valid && d <= STUB_MAX_SECONDS;
+      const copy = Object.assign({}, s, {
+        durationSec: valid ? Math.round(d) : 0,
+        isStub: isStub,
+        verifiedFull: valid && d > STUB_MAX_SECONDS
+      });
+      if (isStub) {
+        copy.isPremium = true;
+        if (!/vip|1m|stub/i.test(copy.quality)) copy.quality = copy.quality + ' (1m VIP)';
+        copy.score = (copy.score || 0) - 1000;
+      }
+      return copy;
+    });
+
+    const stubs = annotated.filter(s => s.isStub);
+    const nonStubs = annotated.filter(s => !s.isStub);
+    const verifiedFullCount = annotated.filter(s => s.verifiedFull).length;
+
+    if (stubs.length > 0 && nonStubs.length > 0) {
+      nonStubs.sort((a, b) => b.score - a.score);
+      return {
+        streams: nonStubs,
+        allStubs: false,
+        droppedStubs: stubs.length,
+        verifiedFullCount: verifiedFullCount
+      };
+    }
+
+    return {
+      streams: annotated,
+      allStubs: stubs.length > 0 && stubs.length === annotated.length,
+      droppedStubs: 0,
+      verifiedFullCount: verifiedFullCount
+    };
+  }
+
   function guessLangCode(label) {
     const l = String(label || '').toLowerCase();
     if (l.includes('рус') || l.includes('rus')) return 'ru';
@@ -322,6 +368,7 @@
     formatTime,
     decodeRezkaStreams,
     parseStreamsString,
+    applyDurationProbe,
     parseSubtitlesString
   };
 });

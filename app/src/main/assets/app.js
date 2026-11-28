@@ -1044,7 +1044,8 @@
       const handleResumeClick = (e) => {
         if (e) e.stopPropagation();
         const ageMs = Date.now() - (Number(item.updatedAt) || 0);
-        const isStale = !item.streamUrl || ageMs > 20 * 60 * 1000 || /ultra/i.test(item.quality || '');
+        const wasStub = Number(item.durationSec) > 0 && Number(item.durationSec) <= 125;
+        const isStale = !item.streamUrl || ageMs > 20 * 60 * 1000 || /ultra/i.test(item.quality || '') || wasStub;
         if (isStale && item.pageUrl) {
           showToast('Refreshing stream for ' + item.title + '...');
           openMovieDetails({
@@ -1055,10 +1056,10 @@
             type: item.isSeries ? 'series' : 'movie',
             savedSeason: item.season || '',
             savedEpisode: item.episode || '',
-            savedTranslatorId: item.translatorId || '',
+            savedTranslatorId: wasStub ? '' : (item.translatorId || ''),
             meta: '',
             autoPlay: true,
-            resumeSec: savedPos
+            resumeSec: wasStub ? 0 : savedPos
           });
           return;
         }
@@ -1383,10 +1384,20 @@
       if ((currentMovie.streams.length === 0 || needRestoreSelection) && currentMovie.id && currentMovie.selectedTranslatorId) {
         await refreshStreamsForSelection(item.autoPlay ? (lastCastState.connected ? 'recast' : 'phoneResume') : null, item.resumeSec || 0);
       } else {
+        const probeOutcome = await verifyStreamsNotStubs(currentMovie, new Set());
+        if (currentMovie !== movieRef) return;
+        if (probeOutcome === 'retryTranslator') {
+          await refreshStreamsForSelection(
+            item.autoPlay ? (lastCastState.connected ? 'recast' : 'phoneResume') : null,
+            item.resumeSec || 0,
+            new Set([String(activeTrans ? activeTrans.id : '')])
+          );
+          return;
+        }
         await maybeAutoFetchPreferredSubtitle(currentMovie);
         renderMovieControls();
         syncRemoteMovieControls();
-        if (item.autoPlay && currentMovie.streams.length > 0) {
+        if (item.autoPlay && currentMovie.streams.length > 0 && probeOutcome !== 'allStubs') {
           if (lastCastState.connected) castCurrentMovie(item.resumeSec || 0);
           else launchCurrentMovieOnPhone(item.resumeSec || 0);
         }
@@ -1813,68 +1824,137 @@
       || currentMovie.translators[0] || null;
   }
 
-  async function refreshStreamsForSelection(afterMode, resumeAtSec) {
+  function pickNextUntriedTranslator(movieRef, triedSet) {
+    const list = (movieRef.translators || []).filter(t => t && !triedSet.has(String(t.id)));
+    if (!list.length) return null;
+    const free = list.filter(t => !t.premium);
+    const pool = free.length > 0 ? free : list;
+    const prefMatch = imdb.matchPreferredAudio(pool, settings.prefAudio);
+    if (prefMatch) return prefMatch;
+    const active = pool.find(t => t.active);
+    if (active) return active;
+    return pool[0];
+  }
+
+  async function verifyStreamsNotStubs(movieRef, triedTranslators) {
+    if (!movieRef || !movieRef.streams.length || !native || !native.probeStreamDurations) return 'ok';
+    const probeUrls = movieRef.streams.slice(0, 6).map(s => s.hlsUrl || s.url);
+    els.detailStatus.hidden = false;
+    els.detailStatus.textContent = 'Verifying full-length stream...';
+    let durations = [];
+    try {
+      const raw = await callNativeAsync(id => native.probeStreamDurations(id, JSON.stringify(probeUrls), movieRef.url || ''));
+      if (currentMovie !== movieRef) return 'aborted';
+      durations = JSON.parse(raw || '[]');
+    } catch (_) {
+      return 'ok';
+    }
+    const res = catalog.applyDurationProbe(movieRef.streams, durations);
+    movieRef.streams = res.streams;
+    movieRef.selectedQualityIndex = imdb.matchPreferredQuality(movieRef.streams, settings.prefQuality);
+
+    if (res.droppedStubs > 0) {
+      const chosen = movieRef.streams[movieRef.selectedQualityIndex] || movieRef.streams[0];
+      movieRef.stubNotice = 'Auto-selected ' + (chosen ? chosen.quality : '') + ' (skipped 1m VIP preview)';
+      return 'ok';
+    }
+    if (res.allStubs) {
+      const tried = triedTranslators instanceof Set ? triedTranslators : new Set();
+      tried.add(String(movieRef.selectedTranslatorId || ''));
+      if (tried.size < 6) {
+        const nextTr = pickNextUntriedTranslator(movieRef, tried);
+        if (nextTr) {
+          movieRef.selectedTranslatorId = nextTr.id;
+          movieRef.stubNotice = 'Switched audio to ' + nextTr.name + ' (skipped 1m VIP preview)';
+          els.detailStatus.hidden = false;
+          els.detailStatus.textContent = 'Skipped 1m VIP preview — trying ' + nextTr.name + '...';
+          return 'retryTranslator';
+        }
+      }
+      movieRef.stubNotice = 'Only 1m VIP preview found on this mirror — try another Audio track or mirror.';
+      return 'allStubs';
+    }
+    return 'ok';
+  }
+
+  async function refreshStreamsForSelection(afterMode, resumeAtSec, triedTranslators) {
     if (!currentMovie || !native || !native.fetchRezkaStreams) return;
+    const movieRef = currentMovie;
     const tr = getSelectedTranslator();
-    if (!currentMovie.id || !tr) return;
+    if (!movieRef.id || !tr) return;
+    const tried = triedTranslators instanceof Set ? triedTranslators : new Set();
 
     els.detailStatus.hidden = false;
-    els.detailStatus.textContent = 'Loading streams...';
+    els.detailStatus.textContent = tried.size > 0
+      ? ('Trying ' + tr.name + '...')
+      : 'Loading streams...';
     els.detailPlayBtn.disabled = true;
     els.detailPlayLabel.textContent = 'Loading stream...';
 
     try {
       const raw = await callNativeAsync(id => native.fetchRezkaStreams(
         id,
-        String(currentMovie.id),
+        String(movieRef.id),
         String(tr.id),
-        Boolean(currentMovie.isSeries),
-        String(currentMovie.selectedSeason || '1'),
-        String(currentMovie.selectedEpisode || '1'),
+        Boolean(movieRef.isSeries),
+        String(movieRef.selectedSeason || '1'),
+        String(movieRef.selectedEpisode || '1'),
         String(tr.camrip || '0'),
         String(tr.ads || '0'),
         String(tr.director || '0')
       ));
+      if (currentMovie !== movieRef) return;
       const res = JSON.parse(raw);
       if (Array.isArray(res.seasons) && res.seasons.length > 0) {
-        currentMovie.seasons = res.seasons;
-        const activeS = res.seasons.find(s => String(s.id) === String(currentMovie.selectedSeason))
+        movieRef.seasons = res.seasons;
+        const activeS = res.seasons.find(s => String(s.id) === String(movieRef.selectedSeason))
           || res.seasons.find(s => s.active) || res.seasons[0];
-        if (activeS) currentMovie.selectedSeason = activeS.id;
+        if (activeS) movieRef.selectedSeason = activeS.id;
       }
       if (Array.isArray(res.episodes) && res.episodes.length > 0) {
-        currentMovie.episodes = res.episodes;
-        const eps = getEpisodesForSeason(currentMovie.selectedSeason);
-        const keep = eps.find(e => String(e.episode) === String(currentMovie.selectedEpisode))
+        movieRef.episodes = res.episodes;
+        const eps = getEpisodesForSeason(movieRef.selectedSeason);
+        const keep = eps.find(e => String(e.episode) === String(movieRef.selectedEpisode))
           || eps.find(e => e.active) || eps[0];
-        if (keep) currentMovie.selectedEpisode = keep.episode;
+        if (keep) movieRef.selectedEpisode = keep.episode;
       }
 
-      const prevQuality = currentMovie.streams[currentMovie.selectedQualityIndex]?.quality || '';
-      currentMovie.streams = catalog.parseStreamsString(res.rawStreams || '');
-      currentMovie.subtitles = catalog.parseSubtitlesString(res.rawSubtitles || '');
+      const prevQuality = movieRef.streams[movieRef.selectedQualityIndex]?.quality || '';
+      movieRef.streams = catalog.parseStreamsString(res.rawStreams || '');
+      movieRef.subtitles = catalog.parseSubtitlesString(res.rawSubtitles || '');
+      if (tried.size === 0) movieRef.stubNotice = '';
 
-      const matchIdx = prevQuality ? currentMovie.streams.findIndex(s => s.quality === prevQuality) : -1;
-      currentMovie.selectedQualityIndex = matchIdx >= 0
+      const matchIdx = prevQuality ? movieRef.streams.findIndex(s => s.quality === prevQuality) : -1;
+      movieRef.selectedQualityIndex = matchIdx >= 0
         ? matchIdx
-        : imdb.matchPreferredQuality(currentMovie.streams, settings.prefQuality);
-      if (currentMovie.selectedSubtitleIndex >= currentMovie.subtitles.length || currentMovie.selectedSubtitleIndex < 0) {
-        currentMovie.selectedSubtitleIndex = imdb.matchPreferredSubtitle(currentMovie.subtitles, settings.prefSub);
+        : imdb.matchPreferredQuality(movieRef.streams, settings.prefQuality);
+      if (movieRef.selectedSubtitleIndex >= movieRef.subtitles.length || movieRef.selectedSubtitleIndex < 0) {
+        movieRef.selectedSubtitleIndex = imdb.matchPreferredSubtitle(movieRef.subtitles, settings.prefSub);
       }
-      await maybeAutoFetchPreferredSubtitle(currentMovie);
+
+      const probeOutcome = await verifyStreamsNotStubs(movieRef, tried);
+      if (currentMovie !== movieRef) return;
+      if (probeOutcome === 'retryTranslator') {
+        tried.add(String(tr.id));
+        return await refreshStreamsForSelection(afterMode, resumeAtSec, tried);
+      }
+
+      await maybeAutoFetchPreferredSubtitle(movieRef);
 
       renderRichEpisodesList();
       renderMovieControls();
       syncRemoteMovieControls();
 
-      if (afterMode === 'recast' && currentMovie.streams.length > 0) {
-        castCurrentMovie(lastCastState.positionSec || 0);
-      } else if (afterMode === 'castFresh' && currentMovie.streams.length > 0) {
-        castCurrentMovie(0);
-      } else if (afterMode === 'phoneFresh' && currentMovie.streams.length > 0) {
-        launchCurrentMovieOnPhone(0);
-      } else if (afterMode === 'phoneResume' && currentMovie.streams.length > 0) {
-        launchCurrentMovieOnPhone(resumeAtSec || 0);
+      if (probeOutcome !== 'allStubs') {
+        if (afterMode === 'recast' && movieRef.streams.length > 0) {
+          castCurrentMovie(lastCastState.positionSec || 0);
+        } else if (afterMode === 'castFresh' && movieRef.streams.length > 0) {
+          castCurrentMovie(0);
+        } else if (afterMode === 'phoneFresh' && movieRef.streams.length > 0) {
+          launchCurrentMovieOnPhone(0);
+        } else if (afterMode === 'phoneResume' && movieRef.streams.length > 0) {
+          launchCurrentMovieOnPhone(resumeAtSec || 0);
+        }
       }
     } catch (err) {
       els.detailStatus.hidden = false;
@@ -2101,6 +2181,9 @@
       if (tvConnected) {
         els.detailStatus.hidden = false;
         els.detailStatus.textContent = 'Casting to ' + tvName + ' · ' + chosen.quality;
+      } else if (currentMovie.stubNotice) {
+        els.detailStatus.hidden = false;
+        els.detailStatus.textContent = currentMovie.stubNotice;
       } else {
         els.detailStatus.hidden = true;
       }
@@ -3336,7 +3419,7 @@
   });
 
   // Init
-  const version = native && native.getAppVersion ? native.getAppVersion() : '4.0.0';
+  const version = native && native.getAppVersion ? native.getAppVersion() : '4.0.1';
   els.appVersion.textContent = 'Movie Finder v' + version;
   setSliderFill(els.seekSlider);
   setSliderFill(els.volumeSlider);

@@ -13,6 +13,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.text.InputType;
 import android.text.TextUtils;
+import android.util.Log;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.KeyEvent;
@@ -59,8 +60,10 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -106,7 +109,8 @@ public final class MainActivity extends AppCompatActivity {
         + "    active:el.classList.contains('active'),"
         + "    camrip:el.getAttribute('data-camrip')||'0',"
         + "    ads:el.getAttribute('data-ads')||'0',"
-        + "    director:el.getAttribute('data-director')||'0'"
+        + "    director:el.getAttribute('data-director')||'0',"
+        + "    premium:(el.innerHTML&&/prem/i.test(el.innerHTML))||/prem/i.test(el.className||'')"
         + "  });"
         + "});"
         + "var seasons=[];"
@@ -160,6 +164,7 @@ public final class MainActivity extends AppCompatActivity {
         + "})();";
 
     private final ExecutorService workers = Executors.newFixedThreadPool(6);
+    private final ExecutorService probeWorkers = Executors.newFixedThreadPool(6);
     private final Map<String, StreamDetector.DetectedStream> detectedStreams = new LinkedHashMap<>();
     private final Map<String, String> detectedSubtitles = new LinkedHashMap<>();
 
@@ -429,6 +434,7 @@ public final class MainActivity extends AppCompatActivity {
         if (castController != null) castController.onDestroy();
         if (dlnaController != null) dlnaController.onDestroy();
         workers.shutdownNow();
+        probeWorkers.shutdownNow();
         super.onDestroy();
     }
 
@@ -1270,7 +1276,91 @@ public final class MainActivity extends AppCompatActivity {
     private final class UiBridge {
         @JavascriptInterface
         public String getAppVersion() {
-            return "4.0.0";
+            return "4.0.1";
+        }
+
+        @JavascriptInterface
+        public void probeStreamDurations(String requestId, String urlsJson, String referer) {
+            workers.execute(() -> {
+                try {
+                    JSONArray arr = new JSONArray(urlsJson == null || urlsJson.isEmpty() ? "[]" : urlsJson);
+                    int count = Math.min(arr.length(), 6);
+                    final double[] results = new double[count];
+                    for (int i = 0; i < count; i++) results[i] = -1.0;
+                    if (count == 0) {
+                        replyToJs(requestId, true, "[]");
+                        return;
+                    }
+                    final String cookie = (referer != null && !referer.isEmpty())
+                        ? CookieManager.getInstance().getCookie(referer) : "";
+                    CountDownLatch latch = new CountDownLatch(count);
+                    for (int i = 0; i < count; i++) {
+                        final int idx = i;
+                        final String url = arr.optString(i, "");
+                        probeWorkers.execute(() -> {
+                            try {
+                                results[idx] = probeSingleHlsDuration(url, referer, cookie);
+                            } catch (Exception ignored) {
+                                results[idx] = -1.0;
+                            } finally {
+                                latch.countDown();
+                            }
+                        });
+                    }
+                    latch.await(7, TimeUnit.SECONDS);
+                    JSONArray out = new JSONArray();
+                    for (int i = 0; i < count; i++) out.put(Math.round(results[i]));
+                    Log.d("MovieFinder", "probeStreamDurations(" + count + "): " + out);
+                    replyToJs(requestId, true, out.toString());
+                } catch (Exception e) {
+                    replyToJs(requestId, true, "[]");
+                }
+            });
+        }
+
+        private double probeSingleHlsDuration(String url, String referer, String cookie) {
+            if (url == null || !url.startsWith("http")) return -1.0;
+            String body = fetchSmallText(url, referer, cookie);
+            if (body.isEmpty()) return -1.0;
+            double dur = StreamDetector.parseHlsDurationSeconds(body);
+            if (dur > 0) return dur;
+            String variant = StreamDetector.extractFirstHlsVariantUrl(body, url);
+            if (!variant.isEmpty()) {
+                String childBody = fetchSmallText(variant, referer, cookie);
+                return StreamDetector.parseHlsDurationSeconds(childBody);
+            }
+            return -1.0;
+        }
+
+        private String fetchSmallText(String url, String referer, String cookie) {
+            HttpURLConnection conn = null;
+            try {
+                conn = (HttpURLConnection) new URL(url).openConnection();
+                conn.setConnectTimeout(4500);
+                conn.setReadTimeout(4500);
+                conn.setInstanceFollowRedirects(true);
+                conn.setRequestProperty("User-Agent", DEFAULT_UA);
+                if (referer != null && !referer.isEmpty()) conn.setRequestProperty("Referer", referer);
+                if (cookie != null && !cookie.isEmpty()) conn.setRequestProperty("Cookie", cookie);
+                int code = conn.getResponseCode();
+                if (code < 200 || code >= 300) return "";
+                ByteArrayOutputStream buf = new ByteArrayOutputStream();
+                try (InputStream in = conn.getInputStream()) {
+                    byte[] chunk = new byte[8192];
+                    int n;
+                    int total = 0;
+                    while ((n = in.read(chunk)) != -1) {
+                        buf.write(chunk, 0, n);
+                        total += n;
+                        if (total >= 262_144) break;
+                    }
+                }
+                return buf.toString(StandardCharsets.UTF_8.name());
+            } catch (Exception ignored) {
+                return "";
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
         }
 
         @JavascriptInterface

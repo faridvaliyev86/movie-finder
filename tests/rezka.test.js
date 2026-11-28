@@ -275,3 +275,22 @@ test('ImdbEngine smart default matchers select preferred audio, quality, and sub
   assert.equal(imdb.matchPreferredSubtitle(subs, 'en'), 1);
   assert.equal(imdb.matchPreferredSubtitle(subs, 'off'), -1);
 });
+
+test('RezkaCatalog.applyDurationProbe drops 1-minute VIP stub qualities and detects all-stub translators', () => {
+  const streams = [
+    { quality: '1080p', url: 'https://cdn/1080.m3u8', isPremium: false, score: 300 },
+    { quality: '720p', url: 'https://cdn/720.m3u8', isPremium: false, score: 200 },
+    { quality: '480p', url: 'https://cdn/480.m3u8', isPremium: false, score: 120 }
+  ];
+  const res = rezka.applyDurationProbe(streams, [60, 9960, 9960]);
+  assert.equal(res.allStubs, false);
+  assert.equal(res.droppedStubs, 1);
+  assert.equal(res.streams.length, 2);
+  assert.equal(res.streams[0].quality, '720p');
+  assert.equal(res.streams[0].durationSec, 9960);
+
+  const allStub = rezka.applyDurationProbe(streams, [60, 60, 60]);
+  assert.equal(allStub.allStubs, true);
+  assert.equal(allStub.streams.length, 3);
+  assert.equal(allStub.streams[0].isStub, true);
+});

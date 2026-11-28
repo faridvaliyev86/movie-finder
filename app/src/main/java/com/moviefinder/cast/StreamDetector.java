@@ -13,6 +13,7 @@ import java.util.regex.Pattern;
  */
 public final class StreamDetector {
     private static final Pattern QUALITY_PATTERN = Pattern.compile("(2160|1440|1080|720|480|360|240)p", Pattern.CASE_INSENSITIVE);
+    private static final Pattern EXTINF_PATTERN = Pattern.compile("#EXTINF:\\s*([0-9]+(?:\\.[0-9]+)?)", Pattern.CASE_INSENSITIVE);
     private static final Set<String> AD_HOSTS = new HashSet<>(Arrays.asList(
         "doubleclick.net", "googlesyndication.com", "googleadservices.com",
         "adservice.google.com", "mc.yandex.ru", "an.yandex.ru",
@@ -129,6 +130,50 @@ public final class StreamDetector {
         if (quality.contains("360")) return 80;
         if (quality.contains("240")) return 40;
         return 150;
+    }
+
+    /**
+     * Sums #EXTINF durations from an HLS media playlist. Returns -1 if not a media playlist.
+     */
+    public static double parseHlsDurationSeconds(String m3u8Content) {
+        if (m3u8Content == null || m3u8Content.isEmpty()) return -1.0;
+        Matcher m = EXTINF_PATTERN.matcher(m3u8Content);
+        double total = 0.0;
+        int count = 0;
+        while (m.find()) {
+            try {
+                total += Double.parseDouble(m.group(1));
+                count++;
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        return count > 0 ? total : -1.0;
+    }
+
+    /**
+     * Extracts and resolves the first variant playlist URL from an HLS master playlist.
+     */
+    public static String extractFirstHlsVariantUrl(String m3u8Content, String baseUrl) {
+        if (m3u8Content == null || !m3u8Content.contains("#EXT-X-STREAM-INF")) return "";
+        String[] lines = m3u8Content.split("\\r?\\n");
+        boolean expectUrl = false;
+        for (String raw : lines) {
+            String line = raw.trim();
+            if (line.isEmpty()) continue;
+            if (line.startsWith("#EXT-X-STREAM-INF")) {
+                expectUrl = true;
+                continue;
+            }
+            if (expectUrl && !line.startsWith("#")) {
+                try {
+                    if (line.startsWith("http://") || line.startsWith("https://")) return line;
+                    return URI.create(baseUrl).resolve(line).toString();
+                } catch (Exception ignored) {
+                    return "";
+                }
+            }
+        }
+        return "";
     }
 
     private static String stripQuery(String url) {
