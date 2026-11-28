@@ -15,7 +15,12 @@
   <!-- MINIMAL NETFLIX TOP BAR -->
   <header id="topbar" class="nf-topbar">
     <div class="nf-brand">
-      <span class="nf-logo-m" aria-hidden="true">M</span>
+      <svg class="nf-logo-svg" viewBox="22 24 64 60" width="26" height="26" aria-hidden="true">
+        <path fill="#B20710" d="M26,28 L39,28 L39,80 L26,80 Z M69,28 L82,28 L82,80 L69,80 Z"/>
+        <path fill="#E50914" d="M26,28 L39,28 L59,64 L49,64 Z"/>
+        <path fill="#F5101B" d="M69,28 L82,28 L59,64 L49,64 Z"/>
+        <path fill="var(--nf-bg)" d="M27.6,32h2.4v4h-2.4z M27.6,41h2.4v4h-2.4z M27.6,50h2.4v4h-2.4z M27.6,59h2.4v4h-2.4z M27.6,68h2.4v4h-2.4z M78,32h2.4v4h-2.4z M78,41h2.4v4h-2.4z M78,50h2.4v4h-2.4z M78,59h2.4v4h-2.4z M78,68h2.4v4h-2.4z"/>
+      </svg>
       <span id="topbarTitle" class="nf-brand-title">Movie Finder</span>
     </div>
     <div class="nf-topbar-actions">
@@ -249,6 +254,35 @@
       </div>
     </section>
 
+    <!-- DEDICATED WATCH HISTORY SCREEN (YOUTUBE-STYLE) -->
+    <section id="viewHistory" class="view" hidden>
+      <div class="nf-section-head">
+        <div>
+          <h2 data-i18n="historyTitle">Watch History</h2>
+          <span id="watchHistoryCount">0 watched</span>
+        </div>
+        <button id="clearWatchHistoryBtn" class="nf-btn nf-btn--xs nf-btn--outline" type="button" hidden data-i18n="historyClearAll">Clear all</button>
+      </div>
+
+      <div class="hist-search-wrap">
+        <div class="search-box">
+          <svg class="search-icon" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+          <input id="historyFilterInput" type="search" placeholder="Search watch history..." data-i18n-placeholder="historyFilterPlaceholder" autocomplete="off">
+          <button type="button" id="historyFilterClearBtn" class="search-clear-btn" aria-label="Clear filter" hidden>✕</button>
+        </div>
+      </div>
+
+      <div class="nf-pill-row hist-controls" id="historyControlsRow">
+        <button type="button" class="nf-pill nf-pill--subtle" data-htype="all" aria-pressed="true" data-i18n="historyAll">All</button>
+        <button type="button" class="nf-pill nf-pill--subtle" data-htype="movie" aria-pressed="false" data-i18n="scopeMovies">Movies</button>
+        <button type="button" class="nf-pill nf-pill--subtle" data-htype="series" aria-pressed="false" data-i18n="scopeSeries">TV Shows</button>
+        <button type="button" class="nf-pill nf-pill--subtle" id="historySortBtn">Newest first ▾</button>
+      </div>
+
+      <p id="historySwipeHint" class="hist-swipe-hint" hidden data-i18n="historySwipeHint">Swipe right on an item to remove it</p>
+      <div id="watchHistoryList" class="hist-list"></div>
+    </section>
+
     <!-- OFFLINE DOWNLOADS SCREEN -->
     <section id="viewDownloads" class="view" hidden>
       <div class="nf-section-head">
@@ -377,6 +411,12 @@
         <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5.5v-6.5h-5V21H4a1 1 0 0 1-1-1z"/></svg>
       </span>
       <span data-i18n="navHome">Home</span>
+    </button>
+    <button id="tabHistory" class="nf-nav-item" type="button" aria-selected="false">
+      <span class="nav-icon-wrap">
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/></svg>
+      </span>
+      <span data-i18n="navHistory">History</span>
     </button>
     <button id="tabDownloads" class="nf-nav-item" type="button" aria-selected="false">
       <span class="nav-icon-wrap">

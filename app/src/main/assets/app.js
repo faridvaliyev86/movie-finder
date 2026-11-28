@@ -8,9 +8,13 @@
   const SETTINGS_KEY = 'mf_settings_v1';
   const HISTORY_KEY = 'mf_search_history_v1';
   const CONTINUE_KEY = 'mf_continue_v1';
+  const WATCH_HISTORY_KEY = 'mf_watch_history_v1';
   const WATCHLIST_KEY = 'mf_watchlist_v1';
   const WATCHED_KEY = 'mf_watched_v1';
   const RATINGS_KEY = 'mf_ratings_v1';
+
+  const historyUiState = { sort: 'newest', type: 'all', query: '' };
+  let activeSheetCancel = null;
 
   const pendingRequests = new Map();
   const jsonCache = new Map();
@@ -59,6 +63,7 @@
     bannerDisconnectBtn: document.getElementById('bannerDisconnectBtn'),
     settingsButton: document.getElementById('settingsButton'),
     tabFind: document.getElementById('tabFind'),
+    tabHistory: document.getElementById('tabHistory'),
     tabDownloads: document.getElementById('tabDownloads'),
     downloadsActiveDot: document.getElementById('downloadsActiveDot'),
     tabWeb: document.getElementById('tabWeb'),
@@ -66,6 +71,15 @@
     remoteLiveDot: document.getElementById('remoteLiveDot'),
     viewFind: document.getElementById('viewFind'),
     viewSearch: document.getElementById('viewSearch'),
+    viewHistory: document.getElementById('viewHistory'),
+    watchHistoryCount: document.getElementById('watchHistoryCount'),
+    clearWatchHistoryBtn: document.getElementById('clearWatchHistoryBtn'),
+    historyFilterInput: document.getElementById('historyFilterInput'),
+    historyFilterClearBtn: document.getElementById('historyFilterClearBtn'),
+    historyControlsRow: document.getElementById('historyControlsRow'),
+    historySortBtn: document.getElementById('historySortBtn'),
+    historySwipeHint: document.getElementById('historySwipeHint'),
+    watchHistoryList: document.getElementById('watchHistoryList'),
     viewDownloads: document.getElementById('viewDownloads'),
     downloadsSummary: document.getElementById('downloadsSummary'),
     downloadsList: document.getElementById('downloadsList'),
@@ -316,11 +330,14 @@
     if (els.topbarTitle) {
       els.topbarTitle.textContent = activeTab === 'downloads'
         ? t('downloadsTitle')
-        : activeTab === 'remote'
-          ? t('remoteTitle')
-          : t('appTitle');
+        : activeTab === 'history'
+          ? t('historyTitle')
+          : activeTab === 'remote'
+            ? t('remoteTitle')
+            : t('appTitle');
     }
     renderDownloadsList();
+    renderWatchHistory();
     renderCastState(lastCastState);
     renderHistory();
     if (featuredItem) renderFeaturedHero(displayedItems);
@@ -439,13 +456,14 @@
 
   function exportLibraryBackup() {
     const payload = {
-      version: 1,
+      version: 2,
       exportedAt: new Date().toISOString(),
       settings: settings,
       watchlist: loadWatchlist(),
       watched: loadWatchedMap(),
       ratings: loadRatingsMap(),
-      continueList: loadContinueList()
+      continueList: loadContinueList(),
+      watchHistory: loadWatchHistory()
     };
     const json = JSON.stringify(payload, null, 2);
     if (native && native.exportBackupJson) {
@@ -469,11 +487,15 @@
       if (Array.isArray(data.continueList)) {
         localStorage.setItem(CONTINUE_KEY, JSON.stringify(data.continueList.slice(0, 10)));
       }
+      if (Array.isArray(data.watchHistory)) {
+        saveWatchHistory(data.watchHistory);
+      }
       if (data.settings && typeof data.settings === 'object') {
         saveSettings(Object.assign({}, settings, data.settings));
       }
       updateWatchlistChipLabel();
       renderContinueList();
+      renderWatchHistory();
       if (displayedItems.length > 0) renderMovieCards(displayedItems);
       loadReleaseRadar();
       showToast('Backup restored (' + loadWatchlist().length + ' saved, ' + Object.keys(loadWatchedMap()).length + ' watched)');
@@ -622,7 +644,8 @@
 
   // ---- CUSTOM BOTTOM SHEET PICKER ----
 
-  function openSheet(title, options, currentValue, onSelect) {
+  function openSheet(title, options, currentValue, onSelect, onCancel) {
+    activeSheetCancel = typeof onCancel === 'function' ? onCancel : null;
     els.sheetTitle.textContent = title;
     els.sheetList.textContent = '';
     for (const opt of options) {
@@ -640,7 +663,8 @@
         btn.appendChild(chk);
       }
       btn.addEventListener('click', () => {
-        closeSheet();
+        activeSheetCancel = null;
+        els.sheetBackdrop.hidden = true;
         onSelect(opt.value, opt);
       });
       els.sheetList.appendChild(btn);
@@ -650,6 +674,9 @@
 
   function closeSheet() {
     els.sheetBackdrop.hidden = true;
+    const cancelCb = activeSheetCancel;
+    activeSheetCancel = null;
+    if (cancelCb) cancelCb();
   }
 
   els.sheetCloseBtn.addEventListener('click', closeSheet);
@@ -767,10 +794,10 @@
       return true;
     }
     if (activeTab === 'movie') {
-      switchTab((prevTab === 'search' || prevTab === 'downloads') ? prevTab : 'find');
+      switchTab((prevTab === 'search' || prevTab === 'downloads' || prevTab === 'history') ? prevTab : 'find');
       return true;
     }
-    if (activeTab === 'search' || activeTab === 'remote' || activeTab === 'downloads') {
+    if (activeTab === 'search' || activeTab === 'history' || activeTab === 'remote' || activeTab === 'downloads') {
       switchTab('find');
       return true;
     }
@@ -1060,6 +1087,7 @@
       updatedAt: Date.now()
     });
     localStorage.setItem(CONTINUE_KEY, JSON.stringify(list.slice(0, 10)));
+    recordWatchHistoryEntry(record, mKey, existing);
     renderContinueList();
   };
 
@@ -1068,7 +1096,385 @@
     catch (_) { return []; }
   }
 
+  // ---- DEDICATED FULL WATCH HISTORY (YOUTUBE-STYLE) ----
+
+  function loadWatchHistory() {
+    try {
+      const raw = localStorage.getItem(WATCH_HISTORY_KEY);
+      if (raw === null) {
+        // One-time seed from Continue Watching so existing history is preserved
+        const seeded = loadContinueList().map((c, idx) => Object.assign({
+          id: 'h_seed_' + idx + '_' + (c.updatedAt || Date.now()),
+          watchedAt: c.updatedAt || Date.now(),
+          firstWatchedAt: c.updatedAt || Date.now(),
+          watchCount: 1
+        }, c));
+        if (seeded.length > 0) saveWatchHistory(seeded);
+        return seeded;
+      }
+      const parsed = JSON.parse(raw || '[]');
+      return Array.isArray(parsed) ? parsed : [];
+    } catch (_) {
+      return [];
+    }
+  }
+
+  function saveWatchHistory(list) {
+    localStorage.setItem(WATCH_HISTORY_KEY, JSON.stringify((Array.isArray(list) ? list : []).slice(0, 500)));
+  }
+
+  function recordWatchHistoryEntry(record, mKey, continueExisting) {
+    const now = Date.now();
+    const list = loadWatchHistory();
+    const existingIdx = list.findIndex(item => (item.mediaKey && item.mediaKey === mKey) || (record.pageUrl && item.pageUrl === record.pageUrl));
+    const prev = existingIdx >= 0 ? list[existingIdx] : null;
+    if (existingIdx >= 0) list.splice(existingIdx, 1);
+
+    const prevWatchedAt = prev ? (Number(prev.watchedAt || prev.updatedAt) || 0) : 0;
+    const prevCount = prev ? (Number(prev.watchCount) || 1) : 0;
+    const nextCount = prev ? ((now - prevWatchedAt > 10 * 60 * 1000) ? (prevCount + 1) : prevCount) : 1;
+
+    list.unshift({
+      id: (prev && prev.id) || ('h_' + now + '_' + Math.random().toString(36).slice(2, 7)),
+      mediaKey: mKey,
+      imdbId: record.imdbId || (prev && prev.imdbId) || (continueExisting && continueExisting.imdbId) || '',
+      title: record.title,
+      pageUrl: record.pageUrl || (prev && prev.pageUrl) || '',
+      streamUrl: record.streamUrl || '',
+      posterUrl: record.posterUrl || (prev && prev.posterUrl) || '',
+      quality: record.quality || '',
+      referer: record.referer || '',
+      mimeType: record.mimeType || 'application/x-mpegurl',
+      isSeries: Boolean(record.isSeries),
+      season: record.season || '',
+      episode: record.episode || '',
+      translatorId: record.translatorId || '',
+      positionSec: prev ? (prev.positionSec || 0) : (continueExisting ? (continueExisting.positionSec || 0) : 0),
+      durationSec: prev ? (prev.durationSec || 0) : (continueExisting ? (continueExisting.durationSec || 0) : 0),
+      watchedAt: now,
+      firstWatchedAt: (prev && prev.firstWatchedAt) || now,
+      watchCount: nextCount
+    });
+    saveWatchHistory(list);
+    if (activeTab === 'history') renderWatchHistory();
+  }
+
+  function updateWatchHistoryPosition(streamUrl, mediaKey, positionSec, durationSec) {
+    const list = loadWatchHistory();
+    let changed = false;
+    for (const item of list) {
+      if ((mediaKey && item.mediaKey === mediaKey) || (streamUrl && item.streamUrl === streamUrl) || (mediaKey && item.pageUrl === mediaKey)) {
+        item.positionSec = Math.floor(positionSec);
+        if (durationSec > 0) item.durationSec = Math.floor(durationSec);
+        item.watchedAt = Date.now();
+        changed = true;
+        break;
+      }
+    }
+    if (changed) {
+      saveWatchHistory(list);
+      if (activeTab === 'history') renderWatchHistory();
+    }
+  }
+
+  function removeWatchHistoryItem(id) {
+    const next = loadWatchHistory().filter(x => x.id !== id);
+    saveWatchHistory(next);
+    renderWatchHistory();
+    showToast(t('toastHistoryRemoved'));
+  }
+
+  function formatWatchedDateTime(ts) {
+    const d = new Date(Number(ts) || Date.now());
+    const bucket = catalog.getHistoryDateBucket(d.getTime(), Date.now());
+    const hh = String(d.getHours()).padStart(2, '0');
+    const mm = String(d.getMinutes()).padStart(2, '0');
+    const timeStr = hh + ':' + mm;
+    if (bucket === 'today') return t('historyBucketToday') + ', ' + timeStr;
+    if (bucket === 'yesterday') return t('historyBucketYesterday') + ', ' + timeStr;
+    try {
+      const locale = settings.lang === 'ru' ? 'ru-RU' : 'en-US';
+      const dateStr = d.toLocaleDateString(locale, { month: 'short', day: 'numeric', year: d.getFullYear() !== new Date().getFullYear() ? 'numeric' : undefined });
+      return dateStr + ', ' + timeStr;
+    } catch (_) {
+      return d.toISOString().slice(0, 10) + ', ' + timeStr;
+    }
+  }
+
+  function openHistoryItem(item, autoPlay) {
+    const cleanTitle = String(item.title || 'Movie').replace(/\s*·\s*S\d+E\d+$/i, '').trim();
+    const wasStub = Number(item.durationSec) > 0 && Number(item.durationSec) <= 125;
+    const savedPos = wasStub ? 0 : Math.max(item.positionSec || 0, getSavedResumeSec(item.mediaKey || item.pageUrl));
+    openMovieDetails({
+      imdbId: item.imdbId || '',
+      title: cleanTitle || item.title || 'Movie',
+      url: item.pageUrl || '',
+      posterUrl: item.posterUrl || '',
+      type: item.isSeries ? 'series' : 'movie',
+      savedSeason: item.season || '',
+      savedEpisode: item.episode || '',
+      savedTranslatorId: wasStub ? '' : (item.translatorId || ''),
+      meta: '',
+      autoPlay: Boolean(autoPlay),
+      resumeSec: autoPlay ? savedPos : 0
+    });
+  }
+
+  function confirmRemoveHistoryItem(item, onCancelSnapBack) {
+    openSheet(
+      t('confirmRemoveTitle'),
+      [
+        { value: 'remove', label: t('confirmRemoveBtn', { title: item.title }) },
+        { value: 'cancel', label: t('cancel') }
+      ],
+      '',
+      (val) => {
+        if (val === 'remove') removeWatchHistoryItem(item.id);
+        else if (onCancelSnapBack) onCancelSnapBack();
+      },
+      onCancelSnapBack
+    );
+  }
+
+  function attachSwipeRightToRemove(card, bgEl, item) {
+    let startX = 0;
+    let startY = 0;
+    let dx = 0;
+    let lock = null;
+    let swiped = false;
+
+    const snapBack = () => {
+      card.classList.add('is-snapping');
+      card.style.transform = 'translateX(0px)';
+      bgEl.style.opacity = '0';
+      setTimeout(() => card.classList.remove('is-snapping'), 240);
+    };
+
+    card.addEventListener('touchstart', (e) => {
+      if (!e.touches || e.touches.length !== 1) return;
+      startX = e.touches[0].clientX;
+      startY = e.touches[0].clientY;
+      dx = 0;
+      lock = null;
+      swiped = false;
+      card.classList.remove('is-snapping');
+    }, { passive: true });
+
+    card.addEventListener('touchmove', (e) => {
+      if (!e.touches || e.touches.length !== 1) return;
+      const curX = e.touches[0].clientX - startX;
+      const curY = e.touches[0].clientY - startY;
+      if (lock === null) {
+        if (Math.abs(curY) > 10 && Math.abs(curY) >= Math.abs(curX)) {
+          lock = 'v';
+          return;
+        }
+        if (curX > 10 && curX > Math.abs(curY) * 1.2) {
+          lock = 'h';
+        } else {
+          return;
+        }
+      }
+      if (lock === 'h') {
+        e.preventDefault();
+        swiped = true;
+        dx = Math.max(0, Math.min(140, curX));
+        card.style.transform = 'translateX(' + dx + 'px)';
+        bgEl.style.opacity = String(Math.min(1, dx / 72));
+      }
+    }, { passive: false });
+
+    const finishSwipe = () => {
+      if (lock !== 'h') return;
+      lock = null;
+      if (dx >= 84) {
+        card.classList.add('is-snapping');
+        card.style.transform = 'translateX(96px)';
+        bgEl.style.opacity = '1';
+        confirmRemoveHistoryItem(item, snapBack);
+      } else {
+        snapBack();
+      }
+      setTimeout(() => { swiped = false; }, 120);
+    };
+
+    card.addEventListener('touchend', finishSwipe, { passive: true });
+    card.addEventListener('touchcancel', snapBack, { passive: true });
+    card.addEventListener('click', (e) => {
+      if (swiped) {
+        e.stopPropagation();
+        return;
+      }
+      openHistoryItem(item, false);
+    });
+  }
+
+  function getHistorySortLabel(sort) {
+    if (sort === 'oldest') return t('historySortOldest');
+    if (sort === 'title') return t('historySortTitle');
+    if (sort === 'most_watched') return t('historySortMost');
+    return t('historySortNewest');
+  }
+
+  function renderWatchHistory() {
+    if (!els.watchHistoryList) return;
+    const all = loadWatchHistory();
+    const items = catalog.sortAndFilterWatchHistory(all, historyUiState);
+
+    els.watchHistoryCount.textContent = t('historyCountLabel', { n: all.length });
+    els.clearWatchHistoryBtn.hidden = all.length === 0;
+    els.historySwipeHint.hidden = items.length === 0;
+    els.historySortBtn.textContent = getHistorySortLabel(historyUiState.sort) + ' ▾';
+    els.historyControlsRow.querySelectorAll('[data-htype]').forEach((btn) => {
+      btn.setAttribute('aria-pressed', String(historyUiState.type === btn.dataset.htype));
+    });
+
+    els.watchHistoryList.textContent = '';
+    if (items.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'nf-empty';
+      empty.textContent = all.length === 0 ? t('historyEmpty') : t('historyEmptyFiltered');
+      els.watchHistoryList.appendChild(empty);
+      return;
+    }
+
+    const useDateGroups = historyUiState.sort === 'newest' || historyUiState.sort === 'oldest';
+    const nowMs = Date.now();
+    const bucketNames = {
+      today: t('historyBucketToday'),
+      yesterday: t('historyBucketYesterday'),
+      week: t('historyBucketWeek'),
+      older: t('historyBucketOlder')
+    };
+    let lastBucket = '';
+
+    for (const item of items) {
+      if (useDateGroups) {
+        const b = catalog.getHistoryDateBucket(item.watchedAt || item.updatedAt, nowMs);
+        if (b !== lastBucket) {
+          lastBucket = b;
+          const head = document.createElement('div');
+          head.className = 'hist-date-head';
+          head.textContent = bucketNames[b] || bucketNames.older;
+          els.watchHistoryList.appendChild(head);
+        }
+      }
+
+      const wrap = document.createElement('div');
+      wrap.className = 'hist-swipe-wrap';
+
+      const bg = document.createElement('div');
+      bg.className = 'hist-swipe-bg';
+      bg.setAttribute('aria-hidden', 'true');
+      bg.textContent = '✕ ' + t('historyRemove');
+      wrap.appendChild(bg);
+
+      const card = document.createElement('article');
+      card.className = 'hist-card';
+
+      const thumbWrap = document.createElement('div');
+      thumbWrap.className = 'hist-thumb-wrap';
+      if (item.posterUrl) {
+        const img = document.createElement('img');
+        img.className = 'hist-thumb';
+        img.src = item.posterUrl;
+        img.alt = '';
+        img.loading = 'lazy';
+        thumbWrap.appendChild(img);
+      } else {
+        const ph = document.createElement('div');
+        ph.className = 'hist-thumb-fallback';
+        ph.textContent = '▶';
+        thumbWrap.appendChild(ph);
+      }
+
+      const playBtn = document.createElement('button');
+      playBtn.type = 'button';
+      playBtn.className = 'hist-play-badge';
+      playBtn.setAttribute('aria-label', t('historyWatchAgain'));
+      const playCirc = document.createElement('span');
+      playCirc.className = 'hist-play-circle';
+      playCirc.appendChild(createSvgPathIcon('M8 5v14l11-7z', 14));
+      playBtn.appendChild(playCirc);
+      playBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        openHistoryItem(item, true);
+      });
+      thumbWrap.appendChild(playBtn);
+
+      const mKey = item.mediaKey || item.pageUrl || item.streamUrl;
+      const savedPos = Math.max(item.positionSec || 0, getSavedResumeSec(mKey));
+      const dur = Number(item.durationSec) || 0;
+      const pct = dur > 0 ? Math.min(100, Math.max(4, Math.round((savedPos / dur) * 100))) : (savedPos > 5 ? 16 : 0);
+      if (pct > 0) {
+        const track = document.createElement('div');
+        track.className = 'nf-progress';
+        const fill = document.createElement('div');
+        fill.className = 'nf-progress-fill';
+        fill.style.width = pct + '%';
+        track.appendChild(fill);
+        thumbWrap.appendChild(track);
+      }
+      card.appendChild(thumbWrap);
+
+      const body = document.createElement('div');
+      body.className = 'hist-body';
+
+      const title = document.createElement('h3');
+      title.className = 'hist-title';
+      title.textContent = item.title;
+      body.appendChild(title);
+
+      const timeEl = document.createElement('p');
+      timeEl.className = 'hist-time';
+      timeEl.textContent = formatWatchedDateTime(item.watchedAt || item.updatedAt);
+      body.appendChild(timeEl);
+
+      const metaParts = [];
+      if (dur > 60 && savedPos >= dur * 0.90) {
+        metaParts.push(t('historyFinished'));
+      } else if (savedPos > 5) {
+        metaParts.push(catalog.formatTime(savedPos) + (dur > 0 ? (' / ' + catalog.formatTime(dur)) : ''));
+      }
+      if (item.quality) metaParts.push(item.quality);
+      if ((Number(item.watchCount) || 1) > 1) {
+        metaParts.push(t('historyWatchedTimes', { n: item.watchCount }));
+      }
+      if (metaParts.length > 0) {
+        const metaEl = document.createElement('p');
+        metaEl.className = 'hist-meta-line';
+        metaEl.textContent = metaParts.join(' · ');
+        body.appendChild(metaEl);
+      }
+      card.appendChild(body);
+
+      const moreBtn = document.createElement('button');
+      moreBtn.type = 'button';
+      moreBtn.className = 'cw-more-btn';
+      moreBtn.setAttribute('aria-label', 'Options');
+      moreBtn.textContent = '⋮';
+      moreBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        openSheet(item.title, [
+          { value: 'play', label: t('historyWatchAgain') },
+          { value: 'details', label: t('historyOpenDetails') },
+          { value: 'remove', label: t('historyRemoveItem') }
+        ], '', (val) => {
+          if (val === 'play') openHistoryItem(item, true);
+          else if (val === 'details') openHistoryItem(item, false);
+          else if (val === 'remove') confirmRemoveHistoryItem(item, null);
+        });
+      });
+      card.appendChild(moreBtn);
+
+      attachSwipeRightToRemove(card, bg, item);
+      wrap.appendChild(card);
+      els.watchHistoryList.appendChild(wrap);
+    }
+  }
+
   function updateContinuePosition(streamUrl, mediaKey, positionSec, durationSec) {
+    updateWatchHistoryPosition(streamUrl, mediaKey, positionSec, durationSec);
     const list = loadContinueList();
     let changed = false;
     for (const item of list) {
@@ -1308,16 +1714,20 @@
     if (els.topbarTitle) {
       els.topbarTitle.textContent = tab === 'downloads'
         ? t('downloadsTitle')
-        : tab === 'remote'
-          ? t('remoteTitle')
-          : t('appTitle');
+        : tab === 'history'
+          ? t('historyTitle')
+          : tab === 'remote'
+            ? t('remoteTitle')
+            : t('appTitle');
     }
     els.tabFind.setAttribute('aria-selected', String(tab === 'find' || tab === 'movie' || tab === 'search'));
+    els.tabHistory.setAttribute('aria-selected', String(tab === 'history'));
     els.tabDownloads.setAttribute('aria-selected', String(tab === 'downloads'));
     els.tabWeb.setAttribute('aria-selected', 'false');
     els.tabRemote.setAttribute('aria-selected', String(tab === 'remote'));
     els.viewFind.hidden = tab !== 'find';
     els.viewSearch.hidden = tab !== 'search';
+    els.viewHistory.hidden = tab !== 'history';
     els.viewDownloads.hidden = tab !== 'downloads';
     els.viewMovie.hidden = tab !== 'movie';
     els.viewRemote.hidden = tab !== 'remote';
@@ -1326,6 +1736,7 @@
       if (!els.searchInput.value.trim()) renderSearchTopSuggestions();
       setTimeout(() => { try { els.searchInput.focus(); } catch (_) {} }, 40);
     }
+    if (tab === 'history') renderWatchHistory();
     if (tab === 'remote') syncRemoteMovieControls();
     if (tab === 'downloads') refreshDownloadsFromNative();
     updateMiniPlayerVisibility();
@@ -3322,12 +3733,67 @@
   els.detailCastBtn.addEventListener('click', () => native && native.openCastPicker());
   els.openSearchBtn.addEventListener('click', () => switchTab('search'));
   els.searchBackBtn.addEventListener('click', () => switchTab('find'));
-  els.detailBackBtn.addEventListener('click', () => switchTab((prevTab === 'search' || prevTab === 'downloads') ? prevTab : 'find'));
+  els.detailBackBtn.addEventListener('click', () => switchTab((prevTab === 'search' || prevTab === 'downloads' || prevTab === 'history') ? prevTab : 'find'));
   els.bannerDisconnectBtn.addEventListener('click', () => native && native.disconnectCast());
   els.tabFind.addEventListener('click', () => switchTab('find'));
+  els.tabHistory.addEventListener('click', () => switchTab('history'));
   els.tabDownloads.addEventListener('click', () => switchTab('downloads'));
   els.tabWeb.addEventListener('click', () => switchTab('web'));
   els.tabRemote.addEventListener('click', () => switchTab('remote'));
+
+  // Watch History controls
+  els.historyFilterInput.addEventListener('input', () => {
+    historyUiState.query = els.historyFilterInput.value;
+    els.historyFilterClearBtn.hidden = !historyUiState.query.trim();
+    renderWatchHistory();
+  });
+  els.historyFilterClearBtn.addEventListener('click', () => {
+    els.historyFilterInput.value = '';
+    historyUiState.query = '';
+    els.historyFilterClearBtn.hidden = true;
+    renderWatchHistory();
+  });
+  els.historyControlsRow.querySelectorAll('[data-htype]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      historyUiState.type = btn.dataset.htype || 'all';
+      renderWatchHistory();
+    });
+  });
+  els.historySortBtn.addEventListener('click', () => {
+    openSheet(
+      t('sheetHistorySort'),
+      [
+        { value: 'newest', label: t('historySortNewest') },
+        { value: 'oldest', label: t('historySortOldest') },
+        { value: 'title', label: t('historySortTitle') },
+        { value: 'most_watched', label: t('historySortMost') }
+      ],
+      historyUiState.sort,
+      (val) => {
+        historyUiState.sort = val;
+        renderWatchHistory();
+      }
+    );
+  });
+  els.clearWatchHistoryBtn.addEventListener('click', () => {
+    const count = loadWatchHistory().length;
+    if (!count) return;
+    openSheet(
+      t('confirmClearAllTitle'),
+      [
+        { value: 'clear', label: t('confirmClearAllBtn', { n: count }) },
+        { value: 'cancel', label: t('cancel') }
+      ],
+      '',
+      (val) => {
+        if (val === 'clear') {
+          saveWatchHistory([]);
+          renderWatchHistory();
+          showToast(t('toastHistoryCleared'));
+        }
+      }
+    );
+  });
 
   els.searchForm.addEventListener('submit', (e) => {
     e.preventDefault();
@@ -3586,7 +4052,7 @@
   });
 
   // Init
-  const version = native && native.getAppVersion ? native.getAppVersion() : '4.1.1';
+  const version = native && native.getAppVersion ? native.getAppVersion() : '4.2.0';
   els.appVersion.textContent = 'Movie Finder v' + version;
   applyTheme(settings.theme);
   applyLanguage(settings.lang, true);

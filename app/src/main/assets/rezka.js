@@ -356,6 +356,49 @@
     return results;
   }
 
+  function getHistoryDateBucket(timestampMs, nowMs) {
+    const ts = Number(timestampMs) || 0;
+    const now = Number(nowMs) || Date.now();
+    if (!ts) return 'older';
+    const d = new Date(ts);
+    const n = new Date(now);
+    const startToday = new Date(n.getFullYear(), n.getMonth(), n.getDate()).getTime();
+    const startYesterday = startToday - 86400000;
+    const startWeek = startToday - 6 * 86400000;
+    if (ts >= startToday) return 'today';
+    if (ts >= startYesterday) return 'yesterday';
+    if (ts >= startWeek) return 'week';
+    return 'older';
+  }
+
+  function sortAndFilterWatchHistory(list, opts) {
+    const arr = Array.isArray(list) ? list.slice() : [];
+    const o = opts || {};
+    const q = String(o.query || '').trim().toLowerCase();
+    const type = o.type || 'all'; // 'all' | 'movie' | 'series'
+    const sort = o.sort || 'newest'; // 'newest' | 'oldest' | 'title' | 'most_watched'
+
+    const filtered = arr.filter((item) => {
+      if (!item || !item.title) return false;
+      if (type === 'movie' && item.isSeries) return false;
+      if (type === 'series' && !item.isSeries) return false;
+      if (q && !String(item.title).toLowerCase().includes(q)) return false;
+      return true;
+    });
+
+    if (sort === 'oldest') {
+      filtered.sort((a, b) => (Number(a.watchedAt || a.updatedAt) || 0) - (Number(b.watchedAt || b.updatedAt) || 0));
+    } else if (sort === 'title') {
+      filtered.sort((a, b) => String(a.title || '').localeCompare(String(b.title || '')));
+    } else if (sort === 'most_watched') {
+      filtered.sort((a, b) => ((Number(b.watchCount) || 1) - (Number(a.watchCount) || 1))
+        || ((Number(b.watchedAt || b.updatedAt) || 0) - (Number(a.watchedAt || a.updatedAt) || 0)));
+    } else {
+      filtered.sort((a, b) => (Number(b.watchedAt || b.updatedAt) || 0) - (Number(a.watchedAt || a.updatedAt) || 0));
+    }
+    return filtered;
+  }
+
   return {
     DEFAULT_MIRROR,
     DEFAULT_BACKUP_MIRRORS,
@@ -369,6 +412,8 @@
     decodeRezkaStreams,
     parseStreamsString,
     applyDurationProbe,
-    parseSubtitlesString
+    parseSubtitlesString,
+    getHistoryDateBucket,
+    sortAndFilterWatchHistory
   };
 });

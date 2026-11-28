@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Single-tone Filmstrip M with punched sprocket perforations for Android themed icons -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M26,28 L39,28 L54,55 L69,28 L82,28 L82,80 L69,80 L69,48 L58,66 L50,66 L39,48 L39,80 L26,80 Z
+            M28,32h2.4v4h-2.4z M28,41h2.4v4h-2.4z M28,50h2.4v4h-2.4z M28,59h2.4v4h-2.4z M28,68h2.4v4h-2.4z
+            M77.6,32h2.4v4h-2.4z M77.6,41h2.4v4h-2.4z M77.6,50h2.4v4h-2.4z M77.6,59h2.4v4h-2.4z M77.6,68h2.4v4h-2.4z
+            M34.6,59h2.4v4h-2.4z M34.6,68h2.4v4h-2.4z
+            M71.0,59h2.4v4h-2.4z M71.0,68h2.4v4h-2.4z" />
+</vector>

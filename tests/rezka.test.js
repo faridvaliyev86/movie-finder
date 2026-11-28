@@ -310,3 +310,23 @@ test('AppI18n switches cleanly between English and Russian with interpolation an
   assert.equal(i18n.translateSort('rating'), 'Рейтинг IMDb');
   i18n.setLang('en');
 });
+
+test('RezkaCatalog watch history bucketing, sorting, and filtering work like YouTube History', () => {
+  const now = new Date(2026, 10, 28, 15, 0, 0).getTime();
+  assert.equal(rezka.getHistoryDateBucket(now - 3600000, now), 'today');
+  assert.equal(rezka.getHistoryDateBucket(now - 24 * 3600000, now), 'yesterday');
+  assert.equal(rezka.getHistoryDateBucket(now - 4 * 24 * 3600000, now), 'week');
+  assert.equal(rezka.getHistoryDateBucket(now - 20 * 24 * 3600000, now), 'older');
+
+  const items = [
+    { id: '1', title: 'Inception', isSeries: false, watchedAt: 1000, watchCount: 3 },
+    { id: '2', title: 'Breaking Bad', isSeries: true, watchedAt: 3000, watchCount: 1 },
+    { id: '3', title: 'Avatar', isSeries: false, watchedAt: 2000, watchCount: 2 }
+  ];
+  assert.deepEqual(rezka.sortAndFilterWatchHistory(items, { sort: 'newest' }).map(x => x.id), ['2', '3', '1']);
+  assert.deepEqual(rezka.sortAndFilterWatchHistory(items, { sort: 'oldest' }).map(x => x.id), ['1', '3', '2']);
+  assert.deepEqual(rezka.sortAndFilterWatchHistory(items, { sort: 'title' }).map(x => x.id), ['3', '2', '1']);
+  assert.deepEqual(rezka.sortAndFilterWatchHistory(items, { sort: 'most_watched' }).map(x => x.id), ['1', '3', '2']);
+  assert.deepEqual(rezka.sortAndFilterWatchHistory(items, { type: 'series' }).map(x => x.id), ['2']);
+  assert.deepEqual(rezka.sortAndFilterWatchHistory(items, { query: 'cep' }).map(x => x.id), ['1']);
+});

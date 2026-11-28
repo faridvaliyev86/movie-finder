@@ -35,6 +35,11 @@
   min-width: 0;
 }
 
+.nf-logo-svg {
+  flex: 0 0 26px;
+  display: block;
+}
+
 .nf-logo-m {
   font-size: 26px;
   font-weight: 900;
@@ -805,6 +810,173 @@
 }
 
 /* ==========================================================================
+   WATCH HISTORY SCREEN (YouTube-Style Grouped List + Swipe-Right Remove)
+   ========================================================================== */
+.hist-search-wrap {
+  margin-bottom: var(--sp-3);
+}
+
+.hist-controls {
+  margin-bottom: var(--sp-2);
+}
+
+.hist-swipe-hint {
+  margin: 2px 0 var(--sp-3);
+  font-size: 11px;
+  color: var(--nf-text-3);
+}
+
+.hist-list {
+  display: grid;
+  gap: var(--sp-2);
+}
+
+.hist-date-head {
+  margin: var(--sp-3) 0 4px;
+  font-size: var(--fs-meta);
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--nf-text-3);
+}
+
+.hist-date-head:first-child {
+  margin-top: 2px;
+}
+
+.hist-swipe-wrap {
+  position: relative;
+  border-radius: var(--r-sm);
+  overflow: hidden;
+  background: var(--nf-red);
+}
+
+.hist-swipe-bg {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-left: var(--sp-4);
+  color: var(--nf-white);
+  font-size: var(--fs-sub);
+  font-weight: 800;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.12s ease;
+}
+
+.hist-card {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: 9px;
+  background: var(--nf-surface);
+  border: 1px solid var(--nf-divider);
+  border-radius: var(--r-sm);
+  cursor: pointer;
+  touch-action: pan-y;
+  will-change: transform;
+}
+
+.hist-card.is-snapping {
+  transition: transform 0.22s var(--ease-out);
+}
+
+.hist-thumb-wrap {
+  position: relative;
+  width: 60px;
+  height: 86px;
+  flex: 0 0 60px;
+  border-radius: var(--r-xs);
+  overflow: hidden;
+  background: var(--nf-surface-2);
+}
+
+.hist-thumb {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.hist-thumb-fallback {
+  width: 100%;
+  height: 100%;
+  display: grid;
+  place-items: center;
+  color: var(--nf-text-2);
+  font-size: 20px;
+}
+
+.hist-play-badge {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  border: 0;
+  background: rgba(0, 0, 0, 0.3);
+  color: var(--nf-white);
+  padding: 0;
+}
+
+.hist-play-circle {
+  width: 30px;
+  height: 30px;
+  border-radius: var(--r-pill);
+  background: rgba(0, 0, 0, 0.72);
+  border: 1.5px solid var(--nf-white);
+  display: grid;
+  place-items: center;
+  padding-left: 2px;
+}
+
+.hist-thumb-wrap .nf-progress {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+}
+
+.hist-body {
+  min-width: 0;
+  flex: 1;
+  display: grid;
+  gap: 3px;
+}
+
+.hist-title {
+  margin: 0;
+  font-size: var(--fs-body);
+  font-weight: 700;
+  color: var(--nf-text);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  line-height: 1.25;
+}
+
+.hist-time {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--nf-text-2);
+  font-weight: 600;
+}
+
+.hist-meta-line {
+  margin: 0;
+  font-size: 11px;
+  color: var(--nf-text-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ==========================================================================
    DOWNLOADS SCREEN
    ========================================================================== */
 .downloads-list {
@@ -1206,11 +1378,11 @@
   right: 0;
   z-index: var(--z-nav);
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(5, 1fr);
   height: 62px;
   background: var(--nf-nav-bg);
   border-top: 1px solid var(--nf-divider);
-  padding: 4px 4px 6px;
+  padding: 4px 2px 6px;
 }
 
 .nf-nav-item {
