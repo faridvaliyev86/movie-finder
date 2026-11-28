@@ -139,10 +139,21 @@ public final class CastController {
     private final Runnable delayedProxyStopTask = new Runnable() {
         @Override
         public void run() {
-            holdingProxyForReconnect = false;
-            if (!isConnected()) {
-                StreamProxyService.stop(activity);
+            if (isConnected()) {
+                holdingProxyForReconnect = false;
+                return;
             }
+            LocalStreamProxy proxy = LocalStreamProxy.getInstance();
+            long lastReq = proxy.getLastClientRequestAtMs();
+            if (proxy.isRunning() && lastReq > 0L && (System.currentTimeMillis() - lastReq) < 45_000L) {
+                // TV is still actively pulling video chunks from our phone; keep proxy alive
+                holdingProxyForReconnect = true;
+                Log.i(TAG, "TV still fetching stream segments while Cast link dropped; extending proxy hold 30s");
+                handler.postDelayed(this, 30_000L);
+                return;
+            }
+            holdingProxyForReconnect = false;
+            StreamProxyService.stop(activity);
         }
     };
 
@@ -216,10 +227,10 @@ public final class CastController {
                 holdingProxyForReconnect = false;
                 StreamProxyService.stop(activity);
             } else {
-                // Keep local stream proxy alive briefly during unexpected drops so TV buffer/auto-resume survives
+                // Keep local stream proxy alive during unexpected drops (60s+, extended while TV keeps fetching video)
                 holdingProxyForReconnect = true;
-                Log.w(TAG, "Cast session ended unexpectedly (code " + error + "), holding proxy 12s");
-                handler.postDelayed(delayedProxyStopTask, 12_000L);
+                Log.w(TAG, "Cast session ended unexpectedly (code " + error + "), holding proxy 60s+");
+                handler.postDelayed(delayedProxyStopTask, 60_000L);
             }
             listener.onCastEvent("disconnected", "Disconnected from TV");
             emitState();

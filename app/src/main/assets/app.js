@@ -4522,7 +4522,12 @@
       if (!ytsId && seed.title) {
         const lookup = await fetchJsonSafe(imdb.buildYtsUrl({ query: seed.title, page: 1, sort: 'popular' }));
         const list = lookup && lookup.data && Array.isArray(lookup.data.movies) ? lookup.data.movies : [];
-        const matched = list.find(m => !seed.year || Math.abs((Number(m.year) || 0) - seed.year) <= 1) || list[0];
+        const wantNorm = String(seed.title || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+        const matched = list.find((m) => {
+          const yrOk = !seed.year || Math.abs((Number(m.year) || 0) - seed.year) <= 1;
+          const tNorm = String(m.title || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+          return yrOk && (tNorm === wantNorm || tNorm.includes(wantNorm) || wantNorm.includes(tNorm));
+        });
         if (matched && matched.id) ytsId = Number(matched.id) || 0;
       }
       if (!ytsId) return;
@@ -4530,33 +4535,39 @@
       if (sugg && sugg.data && Array.isArray(sugg.data.movies)) {
         for (const m of sugg.data.movies) {
           const norm = imdb.normalizeYtsMovie(m);
+          if ((Number(norm.rating) || 0) < 7.0) continue;
           norm._fromSeed = { title: seed.title, score: seed.score };
           candidates.push(norm);
         }
       }
     });
 
-    // 2. Fetch top popular/rated movies & series in the user's top 2 preferred genres
-    const genreTasks = profile.topGenres.slice(0, 2).map(async (genre) => {
-      const ytsUrl = imdb.buildYtsUrl({ type: 'movie', genre, sort: 'rating', minRating: '7.0', page: 1 });
-      const cineUrls = imdb.buildCinemetaUrls({ type: 'series', genre, sort: 'rating', page: 1 });
-      const [ytsData, cineData] = await Promise.all([
+    // 2. Fetch top high-rated movies & series in the user's top 3 preferred genres
+    const genreTasks = profile.topGenres.slice(0, 3).map(async (genre) => {
+      const ytsUrl = imdb.buildYtsUrl({ type: 'movie', genre, sort: 'rating', minRating: '7.5', page: 1 });
+      const cineMovieUrls = imdb.buildCinemetaUrls({ type: 'movie', genre, sort: 'rating', page: 1 });
+      const cineSeriesUrls = imdb.buildCinemetaUrls({ type: 'series', genre, sort: 'rating', page: 1 });
+      const [ytsData, cineMovieData, cineSeriesData] = await Promise.all([
         fetchJsonSafe(ytsUrl),
-        fetchJsonSafe(cineUrls[0])
+        fetchJsonSafe(cineMovieUrls[0]),
+        fetchJsonSafe(cineSeriesUrls[0])
       ]);
       if (ytsData && ytsData.data && Array.isArray(ytsData.data.movies)) {
         for (const m of ytsData.data.movies) candidates.push(imdb.normalizeYtsMovie(m));
       }
-      if (cineData && Array.isArray(cineData.metas)) {
-        for (const m of cineData.metas.slice(0, 25)) candidates.push(imdb.normalizeCinemetaItem(m, 'series'));
+      if (cineMovieData && Array.isArray(cineMovieData.metas)) {
+        for (const m of cineMovieData.metas.slice(0, 30)) candidates.push(imdb.normalizeCinemetaItem(m, 'movie'));
+      }
+      if (cineSeriesData && Array.isArray(cineSeriesData.metas)) {
+        for (const m of cineSeriesData.metas.slice(0, 25)) candidates.push(imdb.normalizeCinemetaItem(m, 'series'));
       }
     });
 
     await Promise.all([...seedTasks, ...genreTasks]);
     if (seq !== forYouSeq) return forYouItems;
 
-    // 3. Also mix in curated masterpieces so recommendations are always rich
-    for (const colKey of ['oscar', 'world', 'miniseries']) {
+    // 3. Also mix in curated masterpieces so recommendations stay consistently high-caliber
+    for (const colKey of ['oscar', 'world', 'miniseries', 'classics']) {
       for (const it of (imdb.CURATED_COLLECTIONS[colKey] || [])) candidates.push(it);
     }
 
@@ -4573,7 +4584,7 @@
 
     if (els.forYouSubtitle && lastForYouProfile) {
       const activeSeedTitles = [];
-      for (const it of forYouItems) {
+      for (const it of forYouItems.slice(0, 8)) {
         if (it._fromSeed && it._fromSeed.title && !activeSeedTitles.includes(it._fromSeed.title)) {
           activeSeedTitles.push(it._fromSeed.title);
           if (activeSeedTitles.length >= 2) break;
@@ -6165,7 +6176,7 @@
   });
 
   // Init
-  const version = native && native.getAppVersion ? native.getAppVersion() : '5.7.0';
+  const version = native && native.getAppVersion ? native.getAppVersion() : '5.7.1';
   els.appVersion.textContent = 'Movie Finder v' + version;
   applyTheme(settings.theme);
   applyLanguage(settings.lang, true);

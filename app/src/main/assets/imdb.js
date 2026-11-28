@@ -890,9 +890,13 @@
       }
       seen.add(dedupeKey);
 
-      let score = (Number(raw.rating) || 0) * 0.45;
-      if (raw._fromSeed) {
-        score += raw._fromSeed.score >= 9 ? 6.5 : 5.0;
+      const rating = Number(raw.rating) || 0;
+      // Strict quality gate: never recommend sub-6.5 junk (7.0+ preferred below)
+      if (rating < 6.5) continue;
+
+      let score = (rating - 6.0) * 1.6;
+      if (raw._fromSeed && rating >= 7.2) {
+        score += raw._fromSeed.score >= 9 ? 1.2 : 0.8;
       }
       const matchedGenres = [];
       let genreSum = 0;
@@ -903,11 +907,15 @@
           if (gw > 0) matchedGenres.push(g);
         }
       }
-      score += Math.max(-3.5, Math.min(3.8, genreSum));
+      score += Math.max(-3.5, Math.min(3.2, genreSum));
       if (yr >= 1950) {
         const dec = Math.floor(yr / 10) * 10;
         const dw = Number(profile.decadeWeights[dec]) || 0;
-        if (dw > 0) score += dw * 0.9;
+        if (dw > 0) score += dw * 0.6;
+      }
+      const pop = Number(raw.popularity) || 0;
+      if (pop > 0) {
+        score += Math.min(0.6, Math.log10(pop + 1) * 0.12);
       }
 
       if (score < 1.0) continue;
@@ -918,8 +926,11 @@
       scored.push(copy);
     }
 
-    scored.sort((a, b) => (b._recScore - a._recScore) || ((b.rating || 0) - (a.rating || 0)));
-    return scored;
+    // Prefer 7.0+ IMDb titles whenever enough high-quality matches exist
+    const highQuality = scored.filter(x => (Number(x.rating) || 0) >= 7.0);
+    const pool = highQuality.length >= 12 ? highQuality : scored;
+    pool.sort((a, b) => (b._recScore - a._recScore) || ((b.rating || 0) - (a.rating || 0)));
+    return pool;
   }
 
   return {

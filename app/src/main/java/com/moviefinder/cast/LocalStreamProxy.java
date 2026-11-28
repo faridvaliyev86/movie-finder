@@ -122,6 +122,11 @@ public final class LocalStreamProxy {
     private volatile ServerSocket serverSocket;
     private volatile boolean running;
     private volatile int port;
+    private volatile long lastClientRequestAtMs = 0L;
+
+    public long getLastClientRequestAtMs() {
+        return lastClientRequestAtMs;
+    }
 
     private LocalStreamProxy() {}
 
@@ -269,6 +274,7 @@ public final class LocalStreamProxy {
 
     public synchronized void stop() {
         running = false;
+        lastClientRequestAtMs = 0L;
         sessions.clear();
         allowedSegmentUrls.clear();
         if (serverSocket != null) {
@@ -398,6 +404,7 @@ public final class LocalStreamProxy {
                 }
             }
 
+            lastClientRequestAtMs = System.currentTimeMillis();
             if (targetUrl.startsWith("file://")) {
                 serveLocalFile(method, targetUrl, cfg, reqHeaders, out);
             } else {

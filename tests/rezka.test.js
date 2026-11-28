@@ -588,4 +588,15 @@ test('v5.7.0 regressions: pre1950/classic Cinemeta URLs, guessLangCode unknown, 
   });
   assert.equal(res.continueChanged, false);
   assert.equal(cont[0].positionSec, 0);
+
+  // 5. scoreRecommendations rejects low-rated YTS seed junk (<6.5) and ranks 8.6 classics above 7.3 seed hits
+  const taste = imdb.buildTasteProfile({ tt00: { score: 10, title: 'Loved', genres: ['Thriller', 'Crime'] } }, {}, [], [], []);
+  const recOut = imdb.scoreRecommendations([
+    { imdbId: 'tt111', title: 'Arthur 2', year: 2009, rating: 5.3, genres: ['Animation', 'Family'], _fromSeed: { title: 'Loved', score: 10 } },
+    { imdbId: 'tt112', title: 'Gnomeo', year: 2011, rating: 5.9, genres: ['Animation', 'Comedy'], _fromSeed: { title: 'Loved', score: 10 } },
+    { imdbId: 'tt113', title: 'Decent Neighbor', year: 2018, rating: 7.3, genres: ['Thriller'], _fromSeed: { title: 'Loved', score: 10 } },
+    { imdbId: 'tt114', title: 'The Silence of the Lambs', year: 1991, rating: 8.6, genres: ['Thriller', 'Crime'] }
+  ], taste, new Set(), new Set());
+  assert.ok(!recOut.some(x => x.title === 'Arthur 2' || x.title === 'Gnomeo'), 'Low-rated junk must be filtered out');
+  assert.equal(recOut[0].title, 'The Silence of the Lambs');
 });

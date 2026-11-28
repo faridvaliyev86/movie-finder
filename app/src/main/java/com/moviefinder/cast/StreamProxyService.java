@@ -95,7 +95,16 @@ public final class StreamProxyService extends Service {
     private double currentVolume = 0.5;
     private boolean currentMuted = false;
     private boolean currentHasNext = false;
-    private long lastNotifUpdateMs = 0L;
+    private String lastMetaTitle = null;
+    private String lastMetaSub = null;
+    private long lastMetaDurMs = -1L;
+    private Bitmap lastMetaBitmap = null;
+    private boolean lastPbPlaying = false;
+    private boolean lastPbMuted = false;
+    private boolean lastPbHasNext = false;
+    private long lastPbPosMs = -1L;
+    private long lastPbUpdateAtMs = 0L;
+    private int lastVolSent = -1;
 
     public static void setRemoteActionHandler(RemoteActionHandler handler) {
         actionHandler = handler;
@@ -221,7 +230,7 @@ public final class StreamProxyService extends Service {
             maybeFetchPoster(intent.getStringExtra(EXTRA_POSTER));
         }
 
-        updateSessionMetadataAndState();
+        updateSessionMetadataAndState(true);
         try {
             startForeground(NOTIFICATION_ID, buildNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
         } catch (Exception e) {
@@ -242,14 +251,16 @@ public final class StreamProxyService extends Service {
     ) {
         mainHandler.post(() -> {
             if (activeService != this) return;
-            boolean importantChanged = !safeOr(title, "").equals(currentTitle)
+            String nextTitle = (title != null && !title.isEmpty()) ? title : currentTitle;
+            String nextDevice = safeOr(deviceName, "TV");
+            boolean importantChanged = !nextTitle.equals(currentTitle)
                 || playing != currentPlaying
                 || muted != currentMuted
                 || hasNext != currentHasNext
-                || !safeOr(deviceName, "TV").equals(currentDevice);
+                || !nextDevice.equals(currentDevice);
 
-            if (title != null && !title.isEmpty()) currentTitle = title;
-            currentDevice = safeOr(deviceName, "TV");
+            currentTitle = nextTitle;
+            currentDevice = nextDevice;
             currentPlaying = playing;
             currentPosMs = Math.max(0L, posMs);
             currentDurMs = Math.max(0L, durMs);
@@ -258,10 +269,8 @@ public final class StreamProxyService extends Service {
             currentHasNext = hasNext;
             maybeFetchPoster(posterUrl);
 
-            updateSessionMetadataAndState();
-            long now = System.currentTimeMillis();
-            if (importantChanged || now - lastNotifUpdateMs > 2500L) {
-                lastNotifUpdateMs = now;
+            updateSessionMetadataAndState(false);
+            if (importantChanged) {
                 NotificationManager nm = getSystemService(NotificationManager.class);
                 if (nm != null) {
                     nm.notify(NOTIFICATION_ID, buildNotification());
@@ -379,55 +388,90 @@ public final class StreamProxyService extends Service {
         mediaSession.setActive(true);
     }
 
-    private void updateSessionMetadataAndState() {
+    private void updateSessionMetadataAndState(boolean force) {
         if (mediaSession == null) return;
         String displayTitle = currentTitle.isEmpty() ? "Movie Finder" : currentTitle;
         String displaySub = "Movie Finder • " + currentDevice;
-        MediaMetadataCompat.Builder meta = new MediaMetadataCompat.Builder()
-            .putString(MediaMetadataCompat.METADATA_KEY_TITLE, displayTitle)
-            .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, displaySub)
-            .putString(MediaMetadataCompat.METADATA_KEY_DISPLAY_TITLE, displayTitle)
-            .putString(MediaMetadataCompat.METADATA_KEY_DISPLAY_SUBTITLE, displaySub)
-            .putLong(MediaMetadataCompat.METADATA_KEY_DURATION, currentDurMs);
-        if (currentPosterBitmap != null) {
-            meta.putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, currentPosterBitmap);
-            meta.putBitmap(MediaMetadataCompat.METADATA_KEY_ART, currentPosterBitmap);
-        }
-        mediaSession.setMetadata(meta.build());
 
-        // Android 13-15 / One UI maps the 5 lock-screen widget slots from PlaybackStateCompat:
-        // [Mute/Next] [-10s] [Play/Pause] [+10s] [Stop]
-        // Tapping the card title/artwork launches sessionActivity -> TV Remote tab cleanly without BAL blocks.
-        long actions = PlaybackStateCompat.ACTION_PLAY
-            | PlaybackStateCompat.ACTION_PAUSE
-            | PlaybackStateCompat.ACTION_PLAY_PAUSE
-            | PlaybackStateCompat.ACTION_STOP
-            | PlaybackStateCompat.ACTION_SEEK_TO
-            | PlaybackStateCompat.ACTION_SKIP_TO_PREVIOUS
-            | PlaybackStateCompat.ACTION_SKIP_TO_NEXT
-            | PlaybackStateCompat.ACTION_REWIND
-            | PlaybackStateCompat.ACTION_FAST_FORWARD;
-        int pbState = currentPlaying ? PlaybackStateCompat.STATE_PLAYING : PlaybackStateCompat.STATE_PAUSED;
-        PlaybackStateCompat.Builder stateBuilder = new PlaybackStateCompat.Builder()
-            .setActions(actions)
-            .setState(pbState, currentPosMs, currentPlaying ? 1.0f : 0.0f);
-        if (currentHasNext) {
-            stateBuilder.addCustomAction(new PlaybackStateCompat.CustomAction.Builder(
-                CUSTOM_NEXT_EP, "Next Episode", R.drawable.ic_media_next
-            ).build());
-        } else {
-            stateBuilder.addCustomAction(new PlaybackStateCompat.CustomAction.Builder(
-                CUSTOM_TOGGLE_MUTE,
-                currentMuted ? "Unmute" : "Mute",
-                currentMuted ? R.drawable.ic_media_mute : R.drawable.ic_media_volume
-            ).build());
+        boolean metaChanged = force
+            || !displayTitle.equals(lastMetaTitle)
+            || !displaySub.equals(lastMetaSub)
+            || currentDurMs != lastMetaDurMs
+            || currentPosterBitmap != lastMetaBitmap;
+        if (metaChanged) {
+            lastMetaTitle = displayTitle;
+            lastMetaSub = displaySub;
+            lastMetaDurMs = currentDurMs;
+            lastMetaBitmap = currentPosterBitmap;
+            MediaMetadataCompat.Builder meta = new MediaMetadataCompat.Builder()
+                .putString(MediaMetadataCompat.METADATA_KEY_TITLE, displayTitle)
+                .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, displaySub)
+                .putString(MediaMetadataCompat.METADATA_KEY_DISPLAY_TITLE, displayTitle)
+                .putString(MediaMetadataCompat.METADATA_KEY_DISPLAY_SUBTITLE, displaySub)
+                .putLong(MediaMetadataCompat.METADATA_KEY_DURATION, currentDurMs);
+            if (currentPosterBitmap != null) {
+                meta.putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, currentPosterBitmap);
+                meta.putBitmap(MediaMetadataCompat.METADATA_KEY_ART, currentPosterBitmap);
+            }
+            mediaSession.setMetadata(meta.build());
         }
-        stateBuilder.addCustomAction(new PlaybackStateCompat.CustomAction.Builder(
-            CUSTOM_STOP_CAST, "Stop", R.drawable.ic_media_stop
-        ).build());
-        mediaSession.setPlaybackState(stateBuilder.build());
+
+        long now = System.currentTimeMillis();
+        long expectedPos = lastPbPosMs >= 0L
+            ? (lastPbPosMs + (lastPbPlaying ? Math.max(0L, now - lastPbUpdateAtMs) : 0L))
+            : -1L;
+        boolean stateChanged = force
+            || lastPbPosMs < 0L
+            || currentPlaying != lastPbPlaying
+            || currentMuted != lastPbMuted
+            || currentHasNext != lastPbHasNext
+            || (now - lastPbUpdateAtMs) >= 15_000L
+            || Math.abs(currentPosMs - expectedPos) > 3_000L;
+        if (stateChanged) {
+            lastPbPlaying = currentPlaying;
+            lastPbMuted = currentMuted;
+            lastPbHasNext = currentHasNext;
+            lastPbPosMs = currentPosMs;
+            lastPbUpdateAtMs = now;
+            // Android 13-15 / One UI maps the 5 lock-screen widget slots from PlaybackStateCompat:
+            // [Mute/Next] [-10s] [Play/Pause] [+10s] [Stop]
+            // Tapping the card title/artwork launches sessionActivity -> TV Remote tab cleanly without BAL blocks.
+            long actions = PlaybackStateCompat.ACTION_PLAY
+                | PlaybackStateCompat.ACTION_PAUSE
+                | PlaybackStateCompat.ACTION_PLAY_PAUSE
+                | PlaybackStateCompat.ACTION_STOP
+                | PlaybackStateCompat.ACTION_SEEK_TO
+                | PlaybackStateCompat.ACTION_SKIP_TO_PREVIOUS
+                | PlaybackStateCompat.ACTION_SKIP_TO_NEXT
+                | PlaybackStateCompat.ACTION_REWIND
+                | PlaybackStateCompat.ACTION_FAST_FORWARD;
+            int pbState = currentPlaying ? PlaybackStateCompat.STATE_PLAYING : PlaybackStateCompat.STATE_PAUSED;
+            PlaybackStateCompat.Builder stateBuilder = new PlaybackStateCompat.Builder()
+                .setActions(actions)
+                .setState(pbState, currentPosMs, currentPlaying ? 1.0f : 0.0f);
+            if (currentHasNext) {
+                stateBuilder.addCustomAction(new PlaybackStateCompat.CustomAction.Builder(
+                    CUSTOM_NEXT_EP, "Next Episode", R.drawable.ic_media_next
+                ).build());
+            } else {
+                stateBuilder.addCustomAction(new PlaybackStateCompat.CustomAction.Builder(
+                    CUSTOM_TOGGLE_MUTE,
+                    currentMuted ? "Unmute" : "Mute",
+                    currentMuted ? R.drawable.ic_media_mute : R.drawable.ic_media_volume
+                ).build());
+            }
+            stateBuilder.addCustomAction(new PlaybackStateCompat.CustomAction.Builder(
+                CUSTOM_STOP_CAST, "Stop", R.drawable.ic_media_stop
+            ).build());
+            mediaSession.setPlaybackState(stateBuilder.build());
+        }
+
         if (volumeProvider != null) {
-            volumeProvider.setCurrentVolume((int) Math.round(currentVolume * 100.0));
+            int vol100 = (int) Math.round(currentVolume * 100.0);
+            if (force || vol100 != lastVolSent) {
+                lastVolSent = vol100;
+                volumeProvider.setCurrentVolume(vol100);
+            }
         }
     }
 
@@ -450,7 +494,7 @@ public final class StreamProxyService extends Service {
                         mainHandler.post(() -> {
                             if (activeService == this && clean.equals(currentPosterUrl)) {
                                 currentPosterBitmap = bmp;
-                                updateSessionMetadataAndState();
+                                updateSessionMetadataAndState(true);
                                 NotificationManager nm = getSystemService(NotificationManager.class);
                                 if (nm != null) nm.notify(NOTIFICATION_ID, buildNotification());
                             }
