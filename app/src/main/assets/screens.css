@@ -35,9 +35,13 @@
   min-width: 0;
 }
 
-.nf-logo-svg {
-  flex: 0 0 26px;
+.nf-logo-img {
+  width: 28px;
+  height: 28px;
+  flex: 0 0 28px;
+  border-radius: 6px;
   display: block;
+  object-fit: cover;
 }
 
 .nf-logo-m {

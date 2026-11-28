@@ -4052,7 +4052,7 @@
   });
 
   // Init
-  const version = native && native.getAppVersion ? native.getAppVersion() : '4.2.0';
+  const version = native && native.getAppVersion ? native.getAppVersion() : '4.2.1';
   els.appVersion.textContent = 'Movie Finder v' + version;
   applyTheme(settings.theme);
   applyLanguage(settings.lang, true);

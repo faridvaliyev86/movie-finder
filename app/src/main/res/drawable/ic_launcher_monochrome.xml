@@ -4,13 +4,11 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Single-tone Filmstrip M with punched sprocket perforations for Android themed icons -->
+    <!-- Compact safe-zone monochrome filmstrip M (38x36 centered at 54,54) -->
     <path
         android:fillColor="#FFFFFF"
         android:fillType="evenOdd"
-        android:pathData="M26,28 L39,28 L54,55 L69,28 L82,28 L82,80 L69,80 L69,48 L58,66 L50,66 L39,48 L39,80 L26,80 Z
-            M28,32h2.4v4h-2.4z M28,41h2.4v4h-2.4z M28,50h2.4v4h-2.4z M28,59h2.4v4h-2.4z M28,68h2.4v4h-2.4z
-            M77.6,32h2.4v4h-2.4z M77.6,41h2.4v4h-2.4z M77.6,50h2.4v4h-2.4z M77.6,59h2.4v4h-2.4z M77.6,68h2.4v4h-2.4z
-            M34.6,59h2.4v4h-2.4z M34.6,68h2.4v4h-2.4z
-            M71.0,59h2.4v4h-2.4z M71.0,68h2.4v4h-2.4z" />
+        android:pathData="M35,36 L44,36 L54,54 L64,36 L73,36 L73,72 L64,72 L64,50 L57,62 L51,62 L44,50 L44,72 L35,72 Z
+            M36.5,39h1.8v3h-1.8z M36.5,45.5h1.8v3h-1.8z M36.5,52h1.8v3h-1.8z M36.5,58.5h1.8v3h-1.8z M36.5,65h1.8v3h-1.8z
+            M69.7,39h1.8v3h-1.8z M69.7,45.5h1.8v3h-1.8z M69.7,52h1.8v3h-1.8z M69.7,58.5h1.8v3h-1.8z M69.7,65h1.8v3h-1.8z" />
 </vector>
