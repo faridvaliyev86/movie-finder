@@ -215,6 +215,7 @@ public final class MainActivity extends AppCompatActivity {
     private String currentSiteUrl = "";
     private String selectedStreamUrl = "";
     private boolean useProxyForCast = true;
+    private volatile double nextCastDurationSec = 0.0;
     private String pendingExtractReqId = null;
     private boolean extractAutoHid = false;
     private CastController.PendingCastRequest pendingUnifiedCast = null;
@@ -1604,7 +1605,7 @@ public final class MainActivity extends AppCompatActivity {
     private final class UiBridge {
         @JavascriptInterface
         public String getAppVersion() {
-            return "5.6.0";
+            return "5.6.1";
         }
 
         @JavascriptInterface
@@ -2167,17 +2168,24 @@ public final class MainActivity extends AppCompatActivity {
         }
 
         @JavascriptInterface
+        public void setNextCastDuration(double durationSec) {
+            nextCastDurationSec = Math.max(0.0, durationSec);
+        }
+
+        @JavascriptInterface
         public void castWithSubtitlesV2(
             String streamUrl, String mp4Url, String title, String subtitle, String posterUrl,
             String mimeType, String referer, String subtitlesJson, int activeSubtitleIndex,
             int subtitleOffsetMs, double resumeSec, boolean hasNext
         ) {
+            double durSec = nextCastDurationSec;
+            nextCastDurationSec = 0.0;
             String cookie = referer != null && !referer.isEmpty()
                 ? CookieManager.getInstance().getCookie(referer) : "";
             CastController.PendingCastRequest req = new CastController.PendingCastRequest(
                 streamUrl, mp4Url, title, subtitle, posterUrl, mimeType,
                 referer, DEFAULT_UA, cookie, subtitlesJson, activeSubtitleIndex,
-                subtitleOffsetMs, resumeSec, useProxyForCast, hasNext
+                subtitleOffsetMs, resumeSec, useProxyForCast, hasNext, durSec
             );
             dispatchCastRequest(req);
         }

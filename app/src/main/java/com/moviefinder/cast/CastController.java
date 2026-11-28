@@ -63,6 +63,7 @@ public final class CastController {
         public final double resumeSec;
         public final boolean useProxy;
         public final boolean hasNext;
+        public final double durationSec;
 
         public PendingCastRequest(
             String url, String title, String subtitle, String posterUrl,
@@ -70,7 +71,7 @@ public final class CastController {
             String subtitlesJson, int activeSubtitleIndex, double resumeSec, boolean useProxy
         ) {
             this(url, "", title, subtitle, posterUrl, contentType, referer, userAgent, cookie,
-                subtitlesJson, activeSubtitleIndex, 0, resumeSec, useProxy, false);
+                subtitlesJson, activeSubtitleIndex, 0, resumeSec, useProxy, false, 0.0);
         }
 
         public PendingCastRequest(
@@ -80,7 +81,7 @@ public final class CastController {
             double resumeSec, boolean useProxy, boolean hasNext
         ) {
             this(url, "", title, subtitle, posterUrl, contentType, referer, userAgent, cookie,
-                subtitlesJson, activeSubtitleIndex, subtitleOffsetMs, resumeSec, useProxy, hasNext);
+                subtitlesJson, activeSubtitleIndex, subtitleOffsetMs, resumeSec, useProxy, hasNext, 0.0);
         }
 
         public PendingCastRequest(
@@ -88,6 +89,16 @@ public final class CastController {
             String contentType, String referer, String userAgent, String cookie,
             String subtitlesJson, int activeSubtitleIndex, int subtitleOffsetMs,
             double resumeSec, boolean useProxy, boolean hasNext
+        ) {
+            this(url, mp4Url, title, subtitle, posterUrl, contentType, referer, userAgent, cookie,
+                subtitlesJson, activeSubtitleIndex, subtitleOffsetMs, resumeSec, useProxy, hasNext, 0.0);
+        }
+
+        public PendingCastRequest(
+            String url, String mp4Url, String title, String subtitle, String posterUrl,
+            String contentType, String referer, String userAgent, String cookie,
+            String subtitlesJson, int activeSubtitleIndex, int subtitleOffsetMs,
+            double resumeSec, boolean useProxy, boolean hasNext, double durationSec
         ) {
             this.url = url;
             this.mp4Url = mp4Url == null ? "" : mp4Url;
@@ -104,6 +115,7 @@ public final class CastController {
             this.resumeSec = resumeSec;
             this.useProxy = useProxy;
             this.hasNext = hasNext;
+            this.durationSec = Math.max(0.0, durationSec);
         }
     }
 

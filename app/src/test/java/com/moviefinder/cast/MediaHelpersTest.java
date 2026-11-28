@@ -41,10 +41,14 @@ public class MediaHelpersTest {
         assertTrue(didl.contains("DLNA.ORG_CI=0"));
         assertTrue(didl.contains("object.item.videoItem"));
 
-        String didlSrt = DlnaController.buildDidlLite("Movie", "http://192.168.1.5:8080/m.mp4", "video/mp4", "http://192.168.1.5:8080/sub.srt", 104857600L);
+        String didlSrt = DlnaController.buildDidlLite("Movie", "http://192.168.1.5:8080/m.mp4", "video/mp4", "http://192.168.1.5:8080/sub.srt", 104857600L, 7530L);
         assertTrue(didlSrt.contains("size=\"104857600\""));
+        assertTrue(didlSrt.contains("duration=\"02:05:30\""));
         assertTrue(didlSrt.contains("sec:type=\"srt\""));
         assertEquals(didlSrt.indexOf("<res "), didlSrt.lastIndexOf("<res "));
+        assertEquals("0:01:30", DlnaController.formatDlnaTimeShort(90L));
+        assertEquals(0.0, DlnaController.computeClampedSeekTarget(10.0, -30.0, 1000.0), 0.01);
+        assertEquals(999.0, DlnaController.computeClampedSeekTarget(990.0, 30.0, 1000.0), 0.01);
     }
 
     @Test

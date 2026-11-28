@@ -59,6 +59,7 @@ public final class LocalStreamProxy {
         public final int subtitleOffsetMs;
         public final String captionUrl;
         public final boolean serveSubtitleAsSrt;
+        public volatile long probedContentLength = -1L;
 
         public StreamConfig(String targetUrl, String referer, String userAgent, String cookie, String contentType) {
             this(targetUrl, referer, userAgent, cookie, contentType, 0, "", false);
@@ -88,8 +89,19 @@ public final class LocalStreamProxy {
 
     private static final int MAX_SESSIONS = 64;
     private static final String DLNA_CONTENT_FEATURES = "DLNA.ORG_OP=01;DLNA.ORG_CI=0;DLNA.ORG_FLAGS=01700000000000000000000000000000";
+    private static final long DNS_CACHE_TTL_MS = 60_000L;
     private static volatile LocalStreamProxy instance;
 
+    private static final class CachedDns {
+        final boolean allowed;
+        final long expiresAtMs;
+        CachedDns(boolean allowed, long expiresAtMs) {
+            this.allowed = allowed;
+            this.expiresAtMs = expiresAtMs;
+        }
+    }
+
+    private final Map<String, CachedDns> dnsGuardCache = new java.util.concurrent.ConcurrentHashMap<>();
     private final Map<String, java.util.Set<String>> allowedSegmentUrls = new java.util.concurrent.ConcurrentHashMap<>();
     private final Map<String, StreamConfig> sessions = Collections.synchronizedMap(
         new LinkedHashMap<String, StreamConfig>(32, 0.75f, true) {
@@ -305,6 +317,10 @@ public final class LocalStreamProxy {
     private void handleClient(Socket client) {
         try (Socket socket = client) {
             socket.setSoTimeout(READ_TIMEOUT_MS);
+            try {
+                socket.setTcpNoDelay(true);
+                socket.setSendBufferSize(256 * 1024);
+            } catch (Exception ignored) {}
             BufferedInputStream in = new BufferedInputStream(socket.getInputStream());
             OutputStream out = socket.getOutputStream();
 
@@ -512,7 +528,7 @@ public final class LocalStreamProxy {
         if (!"HEAD".equals(method) && contentLen > 0) {
             try (RandomAccessFile raf = new RandomAccessFile(file, "r")) {
                 raf.seek(start);
-                byte[] buf = new byte[64 * 1024];
+                byte[] buf = new byte[128 * 1024];
                 long remaining = contentLen;
                 while (remaining > 0) {
                     int read = raf.read(buf, 0, (int) Math.min(buf.length, remaining));
@@ -547,7 +563,9 @@ public final class LocalStreamProxy {
         if (cfg.targetUrl.startsWith("file://")) {
             try {
                 File f = new File(URI.create(cfg.targetUrl));
-                return (f.exists() && f.isFile() && isFileUnderRoot(f, allowedLocalRoot)) ? f.length() : -1L;
+                long len = (f.exists() && f.isFile() && isFileUnderRoot(f, allowedLocalRoot)) ? f.length() : -1L;
+                cfg.probedContentLength = len;
+                return len;
             } catch (Exception e) {
                 return -1L;
             }
@@ -556,16 +574,17 @@ public final class LocalStreamProxy {
         try {
             Map<String, String> rangeOnly = new HashMap<>();
             rangeOnly.put("range", "bytes=0-0");
-            conn = openWithRedirects(cfg.targetUrl, "GET", cfg, rangeOnly);
+            conn = openWithRedirects(cfg.targetUrl, "GET", cfg, rangeOnly, 2500, 3000);
             int code = conn.getResponseCode();
+            long len = -1L;
             if (code == 206) {
                 long total = parseTotalFromContentRange(conn.getHeaderField("Content-Range"));
-                return total > 0 ? total : conn.getContentLengthLong();
+                len = total > 0 ? total : conn.getContentLengthLong();
+            } else if (code >= 200 && code < 300) {
+                len = conn.getContentLengthLong();
             }
-            if (code >= 200 && code < 300) {
-                return conn.getContentLengthLong();
-            }
-            return -1L;
+            if (len > 0) cfg.probedContentLength = len;
+            return len;
         } catch (Exception e) {
             Log.w(TAG, "Probe failed for " + cfg.targetUrl + ": " + e.getMessage());
             return -1L;
@@ -582,7 +601,33 @@ public final class LocalStreamProxy {
         Map<String, String> clientHeaders,
         OutputStream out
     ) throws IOException {
-        HttpURLConnection conn = openWithRedirects(targetUrl, method, cfg, clientHeaders);
+        boolean fastHeadPossible = "HEAD".equals(method)
+            && cfg.probedContentLength > 0
+            && !cfg.serveSubtitleAsSrt
+            && targetUrl.equals(cfg.targetUrl)
+            && !isHlsPlaylist(targetUrl, cfg.contentType);
+        if (fastHeadPossible) {
+            String fastMime = !cfg.contentType.isEmpty() ? cfg.contentType : guessMimeType(targetUrl);
+            StringBuilder sb = new StringBuilder();
+            sb.append("HTTP/1.1 200 OK\r\n");
+            sb.append("Content-Type: ").append(sanitizeHeaderValue(fastMime)).append("\r\n");
+            sb.append("Content-Length: ").append(cfg.probedContentLength).append("\r\n");
+            sb.append("Accept-Ranges: bytes\r\n");
+            sb.append("transferMode.dlna.org: Streaming\r\n");
+            sb.append("contentFeatures.dlna.org: ").append(DLNA_CONTENT_FEATURES).append("\r\n");
+            if (!cfg.captionUrl.isEmpty()) {
+                sb.append("CaptionInfo.sec: ").append(sanitizeHeaderValue(cfg.captionUrl)).append("\r\n");
+            }
+            sb.append("Access-Control-Allow-Origin: *\r\n");
+            sb.append("Access-Control-Expose-Headers: Content-Length, Content-Range\r\n");
+            sb.append("Connection: close\r\n\r\n");
+            out.write(sb.toString().getBytes(StandardCharsets.US_ASCII));
+            out.flush();
+            Log.i(TAG, "HEAD FAST-CACHE -> HTTP 200 (" + fastMime + ", len=" + cfg.probedContentLength + ")");
+            return;
+        }
+
+        HttpURLConnection conn = openWithRedirects(targetUrl, method, cfg, clientHeaders, CONNECT_TIMEOUT_MS, READ_TIMEOUT_MS);
         try {
             int code = conn.getResponseCode();
             String msg = conn.getResponseMessage();
@@ -598,7 +643,7 @@ public final class LocalStreamProxy {
                 conn.disconnect();
                 Map<String, String> probeHeaders = new HashMap<>(clientHeaders);
                 probeHeaders.put("range", "bytes=0-0");
-                conn = openWithRedirects(targetUrl, "GET", cfg, probeHeaders);
+                conn = openWithRedirects(targetUrl, "GET", cfg, probeHeaders, CONNECT_TIMEOUT_MS, READ_TIMEOUT_MS);
                 int probeCode = conn.getResponseCode();
                 if (probeCode >= 200 && probeCode < 300) {
                     code = 200;
@@ -697,7 +742,7 @@ public final class LocalStreamProxy {
             if (!"HEAD".equals(method)) {
                 InputStream upstream = code >= 400 ? conn.getErrorStream() : conn.getInputStream();
                 if (upstream != null) {
-                    byte[] buffer = new byte[64 * 1024];
+                    byte[] buffer = new byte[128 * 1024];
                     int read;
                     while ((read = upstream.read(buffer)) != -1) {
                         out.write(buffer, 0, read);
@@ -715,7 +760,9 @@ public final class LocalStreamProxy {
         String startUrl,
         String method,
         StreamConfig cfg,
-        Map<String, String> clientHeaders
+        Map<String, String> clientHeaders,
+        int connectTimeoutMs,
+        int readTimeoutMs
     ) throws IOException {
         String current = startUrl;
         String initialHost = "";
@@ -729,23 +776,37 @@ public final class LocalStreamProxy {
             }
             URL reqUrl = new URL(current);
             String reqHost = reqUrl.getHost();
-            // DNS-level SSRF guard: reject hosts resolving to loopback/private/link-local IPs
-            try {
-                for (InetAddress addr : InetAddress.getAllByName(reqHost)) {
-                    if (isBlockedAddress(addr)) {
-                        throw new IOException("Blocked private/loopback address for host: " + reqHost);
-                    }
+            // DNS-level SSRF guard with 60s cache so rapid Range seeks avoid repeated DNS stalls
+            String hostKey = reqHost == null ? "" : reqHost.toLowerCase(Locale.ROOT);
+            long nowMs = System.currentTimeMillis();
+            CachedDns cached = dnsGuardCache.get(hostKey);
+            if (cached != null && nowMs < cached.expiresAtMs) {
+                if (!cached.allowed) {
+                    throw new IOException("Blocked private/loopback address for host: " + reqHost);
                 }
-            } catch (IOException ioe) {
-                throw ioe;
-            } catch (Exception ignored) {
+            } else {
+                boolean allowed = true;
+                try {
+                    for (InetAddress addr : InetAddress.getAllByName(reqHost)) {
+                        if (isBlockedAddress(addr)) {
+                            allowed = false;
+                            break;
+                        }
+                    }
+                    if (dnsGuardCache.size() > 128) dnsGuardCache.clear();
+                    dnsGuardCache.put(hostKey, new CachedDns(allowed, nowMs + DNS_CACHE_TTL_MS));
+                } catch (Exception ignored) {
+                }
+                if (!allowed) {
+                    throw new IOException("Blocked private/loopback address for host: " + reqHost);
+                }
             }
             HttpURLConnection conn = (HttpURLConnection) reqUrl.openConnection();
             try {
                 conn.setRequestMethod(method);
                 conn.setInstanceFollowRedirects(false);
-                conn.setConnectTimeout(CONNECT_TIMEOUT_MS);
-                conn.setReadTimeout(READ_TIMEOUT_MS);
+                conn.setConnectTimeout(connectTimeoutMs);
+                conn.setReadTimeout(readTimeoutMs);
                 conn.setRequestProperty("User-Agent", cfg.userAgent);
                 conn.setRequestProperty("Accept", "*/*");
                 if (!cfg.referer.isEmpty()) {

@@ -3779,6 +3779,9 @@
     });
 
     if (native && native.castWithSubtitlesV2) {
+      if (native.setNextCastDuration) {
+        native.setNextCastDuration(Number(chosen.durationSec) || 0);
+      }
       native.castWithSubtitlesV2(
         chosen.url, chosen.mp4Url || '', displayTitle, subtitleLine, currentMovie.posterUrl || '',
         chosen.mimeType, currentMovie.url,
@@ -5688,7 +5691,7 @@
   });
 
   // Init
-  const version = native && native.getAppVersion ? native.getAppVersion() : '5.6.0';
+  const version = native && native.getAppVersion ? native.getAppVersion() : '5.6.1';
   els.appVersion.textContent = 'Movie Finder v' + version;
   applyTheme(settings.theme);
   applyLanguage(settings.lang, true);
