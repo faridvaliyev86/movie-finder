@@ -4725,7 +4725,7 @@
   });
 
   // Init
-  const version = native && native.getAppVersion ? native.getAppVersion() : '5.0.0';
+  const version = native && native.getAppVersion ? native.getAppVersion() : '5.0.1';
   els.appVersion.textContent = 'Movie Finder v' + version;
   applyTheme(settings.theme);
   applyLanguage(settings.lang, true);

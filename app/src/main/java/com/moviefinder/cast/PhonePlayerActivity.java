@@ -6,12 +6,14 @@ import android.app.PictureInPictureParams;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.ActivityInfo;
 import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.Rect;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.hardware.SensorManager;
 import android.media.AudioManager;
 import android.net.Uri;
 import android.os.Build;
@@ -24,6 +26,7 @@ import android.util.TypedValue;
 import android.view.GestureDetector;
 import android.view.Gravity;
 import android.view.MotionEvent;
+import android.view.OrientationEventListener;
 import android.view.ScaleGestureDetector;
 import android.view.View;
 import android.view.WindowInsets;
@@ -216,8 +219,16 @@ public final class PhonePlayerActivity extends AppCompatActivity {
     private TextView speedBtn;
     private TextView zoomBtn;
     private TextView sleepBtn;
+    private TextView rotateBtn;
     private TextView unlockBtn;
     private TextView gestureHud;
+
+    // YouTube-style seamless sensor + manual orientation state
+    private OrientationEventListener orientationListener;
+    private boolean manualOrientationLock = false;
+    private int manualTargetBand = -1; // 0=portrait, 1=landscape
+    private int currentOrientationBand = 0; // 0=portrait, 1=landscape, 2=reverse-landscape
+    private long lastSensorRotateMs = 0L;
     private LinearLayout nextUpBanner;
     private TextView nextUpLabel;
 
@@ -378,6 +389,8 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         setContentView(root);
         applySubtitleAppearance();
         enterImmersiveMode();
+        setupOrientationSensor();
+        updateRotateButtonLabel();
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override
             public void handleOnBackPressed() {
@@ -727,6 +740,13 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         durationText.setTextColor(Color.parseColor("#B3B3B3"));
         durationText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         scrubRow.addView(durationText);
+
+        rotateBtn = makePillButton("⛶", false, v -> toggleOrientationManual());
+        LinearLayout.LayoutParams rotLp = new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        );
+        rotLp.leftMargin = dp(10);
+        scrubRow.addView(rotateBtn, rotLp);
 
         bottomBar.addView(scrubRow);
 
@@ -1810,9 +1830,113 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         finish();
     }
 
+    private boolean isCurrentlyLandscape() {
+        return getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE;
+    }
+
+    private void updateRotateButtonLabel() {
+        if (rotateBtn != null) {
+            rotateBtn.setText(isCurrentlyLandscape() ? "⟳" : "⛶");
+        }
+    }
+
+    private void setupOrientationSensor() {
+        currentOrientationBand = isCurrentlyLandscape() ? 1 : 0;
+        orientationListener = new OrientationEventListener(this, SensorManager.SENSOR_DELAY_NORMAL) {
+            @Override
+            public void onOrientationChanged(int orientation) {
+                if (orientation == OrientationEventListener.ORIENTATION_UNKNOWN) return;
+                if (inPipMode || screenLocked) return;
+
+                int physicalBand = -1;
+                if (orientation >= 330 || orientation <= 30) {
+                    physicalBand = 0; // Portrait
+                } else if (orientation >= 240 && orientation <= 300) {
+                    physicalBand = 1; // Landscape
+                } else if (orientation >= 60 && orientation <= 120) {
+                    physicalBand = 2; // Reverse landscape
+                }
+                if (physicalBand < 0) return;
+
+                // Keep manual Rotate override until the phone physically turns to match it (YouTube behavior)
+                if (manualOrientationLock) {
+                    boolean matched = (manualTargetBand == 0 && physicalBand == 0)
+                        || (manualTargetBand == 1 && (physicalBand == 1 || physicalBand == 2));
+                    if (matched) {
+                        manualOrientationLock = false;
+                        manualTargetBand = -1;
+                        currentOrientationBand = physicalBand;
+                        if (physicalBand == 1) {
+                            setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
+                        } else if (physicalBand == 2) {
+                            setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE);
+                        }
+                    }
+                    return;
+                }
+
+                if (physicalBand == currentOrientationBand) return;
+                long now = System.currentTimeMillis();
+                if (now - lastSensorRotateMs < 450L) return;
+                lastSensorRotateMs = now;
+                currentOrientationBand = physicalBand;
+
+                if (physicalBand == 0) {
+                    setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
+                } else if (physicalBand == 1) {
+                    setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
+                } else {
+                    setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE);
+                }
+                updateRotateButtonLabel();
+            }
+        };
+    }
+
+    private void toggleOrientationManual() {
+        lastSensorRotateMs = System.currentTimeMillis();
+        manualOrientationLock = true;
+        if (isCurrentlyLandscape()) {
+            manualTargetBand = 0;
+            currentOrientationBand = 0;
+            setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
+            showHud(tr("Portrait", "Портрет"));
+        } else {
+            manualTargetBand = 1;
+            currentOrientationBand = 1;
+            setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+            showHud(tr("Landscape", "Альбомный"));
+        }
+        updateRotateButtonLabel();
+        scheduleHideControls();
+    }
+
+    @Override
+    public void onConfigurationChanged(@NonNull Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        if (!inPipMode) {
+            enterImmersiveMode();
+        }
+        updateRotateButtonLabel();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (!inPipMode) {
+            enterImmersiveMode();
+        }
+        if (orientationListener != null && orientationListener.canDetectOrientation()) {
+            orientationListener.enable();
+        }
+    }
+
     @Override
     protected void onPause() {
         super.onPause();
+        if (orientationListener != null) {
+            orientationListener.disable();
+        }
         saveCurrentProgress(completedSent);
         if (!inPipMode && player != null && player.isPlaying()) {
             player.pause();
@@ -1830,6 +1954,10 @@ public final class PhonePlayerActivity extends AppCompatActivity {
     @Override
     protected void onDestroy() {
         if (activeInstance == this) activeInstance = null;
+        if (orientationListener != null) {
+            orientationListener.disable();
+            orientationListener = null;
+        }
         handler.removeCallbacks(tickTask);
         handler.removeCallbacks(hideControlsTask);
         handler.removeCallbacks(hideUnlockTask);
