@@ -34,7 +34,12 @@ import android.widget.ProgressBar;
 import android.widget.TextView;
 
 import androidx.activity.OnBackPressedCallback;
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -55,7 +60,6 @@ import java.util.concurrent.Executors;
 
 public final class MainActivity extends AppCompatActivity {
     private static final int REQUEST_NOTIFICATIONS = 4202;
-    private static final int REQUEST_PHONE_PLAYER = 4203;
     private static final String DEFAULT_UA =
         "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
 
@@ -155,6 +159,8 @@ public final class MainActivity extends AppCompatActivity {
 
     private CastController castController;
     private DlnaController dlnaController;
+    private OfflineDownloadManager downloadManager;
+    private ActivityResultLauncher<Intent> phonePlayerLauncher;
     private WebView uiWebView;
     private WebView siteWebView;
     private LinearLayout siteContainer;
@@ -184,15 +190,16 @@ public final class MainActivity extends AppCompatActivity {
 
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(Color.parseColor("#0A1220"));
-        root.setOnApplyWindowInsetsListener((view, insets) -> {
-            view.setPadding(
-                insets.getSystemWindowInsetLeft(),
-                insets.getSystemWindowInsetTop(),
-                insets.getSystemWindowInsetRight(),
-                insets.getSystemWindowInsetBottom()
-            );
-            return insets;
+        ViewCompat.setOnApplyWindowInsetsListener(root, (view, windowInsets) -> {
+            Insets bars = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars());
+            view.setPadding(bars.left, bars.top, bars.right, bars.bottom);
+            return windowInsets;
         });
+
+        phonePlayerLauncher = registerForActivityResult(
+            new ActivityResultContracts.StartActivityForResult(),
+            result -> handlePhonePlayerResult(result.getData())
+        );
 
         uiWebView = createUiWebView();
         root.addView(uiWebView, new FrameLayout.LayoutParams(
@@ -239,6 +246,8 @@ public final class MainActivity extends AppCompatActivity {
 
         castController = new CastController(this, castStateListener);
         dlnaController = new DlnaController(this, dlnaStateListener);
+        downloadManager = OfflineDownloadManager.getInstance(this);
+        downloadManager.setListener(this::emitDownloadsToUi);
 
         StreamProxyService.setRemoteActionHandler(new StreamProxyService.RemoteActionHandler() {
             @Override
@@ -328,6 +337,7 @@ public final class MainActivity extends AppCompatActivity {
     @Override
     protected void onDestroy() {
         StreamProxyService.setRemoteActionHandler(null);
+        if (downloadManager != null) downloadManager.setListener(null);
         if (castController != null) castController.onDestroy();
         if (dlnaController != null) dlnaController.onDestroy();
         workers.shutdownNow();
@@ -353,39 +363,36 @@ public final class MainActivity extends AppCompatActivity {
         return super.dispatchKeyEvent(event);
     }
 
-    @Override
-    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
-        super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode == REQUEST_PHONE_PLAYER && data != null) {
-            String action = data.getStringExtra(PhonePlayerActivity.RESULT_ACTION);
-            double posSec = data.getDoubleExtra(PhonePlayerActivity.RESULT_POSITION_SEC, 0.0);
-            double durSec = data.getDoubleExtra(PhonePlayerActivity.RESULT_DURATION_SEC, 0.0);
-            String mediaKey = data.getStringExtra(PhonePlayerActivity.RESULT_MEDIA_KEY);
-            int qIdx = data.getIntExtra(PhonePlayerActivity.RESULT_QUALITY_INDEX, 0);
-            String trId = data.getStringExtra(PhonePlayerActivity.RESULT_TRANSLATOR_ID);
-            int subIdx = data.getIntExtra(PhonePlayerActivity.RESULT_SUBTITLE_INDEX, -1);
-            int subOffsetMs = data.getIntExtra(PhonePlayerActivity.RESULT_SUBTITLE_OFFSET_MS, 0);
-            String addedSubJson = data.getStringExtra(PhonePlayerActivity.RESULT_ADDED_SUB_JSON);
-            boolean completed = data.getBooleanExtra(PhonePlayerActivity.RESULT_COMPLETED, false);
-            if (action != null && uiWebView != null) {
-                try {
-                    JSONObject payload = new JSONObject();
-                    payload.put("positionSec", posSec);
-                    payload.put("durationSec", durSec);
-                    payload.put("mediaKey", mediaKey == null ? "" : mediaKey);
-                    payload.put("index", qIdx);
-                    payload.put("translatorId", trId == null ? "" : trId);
-                    payload.put("subtitleIndex", subIdx);
-                    payload.put("subtitleOffsetMs", subOffsetMs);
-                    payload.put("addedSubJson", addedSubJson == null ? "" : addedSubJson);
-                    payload.put("completed", completed);
-                    uiWebView.evaluateJavascript(
-                        "window.__phonePlayerAction && window.__phonePlayerAction("
-                            + JSONObject.quote(action) + "," + JSONObject.quote(payload.toString()) + ")",
-                        null
-                    );
-                } catch (Exception ignored) {
-                }
+    private void handlePhonePlayerResult(Intent data) {
+        if (data == null) return;
+        String action = data.getStringExtra(PhonePlayerActivity.RESULT_ACTION);
+        double posSec = data.getDoubleExtra(PhonePlayerActivity.RESULT_POSITION_SEC, 0.0);
+        double durSec = data.getDoubleExtra(PhonePlayerActivity.RESULT_DURATION_SEC, 0.0);
+        String mediaKey = data.getStringExtra(PhonePlayerActivity.RESULT_MEDIA_KEY);
+        int qIdx = data.getIntExtra(PhonePlayerActivity.RESULT_QUALITY_INDEX, 0);
+        String trId = data.getStringExtra(PhonePlayerActivity.RESULT_TRANSLATOR_ID);
+        int subIdx = data.getIntExtra(PhonePlayerActivity.RESULT_SUBTITLE_INDEX, -1);
+        int subOffsetMs = data.getIntExtra(PhonePlayerActivity.RESULT_SUBTITLE_OFFSET_MS, 0);
+        String addedSubJson = data.getStringExtra(PhonePlayerActivity.RESULT_ADDED_SUB_JSON);
+        boolean completed = data.getBooleanExtra(PhonePlayerActivity.RESULT_COMPLETED, false);
+        if (action != null && uiWebView != null) {
+            try {
+                JSONObject payload = new JSONObject();
+                payload.put("positionSec", posSec);
+                payload.put("durationSec", durSec);
+                payload.put("mediaKey", mediaKey == null ? "" : mediaKey);
+                payload.put("index", qIdx);
+                payload.put("translatorId", trId == null ? "" : trId);
+                payload.put("subtitleIndex", subIdx);
+                payload.put("subtitleOffsetMs", subOffsetMs);
+                payload.put("addedSubJson", addedSubJson == null ? "" : addedSubJson);
+                payload.put("completed", completed);
+                uiWebView.evaluateJavascript(
+                    "window.__phonePlayerAction && window.__phonePlayerAction("
+                        + JSONObject.quote(action) + "," + JSONObject.quote(payload.toString()) + ")",
+                    null
+                );
+            } catch (Exception ignored) {
             }
         }
     }
@@ -931,10 +938,22 @@ public final class MainActivity extends AppCompatActivity {
                     state.optDouble("volume", 0.5),
                     state.optBoolean("hasNext", false)
                 );
+            } else if (StreamProxyService.isRunning() && (!connected || "IDLE".equals(pState))) {
+                StreamProxyService.stop(this);
             }
             if (uiWebView != null) {
                 uiWebView.evaluateJavascript(
                     "window.__onCastState && window.__onCastState(" + state.toString() + ")", null
+                );
+            }
+        });
+    }
+
+    private void emitDownloadsToUi(JSONArray list) {
+        runOnUiThread(() -> {
+            if (uiWebView != null) {
+                uiWebView.evaluateJavascript(
+                    "window.__onDownloadsUpdate && window.__onDownloadsUpdate(" + list.toString() + ")", null
                 );
             }
         });
@@ -1079,11 +1098,11 @@ public final class MainActivity extends AppCompatActivity {
         pauseSiteVideos();
         String title = currentSiteTitle.isEmpty() ? cleanPageTitle(siteWebView.getTitle()) : currentSiteTitle;
         String cookie = CookieManager.getInstance().getCookie(currentSiteUrl);
-        launchPhonePlayer(active.url, title, currentSiteUrl, cookie, 0, "[]", 0, "[]", "", "[]", -1, 0, false, false, currentSiteUrl, "", false, "", "", false);
+        launchPhonePlayer(active.url, "", title, currentSiteUrl, cookie, 0, "[]", 0, "[]", "", "[]", -1, 0, false, false, currentSiteUrl, "", false, "", "", false);
     }
 
     private void launchPhonePlayer(
-        String url, String title, String referer, String cookie, int resumeMs,
+        String url, String fallbackUrl, String title, String referer, String cookie, int resumeMs,
         String qualitiesJson, int qualityIndex,
         String translatorsJson, String translatorId,
         String subtitlesJson, int subtitleIndex, int subtitleOffsetMs,
@@ -1092,6 +1111,7 @@ public final class MainActivity extends AppCompatActivity {
     ) {
         Intent intent = new Intent(this, PhonePlayerActivity.class);
         intent.putExtra(PhonePlayerActivity.EXTRA_URL, url);
+        intent.putExtra(PhonePlayerActivity.EXTRA_FALLBACK_URL, fallbackUrl == null ? "" : fallbackUrl);
         intent.putExtra(PhonePlayerActivity.EXTRA_TITLE, title);
         intent.putExtra(PhonePlayerActivity.EXTRA_REFERER, referer);
         intent.putExtra(PhonePlayerActivity.EXTRA_USER_AGENT, DEFAULT_UA);
@@ -1112,7 +1132,7 @@ public final class MainActivity extends AppCompatActivity {
         intent.putExtra(PhonePlayerActivity.EXTRA_SEASON, season == null ? "" : season);
         intent.putExtra(PhonePlayerActivity.EXTRA_EPISODE, episode == null ? "" : episode);
         intent.putExtra(PhonePlayerActivity.EXTRA_AUTO_NEXT, autoNext);
-        startActivityForResult(intent, REQUEST_PHONE_PLAYER);
+        phonePlayerLauncher.launch(intent);
     }
 
     private static String cleanPageTitle(String raw) {
@@ -1148,7 +1168,121 @@ public final class MainActivity extends AppCompatActivity {
     private final class UiBridge {
         @JavascriptInterface
         public String getAppVersion() {
-            return "3.0.0";
+            return "3.1.0";
+        }
+
+        @JavascriptInterface
+        public String getDownloads() {
+            return downloadManager != null ? downloadManager.getAllJson().toString() : "[]";
+        }
+
+        @JavascriptInterface
+        public String startDownload(
+            String title, String quality, String mediaKey, String imdbId, String pageUrl,
+            String downloadUrl, String referer, String posterUrl, String subtitleLabel, String subtitleUrl
+        ) {
+            if (downloadManager == null || downloadUrl == null || downloadUrl.isEmpty()) return "";
+            String cookie = referer != null && !referer.isEmpty()
+                ? CookieManager.getInstance().getCookie(referer) : "";
+            return downloadManager.startDownload(
+                title, quality, mediaKey, imdbId, pageUrl, downloadUrl,
+                referer, DEFAULT_UA, cookie, posterUrl, subtitleLabel, subtitleUrl
+            );
+        }
+
+        @JavascriptInterface
+        public void pauseDownload(String id) {
+            if (downloadManager != null) downloadManager.pauseDownload(id);
+        }
+
+        @JavascriptInterface
+        public void resumeDownload(String id) {
+            if (downloadManager != null) downloadManager.resumeDownload(id);
+        }
+
+        @JavascriptInterface
+        public void deleteDownload(String id) {
+            if (downloadManager != null) downloadManager.deleteDownload(id);
+        }
+
+        @JavascriptInterface
+        public void playOfflineDownload(String id) {
+            if (downloadManager == null) return;
+            OfflineDownloadManager.DownloadItem item = downloadManager.getItem(id);
+            if (item == null) return;
+            java.io.File vf = new java.io.File(item.videoPath);
+            if (!vf.exists()) {
+                emitEventToUi("error", "Downloaded file missing on disk.");
+                return;
+            }
+            String videoUri = vf.toURI().toString();
+            String subsJson = "[]";
+            int subIdx = -1;
+            if (item.subtitlePath != null && !item.subtitlePath.isEmpty()) {
+                java.io.File sf = new java.io.File(item.subtitlePath);
+                if (sf.exists()) {
+                    try {
+                        JSONArray arr = new JSONArray();
+                        JSONObject o = new JSONObject();
+                        o.put("label", item.subtitleLabel.isEmpty() ? "Offline Subtitles" : item.subtitleLabel);
+                        o.put("url", sf.toURI().toString());
+                        o.put("lang", "en");
+                        arr.put(o);
+                        subsJson = arr.toString();
+                        subIdx = 0;
+                    } catch (Exception ignored) {
+                    }
+                }
+            }
+            String mKey = item.mediaKey.isEmpty() ? ("offline:" + item.id) : item.mediaKey;
+            long savedSec = getSharedPreferences(PhonePlayerActivity.PREFS_PROGRESS, MODE_PRIVATE)
+                .getLong("pos_" + mKey, 0L);
+            final String finalSubsJson = subsJson;
+            final int finalSubIdx = subIdx;
+            runOnUiThread(() -> launchPhonePlayer(
+                videoUri, "", item.title, "", "", (int) (savedSec * 1000L),
+                "[]", 0, "[]", "", finalSubsJson, finalSubIdx, 0,
+                false, false, mKey, item.imdbId, false, "", "", false
+            ));
+        }
+
+        @JavascriptInterface
+        public void castOfflineDownload(String id) {
+            if (downloadManager == null) return;
+            OfflineDownloadManager.DownloadItem item = downloadManager.getItem(id);
+            if (item == null) return;
+            java.io.File vf = new java.io.File(item.videoPath);
+            if (!vf.exists()) {
+                emitEventToUi("error", "Downloaded file missing on disk.");
+                return;
+            }
+            String videoUri = vf.toURI().toString();
+            String subsJson = "[]";
+            int subIdx = -1;
+            if (item.subtitlePath != null && !item.subtitlePath.isEmpty()) {
+                java.io.File sf = new java.io.File(item.subtitlePath);
+                if (sf.exists()) {
+                    try {
+                        JSONArray arr = new JSONArray();
+                        JSONObject o = new JSONObject();
+                        o.put("label", item.subtitleLabel.isEmpty() ? "Offline Subtitles" : item.subtitleLabel);
+                        o.put("url", sf.toURI().toString());
+                        o.put("lang", "en");
+                        arr.put(o);
+                        subsJson = arr.toString();
+                        subIdx = 0;
+                    } catch (Exception ignored) {
+                    }
+                }
+            }
+            String mKey = item.mediaKey.isEmpty() ? ("offline:" + item.id) : item.mediaKey;
+            long savedSec = getSharedPreferences(PhonePlayerActivity.PREFS_PROGRESS, MODE_PRIVATE)
+                .getLong("pos_" + mKey, 0L);
+            CastController.PendingCastRequest req = new CastController.PendingCastRequest(
+                videoUri, item.title, "Offline · " + item.quality, item.posterUrl,
+                item.mimeType, "", DEFAULT_UA, "", subsJson, subIdx, 0, savedSec, true, false
+            );
+            dispatchCastRequest(req);
         }
 
         @JavascriptInterface
@@ -1309,14 +1443,14 @@ public final class MainActivity extends AppCompatActivity {
             String subtitlesJson, int subtitleIndex,
             boolean hasPrev, boolean hasNext, String mediaKey
         ) {
-            playOnPhoneV3(streamUrl, title, referer, resumeSec, qualitiesJson, qualityIndex,
+            playOnPhoneV3(streamUrl, "", title, referer, resumeSec, qualitiesJson, qualityIndex,
                 translatorsJson, translatorId, subtitlesJson, subtitleIndex, 0,
                 hasPrev, hasNext, mediaKey, "", false, "", "", true);
         }
 
         @JavascriptInterface
         public void playOnPhoneV3(
-            String streamUrl, String title, String referer, double resumeSec,
+            String streamUrl, String fallbackUrl, String title, String referer, double resumeSec,
             String qualitiesJson, int qualityIndex,
             String translatorsJson, String translatorId,
             String subtitlesJson, int subtitleIndex, int subtitleOffsetMs,
@@ -1326,7 +1460,7 @@ public final class MainActivity extends AppCompatActivity {
             String cookie = referer != null && !referer.isEmpty()
                 ? CookieManager.getInstance().getCookie(referer) : "";
             runOnUiThread(() -> launchPhonePlayer(
-                streamUrl, title, referer, cookie, (int) (resumeSec * 1000.0),
+                streamUrl, fallbackUrl, title, referer, cookie, (int) (resumeSec * 1000.0),
                 qualitiesJson, qualityIndex, translatorsJson, translatorId,
                 subtitlesJson, subtitleIndex, subtitleOffsetMs,
                 hasPrev, hasNext, mediaKey, imdbId, isSeries, season, episode, autoNext
@@ -1402,7 +1536,7 @@ public final class MainActivity extends AppCompatActivity {
                     conn.setReadTimeout(20_000);
                     conn.setInstanceFollowRedirects(true);
                     if (url.contains("wikidata.org")) {
-                        conn.setRequestProperty("User-Agent", "MovieFinder/3.0.0 (Android; personal app)");
+                        conn.setRequestProperty("User-Agent", "MovieFinder/3.1.0 (Android; personal app)");
                         conn.setRequestProperty("Accept", "application/sparql-results+json,application/json");
                     } else if (url.contains(".json") || url.contains("/api/")) {
                         conn.setRequestProperty("User-Agent", DEFAULT_UA);

@@ -87,6 +87,10 @@ public final class StreamProxyService extends Service {
         actionHandler = handler;
     }
 
+    public static boolean isRunning() {
+        return activeService != null;
+    }
+
     public static void start(Context context, String title) {
         Intent intent = new Intent(context, StreamProxyService.class);
         intent.setAction(ACTION_START);

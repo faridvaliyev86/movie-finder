@@ -1,0 +1,118 @@
+package com.moviefinder.cast;
+
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.app.Service;
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.ServiceInfo;
+import android.os.IBinder;
+
+import androidx.annotation.Nullable;
+import androidx.core.app.NotificationCompat;
+
+/**
+ * Foreground dataSync service that keeps offline movie downloads running cleanly in the background.
+ */
+public final class DownloadService extends Service {
+    private static final String ACTION_START = "com.moviefinder.cast.DL_START";
+    private static final String ACTION_STOP = "com.moviefinder.cast.DL_STOP";
+    private static final String EXTRA_TITLE = "title";
+    private static final String EXTRA_PCT = "pct";
+    private static final String CHANNEL_ID = "movie_finder_downloads";
+    private static final int NOTIFICATION_ID = 4205;
+
+    private static volatile DownloadService active;
+
+    public static void start(Context context, String title, int pct) {
+        Intent i = new Intent(context, DownloadService.class);
+        i.setAction(ACTION_START);
+        i.putExtra(EXTRA_TITLE, title == null ? "Movie" : title);
+        i.putExtra(EXTRA_PCT, pct);
+        try {
+            context.startForegroundService(i);
+        } catch (Exception ignored) {
+        }
+    }
+
+    public static void updateProgress(Context context, String title, int pct) {
+        DownloadService svc = active;
+        if (svc == null) return;
+        NotificationManager nm = context.getSystemService(NotificationManager.class);
+        if (nm != null) {
+            nm.notify(NOTIFICATION_ID, svc.buildNotification(title, pct));
+        }
+    }
+
+    public static void stop(Context context) {
+        Intent i = new Intent(context, DownloadService.class);
+        i.setAction(ACTION_STOP);
+        context.stopService(i);
+    }
+
+    @Override
+    public void onCreate() {
+        super.onCreate();
+        active = this;
+        ensureChannel();
+    }
+
+    @Override
+    public int onStartCommand(Intent intent, int flags, int startId) {
+        String action = intent != null ? intent.getAction() : ACTION_START;
+        if (ACTION_STOP.equals(action)) {
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+        String title = intent != null ? intent.getStringExtra(EXTRA_TITLE) : "Movie";
+        int pct = intent != null ? intent.getIntExtra(EXTRA_PCT, 0) : 0;
+        startForeground(NOTIFICATION_ID, buildNotification(title, pct), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
+        return START_NOT_STICKY;
+    }
+
+    @Override
+    public void onDestroy() {
+        active = null;
+        super.onDestroy();
+    }
+
+    @Nullable
+    @Override
+    public IBinder onBind(Intent intent) {
+        return null;
+    }
+
+    private void ensureChannel() {
+        NotificationChannel ch = new NotificationChannel(
+            CHANNEL_ID,
+            "Offline Downloads",
+            NotificationManager.IMPORTANCE_LOW
+        );
+        ch.setDescription("Progress for offline movie and episode downloads.");
+        NotificationManager nm = getSystemService(NotificationManager.class);
+        if (nm != null) nm.createNotificationChannel(ch);
+    }
+
+    private Notification buildNotification(String title, int pct) {
+        Intent open = new Intent(this, MainActivity.class);
+        open.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        PendingIntent pi = PendingIntent.getActivity(
+            this, 10, open, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+        );
+        NotificationCompat.Builder b = new NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.stat_sys_download)
+            .setContentTitle("Downloading " + (title == null ? "Movie" : title))
+            .setContentText(pct > 0 ? (pct + "% complete") : "Starting download...")
+            .setContentIntent(pi)
+            .setOngoing(true)
+            .setSilent(true);
+        if (pct > 0 && pct <= 100) {
+            b.setProgress(100, pct, false);
+        } else {
+            b.setProgress(0, 0, true);
+        }
+        return b.build();
+    }
+}

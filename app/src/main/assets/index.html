@@ -130,6 +130,7 @@
           <div id="detailControls" class="detail-controls" hidden>
             <div class="detail-actions">
               <button id="detailPlayBtn" class="primary-cta" type="button">▶ Play</button>
+              <button id="detailDownloadBtn" class="dl-cta" type="button" title="Download for offline viewing">⬇ Save Offline</button>
             </div>
 
             <div class="quality-block">
@@ -172,6 +173,15 @@
           <button id="movieOpenWebBtn" class="link-btn detail-web-link" type="button">Open on website ↗</button>
         </div>
       </div>
+    </section>
+
+    <!-- OFFLINE DOWNLOADS VIEW -->
+    <section id="viewDownloads" class="view" hidden>
+      <div class="section-heading">
+        <h2>Offline Downloads</h2>
+        <span id="downloadsSummary">0 saved</span>
+      </div>
+      <div id="downloadsList" class="downloads-list"></div>
     </section>
 
     <!-- REMOTE / PLAYBACK VIEW -->
@@ -294,6 +304,13 @@
     <button id="tabFind" class="nav-item" type="button" aria-selected="true">
       <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
       <span>Find</span>
+    </button>
+    <button id="tabDownloads" class="nav-item" type="button" aria-selected="false">
+      <span class="nav-icon-wrap">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+        <span id="downloadsActiveDot" class="live-dot nav-dot" hidden></span>
+      </span>
+      <span>Downloads</span>
     </button>
     <button id="tabRemote" class="nav-item" type="button" aria-selected="false">
       <span class="nav-icon-wrap">

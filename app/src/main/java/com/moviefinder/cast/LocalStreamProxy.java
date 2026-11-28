@@ -5,9 +5,12 @@ import android.util.Log;
 
 import java.io.BufferedInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.io.RandomAccessFile;
 import java.net.HttpURLConnection;
 import java.net.Inet4Address;
 import java.net.InetAddress;
@@ -223,15 +226,128 @@ public final class LocalStreamProxy {
             }
 
             StreamConfig cfg = token == null ? null : sessions.get(token);
-            if (cfg == null || targetUrl == null || (!targetUrl.startsWith("http://") && !targetUrl.startsWith("https://"))) {
+            boolean validScheme = targetUrl != null
+                && (targetUrl.startsWith("http://") || targetUrl.startsWith("https://") || targetUrl.startsWith("file://"));
+            if (cfg == null || !validScheme) {
                 sendSimpleError(out, 404, "Stream Not Found");
                 return;
             }
 
-            proxyUpstream(method, targetUrl, token, cfg, reqHeaders, out);
+            if (targetUrl.startsWith("file://")) {
+                serveLocalFile(method, targetUrl, cfg, reqHeaders, out);
+            } else {
+                proxyUpstream(method, targetUrl, token, cfg, reqHeaders, out);
+            }
         } catch (Exception e) {
             Log.d(TAG, "Client closed/error: " + e.getMessage());
         }
+    }
+
+    private void serveLocalFile(
+        String method,
+        String fileUrl,
+        StreamConfig cfg,
+        Map<String, String> clientHeaders,
+        OutputStream out
+    ) throws IOException {
+        File file;
+        try {
+            file = new File(URI.create(fileUrl));
+        } catch (Exception e) {
+            sendSimpleError(out, 404, "Invalid File Path");
+            return;
+        }
+        if (!file.exists() || !file.isFile()) {
+            sendSimpleError(out, 404, "File Not Found");
+            return;
+        }
+        String lowerName = file.getName().toLowerCase(Locale.ROOT);
+        boolean isSub = cfg.contentType.toLowerCase(Locale.ROOT).contains("vtt")
+            || lowerName.endsWith(".srt")
+            || lowerName.endsWith(".vtt");
+
+        if (isSub) {
+            byte[] rawBytes;
+            try (FileInputStream fis = new FileInputStream(file)) {
+                rawBytes = readAllBytes(fis, 8 * 1024 * 1024);
+            }
+            String text = convertSrtToVtt(new String(rawBytes, StandardCharsets.UTF_8));
+            if (cfg.subtitleOffsetMs != 0) {
+                text = shiftVttTimestamps(text, cfg.subtitleOffsetMs);
+            }
+            byte[] outBytes = text.getBytes(StandardCharsets.UTF_8);
+            String headers = "HTTP/1.1 200 OK\r\n"
+                + "Content-Type: text/vtt; charset=utf-8\r\n"
+                + "Content-Length: " + outBytes.length + "\r\n"
+                + "Access-Control-Allow-Origin: *\r\n"
+                + "Cache-Control: no-cache\r\n"
+                + "Connection: close\r\n\r\n";
+            out.write(headers.getBytes(StandardCharsets.US_ASCII));
+            if (!"HEAD".equals(method)) {
+                out.write(outBytes);
+            }
+            out.flush();
+            return;
+        }
+
+        long fileLen = file.length();
+        long start = 0L;
+        long end = fileLen - 1L;
+        boolean partial = false;
+        String rangeHeader = clientHeaders.get("range");
+        if (rangeHeader != null && rangeHeader.startsWith("bytes=")) {
+            String spec = rangeHeader.substring(6).trim();
+            int comma = spec.indexOf(',');
+            if (comma > 0) spec = spec.substring(0, comma);
+            int dash = spec.indexOf('-');
+            if (dash >= 0) {
+                try {
+                    String sPart = spec.substring(0, dash).trim();
+                    String ePart = spec.substring(dash + 1).trim();
+                    if (!sPart.isEmpty()) {
+                        start = Long.parseLong(sPart);
+                        if (!ePart.isEmpty()) end = Long.parseLong(ePart);
+                    } else if (!ePart.isEmpty()) {
+                        long suffix = Long.parseLong(ePart);
+                        start = Math.max(0L, fileLen - suffix);
+                    }
+                    if (start < 0) start = 0;
+                    if (end >= fileLen) end = fileLen - 1L;
+                    if (start <= end) partial = true;
+                } catch (Exception ignored) {
+                }
+            }
+        }
+
+        long contentLen = Math.max(0L, end - start + 1L);
+        String mime = !cfg.contentType.isEmpty() ? cfg.contentType : guessMimeType(file.getName());
+        StringBuilder sb = new StringBuilder();
+        sb.append(partial ? "HTTP/1.1 206 Partial Content\r\n" : "HTTP/1.1 200 OK\r\n");
+        sb.append("Content-Type: ").append(mime).append("\r\n");
+        sb.append("Content-Length: ").append(contentLen).append("\r\n");
+        if (partial) {
+            sb.append("Content-Range: bytes ").append(start).append('-').append(end).append('/').append(fileLen).append("\r\n");
+        }
+        sb.append("Accept-Ranges: bytes\r\n");
+        sb.append("Access-Control-Allow-Origin: *\r\n");
+        sb.append("Access-Control-Expose-Headers: Content-Length, Content-Range\r\n");
+        sb.append("Connection: close\r\n\r\n");
+        out.write(sb.toString().getBytes(StandardCharsets.US_ASCII));
+
+        if (!"HEAD".equals(method) && contentLen > 0) {
+            try (RandomAccessFile raf = new RandomAccessFile(file, "r")) {
+                raf.seek(start);
+                byte[] buf = new byte[64 * 1024];
+                long remaining = contentLen;
+                while (remaining > 0) {
+                    int read = raf.read(buf, 0, (int) Math.min(buf.length, remaining));
+                    if (read == -1) break;
+                    out.write(buf, 0, read);
+                    remaining -= read;
+                }
+            }
+        }
+        out.flush();
     }
 
     private void proxyUpstream(

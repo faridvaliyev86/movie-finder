@@ -35,6 +35,7 @@ import android.widget.SeekBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import androidx.activity.OnBackPressedCallback;
 import androidx.annotation.NonNull;
 import androidx.annotation.OptIn;
 import androidx.appcompat.app.AppCompatActivity;
@@ -45,6 +46,7 @@ import androidx.media3.common.PlaybackParameters;
 import androidx.media3.common.Player;
 import androidx.media3.common.VideoSize;
 import androidx.media3.common.util.UnstableApi;
+import androidx.media3.datasource.DefaultDataSource;
 import androidx.media3.datasource.DefaultHttpDataSource;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
@@ -55,8 +57,11 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
+import java.net.URI;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -76,6 +81,7 @@ import java.util.regex.Pattern;
 @OptIn(markerClass = UnstableApi.class)
 public final class PhonePlayerActivity extends AppCompatActivity {
     public static final String EXTRA_URL = "url";
+    public static final String EXTRA_FALLBACK_URL = "fallbackUrl";
     public static final String EXTRA_TITLE = "title";
     public static final String EXTRA_REFERER = "referer";
     public static final String EXTRA_USER_AGENT = "userAgent";
@@ -175,6 +181,8 @@ public final class PhonePlayerActivity extends AppCompatActivity {
     private TextView nextUpNowBtn;
 
     private String streamUrl = "";
+    private String fallbackUrl = "";
+    private boolean triedFallback = false;
     private String title = "Movie";
     private String referer = "";
     private String userAgent = "";
@@ -208,6 +216,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
     private final List<AudioTrack> translators = new ArrayList<>();
     private final List<SubTrack> subtitles = new ArrayList<>();
     private volatile List<SubtitleCue> activeCues = new ArrayList<>();
+    private int lastCueIndex = 0;
 
     private int autoNextCountdown = 0;
     private boolean autoNextCancelled = false;
@@ -296,12 +305,19 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         FrameLayout root = buildUi();
         setContentView(root);
         enterImmersiveMode();
+        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                finishWithAction("closed");
+            }
+        });
         initPlayer();
     }
 
     private void readExtras() {
         Intent in = getIntent();
         streamUrl = safeStr(in.getStringExtra(EXTRA_URL));
+        fallbackUrl = safeStr(in.getStringExtra(EXTRA_FALLBACK_URL));
         title = safeStr(in.getStringExtra(EXTRA_TITLE));
         if (title.isEmpty()) title = "Movie";
         referer = safeStr(in.getStringExtra(EXTRA_REFERER));
@@ -745,8 +761,9 @@ public final class PhonePlayerActivity extends AppCompatActivity {
             httpFactory.setUserAgent(userAgent);
         }
 
+        DefaultDataSource.Factory dataSourceFactory = new DefaultDataSource.Factory(this, httpFactory);
         player = new ExoPlayer.Builder(this)
-            .setMediaSourceFactory(new DefaultMediaSourceFactory(httpFactory))
+            .setMediaSourceFactory(new DefaultMediaSourceFactory(dataSourceFactory))
             .build();
         playerView.setPlayer(player);
 
@@ -801,6 +818,18 @@ public final class PhonePlayerActivity extends AppCompatActivity {
 
             @Override
             public void onPlayerError(@NonNull PlaybackException error) {
+                if (!triedFallback && !fallbackUrl.isEmpty() && !fallbackUrl.equals(streamUrl) && player != null) {
+                    triedFallback = true;
+                    long pos = Math.max(0L, player.getCurrentPosition());
+                    streamUrl = fallbackUrl;
+                    showHud("Switching to MP4 stream...");
+                    spinner.setVisibility(View.VISIBLE);
+                    player.setMediaItem(MediaItem.fromUri(Uri.parse(fallbackUrl)));
+                    if (pos > 2000) player.seekTo(pos);
+                    player.prepare();
+                    player.play();
+                    return;
+                }
                 spinner.setVisibility(View.GONE);
                 String msg = error.getMessage() != null ? error.getMessage() : "Stream error";
                 Toast.makeText(PhonePlayerActivity.this, "Playback failed: " + msg, Toast.LENGTH_LONG).show();
@@ -1140,6 +1169,16 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         SubTrack track = subtitles.get(index);
         Toast.makeText(this, "Loading subtitles: " + track.label, Toast.LENGTH_SHORT).show();
         new Thread(() -> {
+            if (track.url.startsWith("file://")) {
+                try (FileInputStream fis = new FileInputStream(new File(URI.create(track.url)))) {
+                    String text = readAllUtf8(fis);
+                    lastCueIndex = 0;
+                    activeCues = parseSubtitles(text);
+                } catch (Exception ignored) {
+                    activeCues = new ArrayList<>();
+                }
+                return;
+            }
             HttpURLConnection conn = null;
             try {
                 conn = (HttpURLConnection) new URL(track.url).openConnection();
@@ -1151,6 +1190,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
                 if (!cookie.isEmpty() && !track.url.contains("strem.io")) conn.setRequestProperty("Cookie", cookie);
                 if (conn.getResponseCode() >= 200 && conn.getResponseCode() < 300) {
                     String text = readAllUtf8(conn.getInputStream());
+                    lastCueIndex = 0;
                     activeCues = parseSubtitles(text);
                 }
             } catch (Exception ignored) {
@@ -1168,14 +1208,45 @@ public final class PhonePlayerActivity extends AppCompatActivity {
             return;
         }
         int adj = posMs - subtitleOffsetMs;
+        int n = cues.size();
         String found = null;
-        for (int i = 0; i < cues.size(); i++) {
-            SubtitleCue c = cues.get(i);
-            if (adj >= c.startMs && adj <= c.endMs) {
-                found = c.text;
-                break;
+
+        // O(1) fast path around last matched cue
+        if (lastCueIndex >= 0 && lastCueIndex < n) {
+            SubtitleCue cur = cues.get(lastCueIndex);
+            if (adj >= cur.startMs && adj <= cur.endMs) {
+                found = cur.text;
+            } else if (lastCueIndex + 1 < n) {
+                SubtitleCue next = cues.get(lastCueIndex + 1);
+                if (adj >= next.startMs && adj <= next.endMs) {
+                    lastCueIndex++;
+                    found = next.text;
+                }
             }
         }
+
+        // O(log N) binary search fallback after seeking
+        if (found == null) {
+            int lo = 0;
+            int hi = n - 1;
+            while (lo <= hi) {
+                int mid = (lo + hi) >>> 1;
+                SubtitleCue c = cues.get(mid);
+                if (adj < c.startMs) {
+                    hi = mid - 1;
+                } else if (adj > c.endMs) {
+                    lo = mid + 1;
+                } else {
+                    lastCueIndex = mid;
+                    found = c.text;
+                    break;
+                }
+            }
+            if (found == null && lo < n) {
+                lastCueIndex = Math.max(0, lo - 1);
+            }
+        }
+
         if (found != null && !found.isEmpty()) {
             subtitleView.setText(found);
             if (subtitleView.getVisibility() != View.VISIBLE) subtitleView.setVisibility(View.VISIBLE);
@@ -1304,11 +1375,6 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         result.putExtra(RESULT_COMPLETED, completedSent);
         setResult(RESULT_OK, result);
         finish();
-    }
-
-    @Override
-    public void onBackPressed() {
-        finishWithAction("closed");
     }
 
     @Override
