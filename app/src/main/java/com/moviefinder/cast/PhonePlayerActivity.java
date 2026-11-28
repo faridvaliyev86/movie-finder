@@ -570,6 +570,10 @@ public final class PhonePlayerActivity extends AppCompatActivity {
 
         seekBar = new SeekBar(this);
         seekBar.setMax(100);
+        android.content.res.ColorStateList goldTint = android.content.res.ColorStateList.valueOf(Color.parseColor("#F4C45D"));
+        seekBar.setProgressTintList(goldTint);
+        seekBar.setThumbTintList(goldTint);
+        seekBar.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(Color.parseColor("#44FFFFFF")));
         seekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override
             public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {

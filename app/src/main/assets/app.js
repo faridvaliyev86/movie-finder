@@ -66,11 +66,20 @@
     viewRemote: document.getElementById('viewRemote'),
     searchForm: document.getElementById('searchForm'),
     searchInput: document.getElementById('searchInput'),
+    searchClearBtn: document.getElementById('searchClearBtn'),
     searchButton: document.getElementById('searchButton'),
     history: document.getElementById('history'),
     imdbPresets: document.getElementById('imdbPresets'),
     watchlistPresetBtn: document.getElementById('watchlistPresetBtn'),
     surpriseMeBtn: document.getElementById('surpriseMeBtn'),
+    featuredHero: document.getElementById('featuredHero'),
+    featuredBackdrop: document.getElementById('featuredBackdrop'),
+    featuredRating: document.getElementById('featuredRating'),
+    featuredMeta: document.getElementById('featuredMeta'),
+    featuredTitle: document.getElementById('featuredTitle'),
+    featuredDesc: document.getElementById('featuredDesc'),
+    featuredOpenBtn: document.getElementById('featuredOpenBtn'),
+    featuredSaveBtn: document.getElementById('featuredSaveBtn'),
     filterTypeBtn: document.getElementById('filterTypeBtn'),
     filterRatingBtn: document.getElementById('filterRatingBtn'),
     filterGenreBtn: document.getElementById('filterGenreBtn'),
@@ -135,6 +144,7 @@
     remoteEmptyTitle: document.getElementById('remoteEmptyTitle'),
     remoteEmptySub: document.getElementById('remoteEmptySub'),
     remoteActiveCard: document.getElementById('remoteActiveCard'),
+    remoteBackdrop: document.getElementById('remoteBackdrop'),
     remotePoster: document.getElementById('remotePoster'),
     remotePosterPlaceholder: document.getElementById('remotePosterPlaceholder'),
     remoteStatePill: document.getElementById('remoteStatePill'),
@@ -168,10 +178,12 @@
 
     // Mini player, Bottom Sheet & Settings
     miniPlayer: document.getElementById('miniPlayer'),
+    miniPoster: document.getElementById('miniPoster'),
     miniPlayerInfo: document.getElementById('miniPlayerInfo'),
     miniTitle: document.getElementById('miniTitle'),
     miniMeta: document.getElementById('miniMeta'),
     miniPlayPause: document.getElementById('miniPlayPause'),
+    miniProgressFill: document.getElementById('miniProgressFill'),
     sheetBackdrop: document.getElementById('sheetBackdrop'),
     sheetTitle: document.getElementById('sheetTitle'),
     sheetCloseBtn: document.getElementById('sheetCloseBtn'),
@@ -1465,6 +1477,7 @@
     queryState.collection = '';
     queryState.query = '';
     els.searchInput.value = '';
+    if (els.searchClearBtn) els.searchClearBtn.hidden = true;
     syncFilterUI();
     els.resultsTitle.textContent = 'Filmography · ' + clean;
     els.resultCount.textContent = '';
@@ -2191,6 +2204,48 @@
     page: 1
   };
   let displayedItems = [];
+  let featuredItem = null;
+
+  function setSliderFill(slider) {
+    if (!slider) return;
+    const min = Number(slider.min) || 0;
+    const max = Number(slider.max) || 100;
+    const val = Number(slider.value) || 0;
+    const pct = max > min ? Math.max(0, Math.min(100, ((val - min) / (max - min)) * 100)) : 0;
+    slider.style.setProperty('--pct', pct.toFixed(1) + '%');
+  }
+
+  function renderFeaturedHero(items) {
+    if (!els.featuredHero) return;
+    if (queryState.query || queryState.collection === 'watchlist' || !Array.isArray(items) || items.length === 0) {
+      featuredItem = null;
+      els.featuredHero.hidden = true;
+      return;
+    }
+    const pick = items.find(x => x && x.imdbId && (x.backdropUrl || x.posterUrl)) || items[0];
+    if (!pick) {
+      featuredItem = null;
+      els.featuredHero.hidden = true;
+      return;
+    }
+    featuredItem = pick;
+    const bg = pick.backdropUrl || pick.posterUrl || '';
+    els.featuredBackdrop.src = bg;
+    if (pick.posterUrl && pick.posterUrl !== bg) {
+      els.featuredBackdrop.onerror = () => {
+        els.featuredBackdrop.onerror = null;
+        els.featuredBackdrop.src = pick.posterUrl;
+      };
+    }
+    els.featuredRating.textContent = pick.ratingText ? ('★ ' + pick.ratingText) : (pick.kind || 'Movie');
+    els.featuredMeta.textContent = [pick.yearText, Array.isArray(pick.genres) ? pick.genres.slice(0, 2).join(' · ') : ''].filter(Boolean).join(' · ');
+    els.featuredTitle.textContent = pick.title;
+    els.featuredDesc.textContent = pick.description || 'Tap to view trailer, cast, subtitles & HD streams.';
+    const saved = isInWatchlist(pick);
+    els.featuredSaveBtn.textContent = saved ? '♥ In My List' : '+ My List';
+    els.featuredSaveBtn.classList.toggle('saved', saved);
+    els.featuredHero.hidden = false;
+  }
 
   const PRESET_CONFIGS = {
     top_movies: { label: '★ IMDb Top Movies', collection: '', type: 'movie', sort: 'rating', minRating: '8.0', genre: '', year: '' },
@@ -2216,6 +2271,7 @@
     queryState.collection = cfg.collection;
     queryState.query = '';
     els.searchInput.value = '';
+    if (els.searchClearBtn) els.searchClearBtn.hidden = true;
     queryState.type = cfg.type;
     queryState.sort = cfg.sort;
     queryState.minRating = cfg.minRating;
@@ -2298,6 +2354,7 @@
   }
 
   function renderSkeletonCards(count) {
+    if (els.featuredHero) els.featuredHero.hidden = true;
     els.results.textContent = '';
     for (let i = 0; i < count; i++) {
       const sk = document.createElement('div');
@@ -2496,6 +2553,7 @@
   }
 
   function renderMovieCards(items) {
+    renderFeaturedHero(items);
     els.results.textContent = '';
     els.searchSummary.hidden = true;
     for (const item of items) {
@@ -2631,9 +2689,18 @@
       els.remotePoster.src = state.posterUrl;
       els.remotePoster.hidden = false;
       els.remotePosterPlaceholder.hidden = true;
+      if (els.remoteBackdrop) {
+        els.remoteBackdrop.style.backgroundImage = 'url("' + state.posterUrl.replace(/"/g, '') + '")';
+      }
+      if (els.miniPoster) {
+        els.miniPoster.src = state.posterUrl;
+        els.miniPoster.hidden = false;
+      }
     } else {
       els.remotePoster.hidden = true;
       els.remotePosterPlaceholder.hidden = false;
+      if (els.remoteBackdrop) els.remoteBackdrop.style.backgroundImage = 'none';
+      if (els.miniPoster) els.miniPoster.hidden = true;
     }
 
     const dur = activeMedia ? Math.max(0, Number(state.durationSec) || 0) : 0;
@@ -2641,9 +2708,14 @@
     if (!isSeeking) {
       els.seekSlider.max = dur > 0 ? Math.floor(dur) : 100;
       els.seekSlider.value = dur > 0 ? Math.min(Math.floor(pos), Math.floor(dur)) : 0;
+      setSliderFill(els.seekSlider);
       els.timeElapsed.textContent = catalog.formatTime(pos);
     }
     els.timeDuration.textContent = catalog.formatTime(dur);
+    if (els.miniProgressFill) {
+      const miniPct = dur > 0 ? Math.max(0, Math.min(100, (pos / dur) * 100)) : 0;
+      els.miniProgressFill.style.width = miniPct.toFixed(1) + '%';
+    }
 
     els.playPauseSvg.textContent = '';
     const ppPath = document.createElementNS('http://www.w3.org/2000/svg', 'path');
@@ -2652,7 +2724,10 @@
     els.miniPlayPause.textContent = playing ? '⏸' : '▶';
 
     const volPct = Math.round((Number(state.volume) || 0) * 100);
-    if (!isSlidingVol) els.volumeSlider.value = volPct;
+    if (!isSlidingVol) {
+      els.volumeSlider.value = volPct;
+      setSliderFill(els.volumeSlider);
+    }
     els.volumePct.textContent = state.muted ? 'Mute' : (volPct + '%');
 
     if (activeMedia) {
@@ -2861,6 +2936,30 @@
     e.preventDefault();
     runSearch(els.searchInput.value);
   });
+  els.searchInput.addEventListener('input', () => {
+    els.searchClearBtn.hidden = !els.searchInput.value.trim();
+  });
+  els.searchClearBtn.addEventListener('click', () => {
+    els.searchInput.value = '';
+    els.searchClearBtn.hidden = true;
+    applyPreset('top_movies');
+  });
+
+  els.featuredHero.addEventListener('click', () => {
+    if (featuredItem) openMovieDetails(featuredItem);
+  });
+  els.featuredOpenBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (featuredItem) openMovieDetails(featuredItem);
+  });
+  els.featuredSaveBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (!featuredItem) return;
+    const saved = toggleWatchlist(featuredItem);
+    els.featuredSaveBtn.textContent = saved ? '♥ In My List' : '+ My List';
+    els.featuredSaveBtn.classList.toggle('saved', saved);
+    if (displayedItems.length > 0) renderMovieCards(displayedItems);
+  });
 
   els.imdbPresets.querySelectorAll('[data-preset]').forEach((btn) => {
     btn.addEventListener('click', () => applyPreset(btn.dataset.preset));
@@ -2993,20 +3092,24 @@
 
   els.seekSlider.addEventListener('input', () => {
     isSeeking = true;
+    setSliderFill(els.seekSlider);
     els.timeElapsed.textContent = catalog.formatTime(els.seekSlider.value);
   });
   els.seekSlider.addEventListener('change', () => {
     isSeeking = false;
+    setSliderFill(els.seekSlider);
     if (native) native.seekTo(Number(els.seekSlider.value));
   });
 
   els.btnMute.addEventListener('click', () => native && native.toggleMute());
   els.volumeSlider.addEventListener('input', () => {
     isSlidingVol = true;
+    setSliderFill(els.volumeSlider);
     els.volumePct.textContent = els.volumeSlider.value + '%';
   });
   els.volumeSlider.addEventListener('change', () => {
     isSlidingVol = false;
+    setSliderFill(els.volumeSlider);
     if (native) native.setVolume(Number(els.volumeSlider.value) / 100);
   });
 
@@ -3047,9 +3150,11 @@
   });
 
   // Init
-  const version = native && native.getAppVersion ? native.getAppVersion() : '3.2.0';
+  const version = native && native.getAppVersion ? native.getAppVersion() : '3.3.0';
   els.headerVersion.textContent = 'v' + version;
   els.appVersion.textContent = 'Movie Finder v' + version;
+  setSliderFill(els.seekSlider);
+  setSliderFill(els.volumeSlider);
   if (native && native.setUseProxy) native.setUseProxy(settings.useProxy);
   if (native && native.getCastState) {
     try { renderCastState(JSON.parse(native.getCastState())); } catch (_) {}

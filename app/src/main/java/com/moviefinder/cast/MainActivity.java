@@ -200,7 +200,7 @@ public final class MainActivity extends AppCompatActivity {
         requestNotificationPermission();
 
         FrameLayout root = new FrameLayout(this);
-        root.setBackgroundColor(Color.parseColor("#0A1220"));
+        root.setBackgroundColor(Color.parseColor("#05070D"));
         ViewCompat.setOnApplyWindowInsetsListener(root, (view, windowInsets) -> {
             Insets bars = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars());
             view.setPadding(bars.left, bars.top, bars.right, bars.bottom);
@@ -488,7 +488,7 @@ public final class MainActivity extends AppCompatActivity {
     @SuppressLint("SetJavaScriptEnabled")
     private WebView createUiWebView() {
         WebView wv = new WebView(this);
-        wv.setBackgroundColor(Color.parseColor("#0A1220"));
+        wv.setBackgroundColor(Color.parseColor("#05070D"));
         WebSettings s = wv.getSettings();
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
@@ -1270,7 +1270,7 @@ public final class MainActivity extends AppCompatActivity {
     private final class UiBridge {
         @JavascriptInterface
         public String getAppVersion() {
-            return "3.2.0";
+            return "3.3.0";
         }
 
         @JavascriptInterface
@@ -1713,7 +1713,7 @@ public final class MainActivity extends AppCompatActivity {
                     conn.setReadTimeout(20_000);
                     conn.setInstanceFollowRedirects(true);
                     if (url.contains("wikidata.org")) {
-                        conn.setRequestProperty("User-Agent", "MovieFinder/3.2.0 (Android; personal app)");
+                        conn.setRequestProperty("User-Agent", "MovieFinder/3.3.0 (Android; personal app)");
                         conn.setRequestProperty("Accept", "application/sparql-results+json,application/json");
                     } else if (url.contains(".json") || url.contains("/api/")) {
                         conn.setRequestProperty("User-Agent", DEFAULT_UA);
