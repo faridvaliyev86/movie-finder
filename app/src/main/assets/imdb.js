@@ -53,7 +53,6 @@
 
   const YEARS = [
     { value: '', label: 'All Years' },
-    { value: 'recent2', label: '2025–2026' },
     { value: '2026', label: '2026' },
     { value: '2025', label: '2025' },
     { value: '2024', label: '2024' },
@@ -65,7 +64,11 @@
     { value: '2010s', label: '2010s' },
     { value: '2000s', label: '2000s' },
     { value: '1990s', label: '1990s' },
-    { value: 'classic', label: 'Before 1990' }
+    { value: '1980s', label: '1980s' },
+    { value: '1970s', label: '1970s' },
+    { value: '1960s', label: '1960s' },
+    { value: '1950s', label: '1950s' },
+    { value: 'pre1950', label: 'Before 1950' }
   ];
 
   function makeCuratedItem(imdbId, title, year, rating, genres, type) {
@@ -217,10 +220,12 @@
     if (!yearNum) return false;
     if (filterVal === 'recent2') return yearNum >= 2025 && yearNum <= 2026;
     if (/^\d{4}$/.test(filterVal)) return yearNum === Number(filterVal);
-    if (filterVal === '2020s') return yearNum >= 2020 && yearNum <= 2029;
-    if (filterVal === '2010s') return yearNum >= 2010 && yearNum <= 2019;
-    if (filterVal === '2000s') return yearNum >= 2000 && yearNum <= 2009;
-    if (filterVal === '1990s') return yearNum >= 1990 && yearNum <= 1999;
+    const dec = String(filterVal).match(/^(\d{4})s$/);
+    if (dec) {
+      const start = Number(dec[1]);
+      return yearNum >= start && yearNum <= start + 9;
+    }
+    if (filterVal === 'pre1950') return yearNum > 0 && yearNum < 1950;
     if (filterVal === 'classic') return yearNum > 0 && yearNum < 1990;
     return true;
   }
@@ -330,6 +335,25 @@
     }
     if (filters.year && /^\d{4}$/.test(filters.year)) {
       return [CINEMETA_BASE + '/' + type + '/year/genre=' + encodeURIComponent(filters.year) + skipSeg + '.json'];
+    }
+    const decMatch = filters.year ? String(filters.year).match(/^(\d{4})s$/) : null;
+    if (decMatch) {
+      const start = Number(decMatch[1]);
+      const end = Math.min(2026, start + 9);
+      const decUrls = [];
+      // Spread decade years across pages (even years on odd pages, odd years on even pages) for fast, rich results
+      const wantParity = (page % 2 === 1) ? 0 : 1;
+      const yearSkip = Math.floor((page - 1) / 2) * 50;
+      const ySkipSeg = yearSkip > 0 ? ('/skip=' + yearSkip) : '';
+      for (let y = end; y >= start; y--) {
+        if ((y % 2) === wantParity) {
+          decUrls.push(CINEMETA_BASE + '/' + type + '/year/genre=' + y + ySkipSeg + '.json');
+        }
+      }
+      if (decUrls.length === 0) {
+        decUrls.push(CINEMETA_BASE + '/' + type + '/year/genre=' + end + skipSeg + '.json');
+      }
+      return decUrls;
     }
     if (filters.genre) {
       const cat = filters.sort === 'popular' ? 'top' : 'imdbRating';

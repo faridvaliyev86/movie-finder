@@ -529,4 +529,20 @@ test('v5.6.0 regressions: apostrophe title exclusion, YTS minRating, mdsync exac
   const res = store.syncNativeProgressIntoLists(cont, hist, { m1: { pos: 0, dur: 6000 } });
   assert.deepEqual(res.completedKeys, ['m1']);
   assert.equal(hist[0].positionSec, 6000);
+
+  // 5. Year dropdown excludes 2025-2026 and supports older decades + Before 1950
+  assert.ok(!imdb.YEARS.some(y => y.value === 'recent2'));
+  assert.ok(imdb.YEARS.some(y => y.value === '1980s'));
+  assert.ok(imdb.YEARS.some(y => y.value === '1970s'));
+  assert.ok(imdb.YEARS.some(y => y.value === '1960s'));
+  assert.ok(imdb.YEARS.some(y => y.value === '1950s'));
+  assert.ok(imdb.YEARS.some(y => y.value === 'pre1950'));
+  const oldItems = [
+    { imdbId: 'tt1', title: 'Casablanca', year: 1942, rating: 8.5, genres: ['Drama'], type: 'movie' },
+    { imdbId: 'tt2', title: 'The Godfather', year: 1972, rating: 9.2, genres: ['Crime'], type: 'movie' },
+    { imdbId: 'tt3', title: 'Aliens', year: 1986, rating: 8.4, genres: ['Sci-Fi'], type: 'movie' }
+  ];
+  assert.equal(imdb.applyFiltersAndSort(oldItems, { type: 'movie', year: '1970s', sort: 'rating' }).length, 1);
+  assert.equal(imdb.applyFiltersAndSort(oldItems, { type: 'movie', year: 'pre1950', sort: 'rating' })[0].title, 'Casablanca');
+  assert.ok(imdb.buildCinemetaUrls({ type: 'movie', year: '1970s', page: 1 }).some(u => u.includes('/year/genre=1978')));
 });

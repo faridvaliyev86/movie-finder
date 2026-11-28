@@ -210,6 +210,7 @@
       year_all: 'All Years',
       year_recent2: '2025–2026',
       year_classic: 'Before 1990',
+      year_pre1950: 'Before 1950',
       genre_all: 'All Genres',
       // Watch History
       historyTitle: 'Watch History',
@@ -560,6 +561,7 @@
       year_all: 'Все годы',
       year_recent2: '2025–2026',
       year_classic: 'До 1990',
+      year_pre1950: 'До 1950',
       genre_all: 'Все жанры',
       // Watch History
       historyTitle: 'История просмотра',
@@ -760,6 +762,8 @@
     if (!val) return t('year_all');
     if (val === 'recent2') return t('year_recent2');
     if (val === 'classic') return t('year_classic');
+    if (val === 'pre1950') return t('year_pre1950');
+    if (currentLang === 'ru' && /^\d{4}s$/.test(val)) return val.slice(0, 4) + '-е';
     return fallbackLabel || val;
   }
 
