@@ -43,6 +43,8 @@ import androidx.activity.OnBackPressedCallback;
 import androidx.annotation.NonNull;
 import androidx.annotation.OptIn;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.media3.common.AudioAttributes;
+import androidx.media3.common.C;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.MimeTypes;
 import androidx.media3.common.PlaybackException;
@@ -127,6 +129,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
     public static final String EXTRA_EPISODE = "episode";
     public static final String EXTRA_AUTO_NEXT = "autoNext";
     public static final String EXTRA_LANG = "lang";
+    public static final String EXTRA_POSTER_URL = "posterUrl";
 
     public static final String PREFS_PROGRESS = "mf_playback_progress";
     public static final String RESULT_ACTION = "playerAction";
@@ -246,6 +249,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
     private String episode = "";
     private boolean autoNextEnabled = true;
     private boolean isRu = false;
+    private String posterUrl = "";
 
     private int resumeMs = 0;
     private int currentQualityIndex = 0;
@@ -361,6 +365,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
                 }
                 updateSubtitleOverlay((int) pos);
                 updatePlayPauseLabel();
+                syncPlaybackNotification();
             }
             handler.postDelayed(this, 250L);
         }
@@ -427,6 +432,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         episode = safeStr(in.getStringExtra(EXTRA_EPISODE));
         autoNextEnabled = in.getBooleanExtra(EXTRA_AUTO_NEXT, true);
         isRu = "ru".equalsIgnoreCase(safeStr(in.getStringExtra(EXTRA_LANG)));
+        posterUrl = safeStr(in.getStringExtra(EXTRA_POSTER_URL));
 
         parseStreamsArray(safeStr(in.getStringExtra(EXTRA_STREAMS_JSON)), safeStr(in.getStringExtra(EXTRA_QUALITIES_JSON)));
         parseTranslatorsArray(safeStr(in.getStringExtra(EXTRA_TRANSLATORS_JSON)));
@@ -1045,10 +1051,76 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         }
 
         DefaultDataSource.Factory dataSourceFactory = new DefaultDataSource.Factory(this, httpFactory);
+        AudioAttributes audioAttrs = new AudioAttributes.Builder()
+            .setUsage(C.USAGE_MEDIA)
+            .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+            .build();
         player = new ExoPlayer.Builder(this)
             .setMediaSourceFactory(new DefaultMediaSourceFactory(dataSourceFactory))
+            .setAudioAttributes(audioAttrs, true)
+            .setHandleAudioBecomingNoisy(true)
             .build();
         playerView.setPlayer(player);
+
+        PhonePlaybackService.setCommandListener(new PhonePlaybackService.PlaybackCommandListener() {
+            @Override
+            public void onPlay() {
+                runOnUiThread(() -> {
+                    if (player != null) {
+                        player.play();
+                        syncPlaybackNotification();
+                    }
+                });
+            }
+
+            @Override
+            public void onPause() {
+                runOnUiThread(() -> {
+                    if (player != null) {
+                        player.pause();
+                        syncPlaybackNotification();
+                    }
+                });
+            }
+
+            @Override
+            public void onTogglePlayPause() {
+                runOnUiThread(() -> {
+                    togglePlayPause();
+                    syncPlaybackNotification();
+                });
+            }
+
+            @Override
+            public void onSeekTo(long posMs) {
+                runOnUiThread(() -> {
+                    if (player != null) {
+                        player.seekTo(Math.max(0L, posMs));
+                        syncPlaybackNotification();
+                    }
+                });
+            }
+
+            @Override
+            public void onSeekBy(long deltaMs) {
+                runOnUiThread(() -> {
+                    seekByMs(deltaMs);
+                    syncPlaybackNotification();
+                });
+            }
+
+            @Override
+            public void onNextEpisode() {
+                runOnUiThread(() -> {
+                    if (hasNext) requestEpisodeSwitch("nextEpisode");
+                });
+            }
+
+            @Override
+            public void onStopAndClose() {
+                runOnUiThread(() -> finishWithAction("closed"));
+            }
+        });
 
         player.addListener(new Player.Listener() {
             @Override
@@ -1077,12 +1149,14 @@ public final class PhonePlayerActivity extends AppCompatActivity {
                     }
                 }
                 updatePlayPauseLabel();
+                syncPlaybackNotification();
             }
 
             @Override
             public void onIsPlayingChanged(boolean isPlaying) {
                 updatePipParams(isPlaying);
                 updatePlayPauseLabel();
+                syncPlaybackNotification();
             }
 
             @Override
@@ -1120,7 +1194,21 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         if (currentSubtitleIndex >= 0 && currentSubtitleIndex < subtitles.size()) {
             loadSubtitleTrack(currentSubtitleIndex);
         }
+        syncPlaybackNotification();
         handler.post(tickTask);
+    }
+
+    private void syncPlaybackNotification() {
+        if (player == null || isFinishing() || isDestroyed()) return;
+        long pos = Math.max(0L, player.getCurrentPosition());
+        long dur = Math.max(0L, player.getDuration());
+        boolean playing = player.isPlaying();
+        String q = (currentQualityIndex >= 0 && currentQualityIndex < qualities.size())
+            ? qualities.get(currentQualityIndex) : "";
+        String sub = q.isEmpty() ? "Movie Finder" : ("Movie Finder • " + q);
+        PhonePlaybackService.updateState(
+            this, title, sub, posterUrl, playing, pos, dur, hasNext, currentSpeed
+        );
     }
 
     // ---- SEAMLESS IN-PLAYER SWITCHING (ZERO FLASH BACK TO DETAILS!) ----
@@ -1812,6 +1900,8 @@ public final class PhonePlayerActivity extends AppCompatActivity {
     }
 
     private void finishWithAction(String action) {
+        PhonePlaybackService.setCommandListener(null);
+        PhonePlaybackService.stop(this);
         saveCurrentProgress(completedSent);
         double posSec = player != null ? Math.max(0.0, player.getCurrentPosition() / 1000.0) : 0.0;
         double durSec = player != null && player.getDuration() > 0 ? player.getDuration() / 1000.0 : 0.0;
@@ -1938,22 +2028,21 @@ public final class PhonePlayerActivity extends AppCompatActivity {
             orientationListener.disable();
         }
         saveCurrentProgress(completedSent);
-        if (!inPipMode && player != null && player.isPlaying()) {
-            player.pause();
-        }
+        syncPlaybackNotification();
     }
 
     @Override
     protected void onStop() {
         super.onStop();
-        if (player != null && player.isPlaying()) {
-            player.pause();
-        }
+        saveCurrentProgress(completedSent);
+        syncPlaybackNotification();
     }
 
     @Override
     protected void onDestroy() {
         if (activeInstance == this) activeInstance = null;
+        PhonePlaybackService.setCommandListener(null);
+        PhonePlaybackService.stop(this);
         if (orientationListener != null) {
             orientationListener.disable();
             orientationListener = null;

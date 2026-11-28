@@ -9,32 +9,17 @@ import com.google.android.gms.cast.framework.CastOptions;
 import com.google.android.gms.cast.framework.OptionsProvider;
 import com.google.android.gms.cast.framework.SessionProvider;
 import com.google.android.gms.cast.framework.media.CastMediaOptions;
-import com.google.android.gms.cast.framework.media.MediaIntentReceiver;
-import com.google.android.gms.cast.framework.media.NotificationOptions;
 
-import java.util.Arrays;
 import java.util.List;
 
 public final class CastOptionsProvider implements OptionsProvider {
     @NonNull
     @Override
     public CastOptions getCastOptions(@NonNull Context context) {
-        List<String> buttonActions = Arrays.asList(
-            MediaIntentReceiver.ACTION_REWIND,
-            MediaIntentReceiver.ACTION_TOGGLE_PLAYBACK,
-            MediaIntentReceiver.ACTION_FORWARD,
-            MediaIntentReceiver.ACTION_STOP_CASTING
-        );
-        int[] compatButtonActionsIndices = new int[]{1, 3};
-
-        NotificationOptions notificationOptions = new NotificationOptions.Builder()
-            .setActions(buttonActions, compatButtonActionsIndices)
-            .setSkipStepMs(10_000L)
-            .setTargetActivityClassName(MainActivity.class.getName())
-            .build();
-
+        // Disable Cast SDK's built-in notification so StreamProxyService provides
+        // one unified One UI / lock-screen MediaStyle control card for both Chromecast and DLNA.
         CastMediaOptions mediaOptions = new CastMediaOptions.Builder()
-            .setNotificationOptions(notificationOptions)
+            .setNotificationOptions(null)
             .build();
 
         return new CastOptions.Builder()

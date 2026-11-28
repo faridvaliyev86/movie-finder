@@ -11,6 +11,7 @@ import android.content.pm.ServiceInfo;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.net.wifi.WifiManager;
+import android.os.Bundle;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
@@ -53,6 +54,9 @@ public final class StreamProxyService extends Service {
 
     private static final String CHANNEL_ID = "movie_finder_cast_proxy";
     private static final int NOTIFICATION_ID = 4201;
+    private static final String CUSTOM_OPEN_REMOTE = "com.moviefinder.cast.CUSTOM_OPEN_REMOTE";
+    private static final String CUSTOM_NEXT_EP = "com.moviefinder.cast.CUSTOM_NEXT_EP";
+    private static final String CUSTOM_STOP_CAST = "com.moviefinder.cast.CUSTOM_STOP_CAST";
 
     public interface RemoteActionHandler {
         void onTogglePlayPause();
@@ -243,6 +247,18 @@ public final class StreamProxyService extends Service {
             }
 
             @Override
+            public void onSkipToPrevious() {
+                RemoteActionHandler h = actionHandler;
+                if (h != null) h.onSeekBy(-10.0);
+            }
+
+            @Override
+            public void onSkipToNext() {
+                RemoteActionHandler h = actionHandler;
+                if (h != null) h.onSeekBy(10.0);
+            }
+
+            @Override
             public void onRewind() {
                 RemoteActionHandler h = actionHandler;
                 if (h != null) h.onSeekBy(-10.0);
@@ -255,15 +271,24 @@ public final class StreamProxyService extends Service {
             }
 
             @Override
-            public void onSkipToNext() {
-                RemoteActionHandler h = actionHandler;
-                if (h != null) h.onNextEpisode();
-            }
-
-            @Override
             public void onStop() {
                 RemoteActionHandler h = actionHandler;
                 if (h != null) h.onStop();
+            }
+
+            @Override
+            public void onCustomAction(String action, Bundle extras) {
+                RemoteActionHandler h = actionHandler;
+                if (CUSTOM_OPEN_REMOTE.equals(action)) {
+                    Intent open = new Intent(StreamProxyService.this, MainActivity.class);
+                    open.putExtra(MainActivity.EXTRA_OPEN_REMOTE, true);
+                    open.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+                    startActivity(open);
+                } else if (CUSTOM_NEXT_EP.equals(action)) {
+                    if (h != null) h.onNextEpisode();
+                } else if (CUSTOM_STOP_CAST.equals(action)) {
+                    if (h != null) h.onStop();
+                }
             }
         });
 
@@ -291,31 +316,48 @@ public final class StreamProxyService extends Service {
 
     private void updateSessionMetadataAndState() {
         if (mediaSession == null) return;
+        String displayTitle = currentTitle.isEmpty() ? "Movie Finder" : currentTitle;
+        String displaySub = "Movie Finder • " + currentDevice;
         MediaMetadataCompat.Builder meta = new MediaMetadataCompat.Builder()
-            .putString(MediaMetadataCompat.METADATA_KEY_TITLE, currentTitle.isEmpty() ? "Movie Finder" : currentTitle)
-            .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, "Playing on " + currentDevice)
+            .putString(MediaMetadataCompat.METADATA_KEY_TITLE, displayTitle)
+            .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, displaySub)
+            .putString(MediaMetadataCompat.METADATA_KEY_DISPLAY_TITLE, displayTitle)
+            .putString(MediaMetadataCompat.METADATA_KEY_DISPLAY_SUBTITLE, displaySub)
             .putLong(MediaMetadataCompat.METADATA_KEY_DURATION, currentDurMs);
         if (currentPosterBitmap != null) {
             meta.putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, currentPosterBitmap);
+            meta.putBitmap(MediaMetadataCompat.METADATA_KEY_ART, currentPosterBitmap);
         }
         mediaSession.setMetadata(meta.build());
 
+        // Android 13-15 / One UI maps the 5 lock-screen widget slots from PlaybackStateCompat:
+        // [Remote/Next] [-10s] [Play/Pause] [+10s] [Stop]
         long actions = PlaybackStateCompat.ACTION_PLAY
             | PlaybackStateCompat.ACTION_PAUSE
             | PlaybackStateCompat.ACTION_PLAY_PAUSE
             | PlaybackStateCompat.ACTION_STOP
             | PlaybackStateCompat.ACTION_SEEK_TO
+            | PlaybackStateCompat.ACTION_SKIP_TO_PREVIOUS
+            | PlaybackStateCompat.ACTION_SKIP_TO_NEXT
             | PlaybackStateCompat.ACTION_REWIND
             | PlaybackStateCompat.ACTION_FAST_FORWARD;
-        if (currentHasNext) {
-            actions |= PlaybackStateCompat.ACTION_SKIP_TO_NEXT;
-        }
         int pbState = currentPlaying ? PlaybackStateCompat.STATE_PLAYING : PlaybackStateCompat.STATE_PAUSED;
-        PlaybackStateCompat state = new PlaybackStateCompat.Builder()
+        PlaybackStateCompat.Builder stateBuilder = new PlaybackStateCompat.Builder()
             .setActions(actions)
-            .setState(pbState, currentPosMs, currentPlaying ? 1.0f : 0.0f)
-            .build();
-        mediaSession.setPlaybackState(state);
+            .setState(pbState, currentPosMs, currentPlaying ? 1.0f : 0.0f);
+        if (currentHasNext) {
+            stateBuilder.addCustomAction(new PlaybackStateCompat.CustomAction.Builder(
+                CUSTOM_NEXT_EP, "Next Episode", R.drawable.ic_media_next
+            ).build());
+        } else {
+            stateBuilder.addCustomAction(new PlaybackStateCompat.CustomAction.Builder(
+                CUSTOM_OPEN_REMOTE, "Remote", R.drawable.ic_media_remote
+            ).build());
+        }
+        stateBuilder.addCustomAction(new PlaybackStateCompat.CustomAction.Builder(
+            CUSTOM_STOP_CAST, "Stop", R.drawable.ic_media_stop
+        ).build());
+        mediaSession.setPlaybackState(stateBuilder.build());
         if (volumeProvider != null) {
             volumeProvider.setCurrentVolume((int) Math.round(currentVolume * 100.0));
         }
@@ -409,35 +451,35 @@ public final class StreamProxyService extends Service {
 
     private Notification buildNotification() {
         Intent openIntent = new Intent(this, MainActivity.class);
+        openIntent.putExtra(MainActivity.EXTRA_OPEN_REMOTE, true);
         openIntent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         PendingIntent contentIntent = PendingIntent.getActivity(
             this, 0, openIntent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
         );
 
         String titleText = currentTitle.isEmpty() ? "Movie Finder" : currentTitle;
-        String subText = "Casting to " + currentDevice;
+        String subText = "Movie Finder • " + currentDevice;
 
         NotificationCompat.Builder b = new NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.ic_media_play)
+            .setSmallIcon(R.drawable.ic_media_play)
             .setContentTitle(titleText)
             .setContentText(subText)
             .setContentIntent(contentIntent)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setOngoing(true)
             .setSilent(true)
-            .addAction(android.R.drawable.ic_media_rew, "-10s", serviceAction(ACTION_REW10, 1))
+            .addAction(R.drawable.ic_media_rew10, "-10s", serviceAction(ACTION_REW10, 1))
             .addAction(
-                currentPlaying ? android.R.drawable.ic_media_pause : android.R.drawable.ic_media_play,
+                currentPlaying ? R.drawable.ic_media_pause : R.drawable.ic_media_play,
                 currentPlaying ? "Pause" : "Play",
                 serviceAction(ACTION_TOGGLE, 2)
             )
-            .addAction(android.R.drawable.ic_media_ff, "+10s", serviceAction(ACTION_FWD10, 3));
+            .addAction(R.drawable.ic_media_fwd10, "+10s", serviceAction(ACTION_FWD10, 3));
 
         if (currentHasNext) {
-            b.addAction(android.R.drawable.ic_media_next, "Next", serviceAction(ACTION_NEXT, 4));
-        } else {
-            b.addAction(android.R.drawable.ic_menu_close_clear_cancel, "Stop", serviceAction(ACTION_STOP_PLAY, 5));
+            b.addAction(R.drawable.ic_media_next, "Next", serviceAction(ACTION_NEXT, 4));
         }
+        b.addAction(R.drawable.ic_media_stop, "Stop", serviceAction(ACTION_STOP_PLAY, 5));
 
         if (currentPosterBitmap != null) {
             b.setLargeIcon(currentPosterBitmap);

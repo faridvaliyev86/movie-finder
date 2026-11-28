@@ -3239,7 +3239,33 @@
       translatorId: currentMovie.selectedTranslatorId || ''
     });
 
-    if (native && native.playOnPhoneV4) {
+    if (native && native.playOnPhoneV5) {
+      native.playOnPhoneV5(
+        chosen.url,
+        chosen.mp4Url || '',
+        displayTitle,
+        currentMovie.url,
+        Number(startSec) || 0,
+        JSON.stringify(currentMovie.streams.map(s => s.quality)),
+        JSON.stringify(currentMovie.streams.map(s => ({ quality: s.quality, url: s.url, mp4Url: s.mp4Url || '' }))),
+        currentMovie.selectedQualityIndex,
+        JSON.stringify((currentMovie.translators || []).map(t => ({ id: t.id, name: t.name }))),
+        String(currentMovie.selectedTranslatorId || ''),
+        JSON.stringify(currentMovie.subtitles || []),
+        currentMovie.selectedSubtitleIndex,
+        Number(currentMovie.subtitleOffsetMs) || 0,
+        hasPrev,
+        hasNext,
+        mKey,
+        String(currentMovie.imdbId || ''),
+        Boolean(currentMovie.isSeries),
+        String(currentMovie.selectedSeason || ''),
+        String(currentMovie.selectedEpisode || ''),
+        Boolean(settings.autoNext),
+        String(settings.lang || 'en'),
+        String(currentMovie.posterUrl || '')
+      );
+    } else if (native && native.playOnPhoneV4) {
       native.playOnPhoneV4(
         chosen.url,
         chosen.mp4Url || '',
@@ -4725,7 +4751,7 @@
   });
 
   // Init
-  const version = native && native.getAppVersion ? native.getAppVersion() : '5.0.1';
+  const version = native && native.getAppVersion ? native.getAppVersion() : '5.1.0';
   els.appVersion.textContent = 'Movie Finder v' + version;
   applyTheme(settings.theme);
   applyLanguage(settings.lang, true);

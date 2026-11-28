@@ -72,6 +72,7 @@ import java.util.regex.Pattern;
 
 public final class MainActivity extends AppCompatActivity {
     private static final int REQUEST_NOTIFICATIONS = 4202;
+    public static final String EXTRA_OPEN_REMOTE = "openRemote";
     private static final String DEFAULT_UA =
         "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
 
@@ -415,7 +416,14 @@ public final class MainActivity extends AppCompatActivity {
     }
 
     private void handleIncomingIntent(Intent intent) {
-        if (intent == null || intent.getData() == null) return;
+        if (intent == null) return;
+        if (intent.getBooleanExtra(EXTRA_OPEN_REMOTE, false)) {
+            if (uiWebView != null) {
+                uiWebView.evaluateJavascript("window.__openRemoteTab && window.__openRemoteTab()", null);
+            }
+            return;
+        }
+        if (intent.getData() == null) return;
         String raw = intent.getData().toString();
         Matcher m = Pattern.compile("(tt\\d{5,})", Pattern.CASE_INSENSITIVE).matcher(raw);
         if (m.find()) {
@@ -1265,7 +1273,7 @@ public final class MainActivity extends AppCompatActivity {
         pauseSiteVideos();
         String title = currentSiteTitle.isEmpty() ? cleanPageTitle(siteWebView.getTitle()) : currentSiteTitle;
         String cookie = CookieManager.getInstance().getCookie(currentSiteUrl);
-        launchPhonePlayer(active.url, "", title, currentSiteUrl, cookie, 0, "[]", 0, "[]", "", "[]", -1, 0, false, false, currentSiteUrl, "", false, "", "", false);
+        launchPhonePlayer(active.url, "", title, currentSiteUrl, cookie, 0, "[]", "[]", 0, "[]", "", "[]", -1, 0, false, false, currentSiteUrl, "", false, "", "", false, "en", currentSitePoster);
     }
 
     private void launchPhonePlayer(
@@ -1280,7 +1288,7 @@ public final class MainActivity extends AppCompatActivity {
             url, fallbackUrl, title, referer, cookie, resumeMs,
             qualitiesJson, "[]", qualityIndex, translatorsJson, translatorId,
             subtitlesJson, subtitleIndex, subtitleOffsetMs,
-            hasPrev, hasNext, mediaKey, imdbId, isSeries, season, episode, autoNext, "en"
+            hasPrev, hasNext, mediaKey, imdbId, isSeries, season, episode, autoNext, "en", ""
         );
     }
 
@@ -1290,8 +1298,10 @@ public final class MainActivity extends AppCompatActivity {
         String translatorsJson, String translatorId,
         String subtitlesJson, int subtitleIndex, int subtitleOffsetMs,
         boolean hasPrev, boolean hasNext, String mediaKey,
-        String imdbId, boolean isSeries, String season, String episode, boolean autoNext, String lang
+        String imdbId, boolean isSeries, String season, String episode, boolean autoNext, String lang,
+        String posterUrl
     ) {
+        requestNotificationPermission();
         Intent intent = new Intent(this, PhonePlayerActivity.class);
         intent.putExtra(PhonePlayerActivity.EXTRA_URL, url);
         intent.putExtra(PhonePlayerActivity.EXTRA_FALLBACK_URL, fallbackUrl == null ? "" : fallbackUrl);
@@ -1317,6 +1327,7 @@ public final class MainActivity extends AppCompatActivity {
         intent.putExtra(PhonePlayerActivity.EXTRA_EPISODE, episode == null ? "" : episode);
         intent.putExtra(PhonePlayerActivity.EXTRA_AUTO_NEXT, autoNext);
         intent.putExtra(PhonePlayerActivity.EXTRA_LANG, lang == null ? "en" : lang);
+        intent.putExtra(PhonePlayerActivity.EXTRA_POSTER_URL, posterUrl == null ? "" : posterUrl);
         phonePlayerLauncher.launch(intent);
     }
 
@@ -1353,7 +1364,7 @@ public final class MainActivity extends AppCompatActivity {
     private final class UiBridge {
         @JavascriptInterface
         public String getAppVersion() {
-            return "5.0.1";
+            return "5.1.0";
         }
 
         @JavascriptInterface
@@ -1600,8 +1611,8 @@ public final class MainActivity extends AppCompatActivity {
             final int finalSubIdx = subIdx;
             runOnUiThread(() -> launchPhonePlayer(
                 videoUri, "", item.title, "", "", (int) (savedSec * 1000L),
-                "[]", 0, "[]", "", finalSubsJson, finalSubIdx, 0,
-                false, false, mKey, item.imdbId, false, "", "", false
+                "[]", "[]", 0, "[]", "", finalSubsJson, finalSubIdx, 0,
+                false, false, mKey, item.imdbId, false, "", "", false, "en", item.posterUrl
             ));
         }
 
@@ -1833,13 +1844,31 @@ public final class MainActivity extends AppCompatActivity {
             boolean hasPrev, boolean hasNext, String mediaKey,
             String imdbId, boolean isSeries, String season, String episode, boolean autoNext, String lang
         ) {
+            playOnPhoneV5(
+                streamUrl, fallbackUrl, title, referer, resumeSec,
+                qualitiesJson, streamsJson, qualityIndex, translatorsJson, translatorId,
+                subtitlesJson, subtitleIndex, subtitleOffsetMs,
+                hasPrev, hasNext, mediaKey, imdbId, isSeries, season, episode, autoNext, lang, ""
+            );
+        }
+
+        @JavascriptInterface
+        public void playOnPhoneV5(
+            String streamUrl, String fallbackUrl, String title, String referer, double resumeSec,
+            String qualitiesJson, String streamsJson, int qualityIndex,
+            String translatorsJson, String translatorId,
+            String subtitlesJson, int subtitleIndex, int subtitleOffsetMs,
+            boolean hasPrev, boolean hasNext, String mediaKey,
+            String imdbId, boolean isSeries, String season, String episode, boolean autoNext, String lang,
+            String posterUrl
+        ) {
             String cookie = referer != null && !referer.isEmpty()
                 ? CookieManager.getInstance().getCookie(referer) : "";
             runOnUiThread(() -> launchPhonePlayer(
                 streamUrl, fallbackUrl, title, referer, cookie, (int) (resumeSec * 1000.0),
                 qualitiesJson, streamsJson, qualityIndex, translatorsJson, translatorId,
                 subtitlesJson, subtitleIndex, subtitleOffsetMs,
-                hasPrev, hasNext, mediaKey, imdbId, isSeries, season, episode, autoNext, lang
+                hasPrev, hasNext, mediaKey, imdbId, isSeries, season, episode, autoNext, lang, posterUrl
             ));
         }
 
