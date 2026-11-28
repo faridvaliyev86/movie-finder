@@ -25,6 +25,14 @@ public class MediaHelpersTest {
         assertEquals("01:02:03.5", DlnaController.extractXmlTag(soap, "RelTime"));
         assertEquals(3723.5, DlnaController.parseDlnaTime("01:02:03.5"), 0.01);
         assertEquals("01:02:03", DlnaController.formatDlnaTime(3723L));
+        assertEquals(
+            "https://cdn/movie.mp4",
+            DlnaController.pickPreferredDlnaUrl("https://cdn/movie.m3u8", "https://cdn/movie.mp4")
+        );
+        assertEquals(
+            "https://cdn/movie.m3u8",
+            DlnaController.pickPreferredDlnaUrl("https://cdn/movie.m3u8", "")
+        );
 
         String didl = DlnaController.buildDidlLite("Tom & Jerry", "http://192.168.1.5:8080/m.mp4", "video/mp4", "http://192.168.1.5:8080/sub.vtt");
         assertTrue(didl.contains("Tom &amp; Jerry"));

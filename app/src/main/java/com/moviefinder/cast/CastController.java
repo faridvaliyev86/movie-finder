@@ -49,6 +49,7 @@ public final class CastController {
 
     public static final class PendingCastRequest {
         public final String url;
+        public final String mp4Url;
         public final String title;
         public final String subtitle;
         public final String posterUrl;
@@ -68,7 +69,7 @@ public final class CastController {
             String contentType, String referer, String userAgent, String cookie,
             String subtitlesJson, int activeSubtitleIndex, double resumeSec, boolean useProxy
         ) {
-            this(url, title, subtitle, posterUrl, contentType, referer, userAgent, cookie,
+            this(url, "", title, subtitle, posterUrl, contentType, referer, userAgent, cookie,
                 subtitlesJson, activeSubtitleIndex, 0, resumeSec, useProxy, false);
         }
 
@@ -78,7 +79,18 @@ public final class CastController {
             String subtitlesJson, int activeSubtitleIndex, int subtitleOffsetMs,
             double resumeSec, boolean useProxy, boolean hasNext
         ) {
+            this(url, "", title, subtitle, posterUrl, contentType, referer, userAgent, cookie,
+                subtitlesJson, activeSubtitleIndex, subtitleOffsetMs, resumeSec, useProxy, hasNext);
+        }
+
+        public PendingCastRequest(
+            String url, String mp4Url, String title, String subtitle, String posterUrl,
+            String contentType, String referer, String userAgent, String cookie,
+            String subtitlesJson, int activeSubtitleIndex, int subtitleOffsetMs,
+            double resumeSec, boolean useProxy, boolean hasNext
+        ) {
             this.url = url;
+            this.mp4Url = mp4Url == null ? "" : mp4Url;
             this.title = title;
             this.subtitle = subtitle;
             this.posterUrl = posterUrl;

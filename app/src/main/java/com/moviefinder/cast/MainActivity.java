@@ -1377,7 +1377,7 @@ public final class MainActivity extends AppCompatActivity {
     private final class UiBridge {
         @JavascriptInterface
         public String getAppVersion() {
-            return "5.2.0";
+            return "5.2.1";
         }
 
         @JavascriptInterface
@@ -1844,10 +1844,22 @@ public final class MainActivity extends AppCompatActivity {
             String mimeType, String referer, String subtitlesJson, int activeSubtitleIndex,
             int subtitleOffsetMs, double resumeSec, boolean hasNext
         ) {
+            castWithSubtitlesV2(
+                streamUrl, "", title, subtitle, posterUrl, mimeType, referer,
+                subtitlesJson, activeSubtitleIndex, subtitleOffsetMs, resumeSec, hasNext
+            );
+        }
+
+        @JavascriptInterface
+        public void castWithSubtitlesV2(
+            String streamUrl, String mp4Url, String title, String subtitle, String posterUrl,
+            String mimeType, String referer, String subtitlesJson, int activeSubtitleIndex,
+            int subtitleOffsetMs, double resumeSec, boolean hasNext
+        ) {
             String cookie = referer != null && !referer.isEmpty()
                 ? CookieManager.getInstance().getCookie(referer) : "";
             CastController.PendingCastRequest req = new CastController.PendingCastRequest(
-                streamUrl, title, subtitle, posterUrl, mimeType,
+                streamUrl, mp4Url, title, subtitle, posterUrl, mimeType,
                 referer, DEFAULT_UA, cookie, subtitlesJson, activeSubtitleIndex,
                 subtitleOffsetMs, resumeSec, useProxyForCast, hasNext
             );

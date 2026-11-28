@@ -3318,7 +3318,19 @@
       translatorId: currentMovie.selectedTranslatorId || ''
     });
 
-    if (native && native.castWithSubtitlesFull) {
+    if (native && native.castWithSubtitlesV2) {
+      native.castWithSubtitlesV2(
+        chosen.url, chosen.mp4Url || '', displayTitle, subtitleLine, currentMovie.posterUrl || '',
+        chosen.mimeType, currentMovie.url,
+        JSON.stringify(currentMovie.subtitles || []),
+        currentMovie.selectedSubtitleIndex,
+        Number(currentMovie.subtitleOffsetMs) || 0,
+        Number(startSec) || 0,
+        hasNextEpisode()
+      );
+      syncRemoteMovieControls();
+      switchTab('remote');
+    } else if (native && native.castWithSubtitlesFull) {
       native.castWithSubtitlesFull(
         chosen.url, displayTitle, subtitleLine, currentMovie.posterUrl || '',
         chosen.mimeType, currentMovie.url,
@@ -4885,7 +4897,7 @@
   });
 
   // Init
-  const version = native && native.getAppVersion ? native.getAppVersion() : '5.2.0';
+  const version = native && native.getAppVersion ? native.getAppVersion() : '5.2.1';
   els.appVersion.textContent = 'Movie Finder v' + version;
   applyTheme(settings.theme);
   applyLanguage(settings.lang, true);

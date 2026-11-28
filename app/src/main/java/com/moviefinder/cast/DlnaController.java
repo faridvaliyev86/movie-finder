@@ -197,6 +197,11 @@ public final class DlnaController {
         emitState();
     }
 
+    static String pickPreferredDlnaUrl(String primaryUrl, String mp4Url) {
+        if (mp4Url != null && !mp4Url.isEmpty()) return mp4Url;
+        return primaryUrl == null ? "" : primaryUrl;
+    }
+
     public void castMedia(CastController.PendingCastRequest req) {
         DlnaDevice dev = activeDevice;
         if (dev == null) {
@@ -205,19 +210,13 @@ public final class DlnaController {
         }
         workers.execute(() -> {
             try {
-                String streamUrlToCast = req.url;
-                String mime = (req.contentType != null && !req.contentType.isEmpty())
-                    ? req.contentType
-                    : (req.url.toLowerCase(Locale.ROOT).contains(".m3u8") ? "application/x-mpegurl" : "video/mp4");
-
-                if (req.useProxy) {
-                    StreamProxyService.start(context, req.title);
-                    LocalStreamProxy proxy = LocalStreamProxy.getInstance();
-                    proxy.start();
-                    LocalStreamProxy.StreamConfig cfg = new LocalStreamProxy.StreamConfig(
-                        req.url, req.referer, req.userAgent, req.cookie, mime
-                    );
-                    streamUrlToCast = proxy.registerStream(cfg, mime.contains("mpegurl") ? ".m3u8" : ".mp4");
+                // Prefer direct MP4 on DLNA TVs (higher compatibility + Range seeking),
+                // falling back automatically to HLS if the TV rejects MP4.
+                List<String> candidates = new ArrayList<>();
+                String preferred = pickPreferredDlnaUrl(req.url, req.mp4Url);
+                if (!preferred.isEmpty()) candidates.add(preferred);
+                if (req.url != null && !req.url.isEmpty() && !candidates.contains(req.url)) {
+                    candidates.add(req.url);
                 }
 
                 // Register active subtitle if selected
@@ -229,6 +228,8 @@ public final class DlnaController {
                         if (sub != null && !sub.optString("url", "").isEmpty()) {
                             String rawSub = sub.optString("url");
                             if (req.useProxy) {
+                                StreamProxyService.start(context, req.title);
+                                LocalStreamProxy.getInstance().start();
                                 boolean externalSub = rawSub.contains("strem.io");
                                 LocalStreamProxy.StreamConfig subCfg = new LocalStreamProxy.StreamConfig(
                                     rawSub, externalSub ? "" : req.referer, req.userAgent,
@@ -251,14 +252,47 @@ public final class DlnaController {
                 playerState = "LOADING";
                 emitState();
 
-                String didl = buildDidlLite(lastTitle, streamUrlToCast, mime, subtitleUrl);
-                String setUriArgs = "<InstanceID>0</InstanceID>"
-                    + "<CurrentURI>" + xmlEscape(streamUrlToCast) + "</CurrentURI>"
-                    + "<CurrentURIMetaData>" + xmlEscape(didl) + "</CurrentURIMetaData>";
-                soapCall(dev.avTransportControlUrl, AV_TRANSPORT_TYPE, "SetAVTransportURI", setUriArgs);
+                Exception lastErr = null;
+                boolean loaded = false;
+                for (int i = 0; i < candidates.size(); i++) {
+                    String rawTarget = candidates.get(i);
+                    String mime = rawTarget.toLowerCase(Locale.ROOT).contains(".m3u8")
+                        ? "application/x-mpegurl"
+                        : (rawTarget.toLowerCase(Locale.ROOT).contains(".mp4")
+                            ? "video/mp4"
+                            : ((req.contentType != null && !req.contentType.isEmpty()) ? req.contentType : "video/mp4"));
+                    try {
+                        String streamUrlToCast = rawTarget;
+                        if (req.useProxy) {
+                            StreamProxyService.start(context, req.title);
+                            LocalStreamProxy proxy = LocalStreamProxy.getInstance();
+                            proxy.start();
+                            LocalStreamProxy.StreamConfig cfg = new LocalStreamProxy.StreamConfig(
+                                rawTarget, req.referer, req.userAgent, req.cookie, mime
+                            );
+                            streamUrlToCast = proxy.registerStream(cfg, mime.contains("mpegurl") ? ".m3u8" : ".mp4");
+                        }
 
-                String playArgs = "<InstanceID>0</InstanceID><Speed>1</Speed>";
-                soapCall(dev.avTransportControlUrl, AV_TRANSPORT_TYPE, "Play", playArgs);
+                        String didl = buildDidlLite(lastTitle, streamUrlToCast, mime, subtitleUrl);
+                        String setUriArgs = "<InstanceID>0</InstanceID>"
+                            + "<CurrentURI>" + xmlEscape(streamUrlToCast) + "</CurrentURI>"
+                            + "<CurrentURIMetaData>" + xmlEscape(didl) + "</CurrentURIMetaData>";
+                        soapCall(dev.avTransportControlUrl, AV_TRANSPORT_TYPE, "SetAVTransportURI", setUriArgs);
+
+                        String playArgs = "<InstanceID>0</InstanceID><Speed>1</Speed>";
+                        soapCall(dev.avTransportControlUrl, AV_TRANSPORT_TYPE, "Play", playArgs);
+                        loaded = true;
+                        break;
+                    } catch (Exception attemptErr) {
+                        lastErr = attemptErr;
+                        if (i + 1 < candidates.size()) {
+                            Log.w(TAG, "DLNA MP4 attempt failed, falling back to HLS: " + attemptErr.getMessage());
+                        }
+                    }
+                }
+                if (!loaded) {
+                    throw lastErr != null ? lastErr : new Exception("No playable stream URL");
+                }
 
                 playerState = "PLAYING";
                 listener.onCastEvent("casting", "Playing on " + dev.friendlyName);
