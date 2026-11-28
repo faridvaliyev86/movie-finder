@@ -3154,7 +3154,7 @@
 
     // Awards ribbon (in Details tab)
     if (currentMovie.awards) {
-      els.detailAwards.textContent = '🏆 ' + currentMovie.awards;
+      els.detailAwards.textContent = currentMovie.awards;
       els.detailAwards.hidden = false;
     } else {
       els.detailAwards.hidden = true;
@@ -4523,7 +4523,8 @@
     const ppPath = document.createElementNS('http://www.w3.org/2000/svg', 'path');
     ppPath.setAttribute('d', playing ? 'M6 5h4v14H6zm8 0h4v14h-4z' : 'M8 5v14l11-7z');
     els.playPauseSvg.appendChild(ppPath);
-    els.miniPlayPause.textContent = playing ? '⏸' : '▶';
+    els.miniPlayPause.textContent = '';
+    els.miniPlayPause.appendChild(createSvgPathIcon(playing ? 'M6 5h4v14H6zm8 0h4v14h-4z' : 'M8 5v14l11-7z', 18));
 
     const volPct = Math.round((Number(state.volume) || 0) * 100);
     if (!isSlidingVol) {
@@ -4750,7 +4751,7 @@
     if (!els.btnRemoteSleep) return;
     if (remoteSleepDeadlineMs > Date.now()) {
       const minsLeft = Math.max(1, Math.ceil((remoteSleepDeadlineMs - Date.now()) / 60000));
-      els.btnRemoteSleep.textContent = '🌙 ' + minsLeft + 'm';
+      els.btnRemoteSleep.textContent = t('sleepBtn') + ' · ' + minsLeft + (settings.lang === 'ru' ? 'м' : 'm');
     } else {
       els.btnRemoteSleep.textContent = t('sleepBtn');
     }
@@ -5145,7 +5146,7 @@
   });
 
   // Init
-  const version = native && native.getAppVersion ? native.getAppVersion() : '5.3.0';
+  const version = native && native.getAppVersion ? native.getAppVersion() : '5.3.1';
   els.appVersion.textContent = 'Movie Finder v' + version;
   applyTheme(settings.theme);
   applyLanguage(settings.lang, true);

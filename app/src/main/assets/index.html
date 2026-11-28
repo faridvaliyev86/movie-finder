@@ -100,7 +100,7 @@
       <!-- PICKED FOR YOU (ON-DEVICE TASTE RECOMMENDATIONS RAIL) -->
       <section id="forYouSection" class="nf-section" hidden>
         <div class="nf-section-head">
-          <h2 data-i18n="forYouTitle">✨ Picked for You</h2>
+          <h2 data-i18n="forYouTitle">Picked for You</h2>
           <button id="forYouSeeAllBtn" type="button" class="nf-see-all" data-i18n="seeAll">See all →</button>
         </div>
         <p id="forYouSubtitle" class="for-you-sub" hidden></p>
@@ -375,9 +375,9 @@
           </div>
 
           <div id="remoteEpisodeRow" class="episode-bar" hidden>
-            <button id="btnPrevEpisode" class="nf-btn nf-btn--sm nf-btn--dark" type="button" data-i18n="prevEp">⏮ Prev</button>
+            <button id="btnPrevEpisode" class="nf-btn nf-btn--sm nf-btn--dark" type="button" data-i18n="prevEp">Prev</button>
             <button id="btnRemoteEpisodePicker" class="nf-btn nf-btn--sm nf-btn--outline" type="button">S1 · E1 ▾</button>
-            <button id="btnNextEpisode" class="nf-btn nf-btn--sm nf-btn--dark" type="button" data-i18n="nextEp">Next ⏭</button>
+            <button id="btnNextEpisode" class="nf-btn nf-btn--sm nf-btn--dark" type="button" data-i18n="nextEp">Next</button>
           </div>
 
           <div id="remoteOptionsRow" class="options-pill-row" hidden>
@@ -405,7 +405,7 @@
 
           <div class="remote-footer-actions">
             <button id="btnStopCast" class="nf-btn nf-btn--sm nf-btn--dark" type="button" data-i18n="stop">Stop</button>
-            <button id="btnRemoteSleep" class="nf-btn nf-btn--sm nf-btn--dark" type="button" data-i18n="sleepBtn">🌙 Sleep</button>
+            <button id="btnRemoteSleep" class="nf-btn nf-btn--sm nf-btn--dark" type="button" data-i18n="sleepBtn">Sleep</button>
             <button id="btnOpenMovieFromRemote" class="nf-btn nf-btn--sm nf-btn--dark" type="button" data-i18n="detailsBtn">Details</button>
           </div>
         </div>
@@ -420,7 +420,9 @@
       <strong id="miniTitle">Playing on TV</strong>
       <small id="miniMeta">Google TV</small>
     </div>
-    <button id="miniPlayPause" class="mini-play-btn" type="button" aria-label="Play or pause">⏸</button>
+    <button id="miniPlayPause" class="mini-play-btn" type="button" aria-label="Play or pause">
+      <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path d="M6 5h4v14H6zm8 0h4v14h-4z"/></svg>
+    </button>
     <div class="mini-progress-track" aria-hidden="true">
       <div id="miniProgressFill" class="mini-progress-fill"></div>
     </div>
@@ -468,7 +470,9 @@
       <div class="nf-sheet-handle"></div>
       <div class="nf-sheet-header">
         <h3 id="sheetTitle">Choose</h3>
-        <button id="sheetCloseBtn" class="nf-icon-btn nf-icon-btn--sm" type="button" aria-label="Close">✕</button>
+        <button id="sheetCloseBtn" class="nf-icon-btn nf-icon-btn--sm" type="button" aria-label="Close">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
       </div>
       <div id="sheetList" class="nf-sheet-list"></div>
     </div>
@@ -479,7 +483,9 @@
     <form method="dialog" class="settings-card">
       <div class="nf-section-head">
         <h2 data-i18n="settingsTitle">Settings</h2>
-        <button class="nf-icon-btn nf-icon-btn--sm" value="cancel" aria-label="Close settings">✕</button>
+        <button class="nf-icon-btn nf-icon-btn--sm" value="cancel" aria-label="Close settings">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
       </div>
 
       <h3 data-i18n="settingsAppearance">Appearance & language</h3>
@@ -570,7 +576,9 @@
     <form id="inputDialogForm" method="dialog" class="settings-card">
       <div class="nf-section-head">
         <h2 id="inputDialogTitle">Input</h2>
-        <button id="inputDialogCloseBtn" type="button" class="nf-icon-btn nf-icon-btn--sm" aria-label="Close">✕</button>
+        <button id="inputDialogCloseBtn" type="button" class="nf-icon-btn nf-icon-btn--sm" aria-label="Close">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
       </div>
       <input id="inputDialogField" type="text" autocomplete="off">
       <div class="inline-row" style="margin-top:14px">

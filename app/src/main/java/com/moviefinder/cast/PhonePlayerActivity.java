@@ -33,6 +33,7 @@ import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.SeekBar;
@@ -210,7 +211,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
     private ProgressBar spinner;
     private FrameLayout overlay;
     private TextView titleView;
-    private TextView playPauseBtn;
+    private ImageView playPauseBtn;
     private SeekBar seekBar;
     private TextView elapsedText;
     private TextView durationText;
@@ -225,7 +226,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
     private TextView speedBtn;
     private TextView zoomBtn;
     private TextView sleepBtn;
-    private TextView rotateBtn;
+    private ImageView rotateBtn;
     private TextView unlockBtn;
     private TextView gestureHud;
 
@@ -360,7 +361,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
                         sleepDeadlineMs = 0L;
                         updateSleepButtonLabel();
                         if (player.isPlaying()) player.pause();
-                        showHud(tr("🌙 Sleep timer paused playback", "🌙 Таймер сна поставил паузу"));
+                        showHud(tr("Sleep timer paused playback", "Таймер сна поставил паузу"));
                         setControlsVisible(true);
                     } else {
                         updateSleepButtonLabel();
@@ -558,7 +559,10 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         root.addView(gestureHud, hudLp);
 
         // Screen Unlock button (visible only when locked)
-        unlockBtn = makePillButton(tr("🔓 Unlock", "🔓 Разблокировать"), true, v -> setScreenLocked(false));
+        unlockBtn = makePillButton(tr("Unlock", "Разблокировать"), true, v -> setScreenLocked(false));
+        unlockBtn.setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_player_unlock, 0, 0, 0);
+        unlockBtn.setCompoundDrawablePadding(dp(6));
+        unlockBtn.setGravity(Gravity.CENTER_VERTICAL);
         unlockBtn.setVisibility(View.GONE);
         FrameLayout.LayoutParams unlockLp = new FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
@@ -593,7 +597,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         });
         nextUpBanner.addView(nextUpNowBtn);
 
-        TextView cancelNextBtn = makePillButton("✕", false, v -> {
+        ImageView cancelNextBtn = makeIconPillButton(R.drawable.ic_player_close, v -> {
             autoNextCancelled = true;
             handler.removeCallbacks(autoNextTick);
             nextUpBanner.setVisibility(View.GONE);
@@ -634,7 +638,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
             new int[]{Color.parseColor("#E0000000"), Color.TRANSPARENT}
         ));
 
-        TextView backBtn = makePillButton("←", false, v -> finishWithAction("closed"));
+        ImageView backBtn = makeIconPillButton(R.drawable.ic_player_back, v -> finishWithAction("closed"));
         topBar.addView(backBtn);
 
         titleView = new TextView(this);
@@ -649,7 +653,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         titleLp.rightMargin = dp(10);
         topBar.addView(titleView, titleLp);
 
-        TextView lockBtn = makePillButton("🔒", false, v -> setScreenLocked(true));
+        ImageView lockBtn = makeIconPillButton(R.drawable.ic_player_lock, v -> setScreenLocked(true));
         LinearLayout.LayoutParams lockLp = new LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
         );
@@ -675,21 +679,21 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         centerRow.setOrientation(LinearLayout.HORIZONTAL);
         centerRow.setGravity(Gravity.CENTER);
 
-        TextView back10 = makeCircleButton("↺ 10", 56, false, v -> {
+        ImageView back10 = makeCircleIconButton(R.drawable.ic_media_rew10, 56, false, v -> {
             seekByMs(-10_000);
-            showHud("« 10s");
+            showHud("-10s");
         });
         centerRow.addView(back10);
 
-        playPauseBtn = makeCircleButton("⏸", 72, true, v -> togglePlayPause());
+        playPauseBtn = makeCircleIconButton(R.drawable.ic_media_pause, 72, true, v -> togglePlayPause());
         LinearLayout.LayoutParams ppLp = new LinearLayout.LayoutParams(dp(72), dp(72));
         ppLp.leftMargin = dp(28);
         ppLp.rightMargin = dp(28);
         centerRow.addView(playPauseBtn, ppLp);
 
-        TextView fwd10 = makeCircleButton("10 ↻", 56, false, v -> {
+        ImageView fwd10 = makeCircleIconButton(R.drawable.ic_media_fwd10, 56, false, v -> {
             seekByMs(10_000);
-            showHud("10s »");
+            showHud("+10s");
         });
         centerRow.addView(fwd10);
 
@@ -750,7 +754,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         durationText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         scrubRow.addView(durationText);
 
-        rotateBtn = makePillButton("⛶", false, v -> toggleOrientationManual());
+        rotateBtn = makeIconPillButton(R.drawable.ic_player_rotate, v -> toggleOrientationManual());
         LinearLayout.LayoutParams rotLp = new LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
         );
@@ -765,7 +769,10 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         pillsRow.setOrientation(LinearLayout.HORIZONTAL);
         pillsRow.setGravity(Gravity.CENTER_VERTICAL);
 
-        prevBtn = makePillButton(tr("⏮ Prev", "⏮ Пред."), false, v -> requestEpisodeSwitch("prevEpisode"));
+        prevBtn = makePillButton(tr("Prev", "Пред."), false, v -> requestEpisodeSwitch("prevEpisode"));
+        prevBtn.setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_player_prev, 0, 0, 0);
+        prevBtn.setCompoundDrawablePadding(dp(4));
+        prevBtn.setGravity(Gravity.CENTER_VERTICAL);
         prevBtn.setVisibility(hasPrev ? View.VISIBLE : View.GONE);
         addPillSpacing(pillsRow, prevBtn);
 
@@ -792,10 +799,16 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         zoomBtn = makePillButton(getResizeLabel(resizeModeIndex), false, v -> cycleResizeMode());
         addPillSpacing(pillsRow, zoomBtn);
 
-        sleepBtn = makePillButton(tr("🌙 Sleep", "🌙 Сон"), false, v -> showSleepTimerDialog());
+        sleepBtn = makePillButton(tr("Sleep", "Сон"), false, v -> showSleepTimerDialog());
+        sleepBtn.setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_player_sleep, 0, 0, 0);
+        sleepBtn.setCompoundDrawablePadding(dp(5));
+        sleepBtn.setGravity(Gravity.CENTER_VERTICAL);
         addPillSpacing(pillsRow, sleepBtn);
 
-        nextBtn = makePillButton(tr("Next ⏭", "След. ⏭"), false, v -> requestEpisodeSwitch("nextEpisode"));
+        nextBtn = makePillButton(tr("Next", "След."), false, v -> requestEpisodeSwitch("nextEpisode"));
+        nextBtn.setCompoundDrawablesRelativeWithIntrinsicBounds(0, 0, R.drawable.ic_media_next, 0);
+        nextBtn.setCompoundDrawablePadding(dp(4));
+        nextBtn.setGravity(Gravity.CENTER_VERTICAL);
         nextBtn.setVisibility(hasNext ? View.VISIBLE : View.GONE);
         addPillSpacing(pillsRow, nextBtn);
 
@@ -823,12 +836,12 @@ public final class PhonePlayerActivity extends AppCompatActivity {
             setControlsVisible(false);
             if (nextUpBanner != null) nextUpBanner.setVisibility(View.GONE);
             revealUnlockButton();
-            showHud(tr("🔒 Screen locked", "🔒 Экран заблокирован"));
+            showHud(tr("Screen locked", "Экран заблокирован"));
         } else {
             handler.removeCallbacks(hideUnlockTask);
             if (unlockBtn != null) unlockBtn.setVisibility(View.GONE);
             setControlsVisible(true);
-            showHud(tr("🔓 Screen unlocked", "🔓 Экран разблокирован"));
+            showHud(tr("Screen unlocked", "Экран разблокирован"));
         }
     }
 
@@ -870,12 +883,12 @@ public final class PhonePlayerActivity extends AppCompatActivity {
     private void updateSleepButtonLabel() {
         if (sleepBtn == null) return;
         if (sleepEndOfVideo) {
-            sleepBtn.setText(tr("🌙 End", "🌙 До конца"));
+            sleepBtn.setText(tr("End", "До конца"));
         } else if (sleepDeadlineMs > 0L) {
             long mins = Math.max(1L, (sleepDeadlineMs - System.currentTimeMillis() + 59_999L) / 60_000L);
-            sleepBtn.setText("🌙 " + mins + (isRu ? "м" : "m"));
+            sleepBtn.setText(mins + (isRu ? "м" : "m"));
         } else {
-            sleepBtn.setText(tr("🌙 Sleep", "🌙 Сон"));
+            sleepBtn.setText(tr("Sleep", "Сон"));
         }
     }
 
@@ -901,11 +914,11 @@ public final class PhonePlayerActivity extends AppCompatActivity {
                 } else if (m < 0) {
                     sleepDeadlineMs = 0L;
                     sleepEndOfVideo = true;
-                    showHud(tr("🌙 Will pause at end of video", "🌙 Пауза в конце видео"));
+                    showHud(tr("Will pause at end of video", "Пауза в конце видео"));
                 } else {
                     sleepEndOfVideo = false;
                     sleepDeadlineMs = System.currentTimeMillis() + m * 60_000L;
-                    showHud("🌙 " + labels[which]);
+                    showHud(tr("Sleep: ", "Сон: ") + labels[which]);
                 }
                 updateSleepButtonLabel();
                 scheduleHideControls();
@@ -998,13 +1011,13 @@ public final class PhonePlayerActivity extends AppCompatActivity {
                         WindowManager.LayoutParams wlp = getWindow().getAttributes();
                         wlp.screenBrightness = next;
                         getWindow().setAttributes(wlp);
-                        showHud("☀ " + Math.round(next * 100) + "%");
+                        showHud(tr("Brightness ", "Яркость ") + Math.round(next * 100) + "%");
                     } else if (gestureMode == 2 && audioManager != null) {
                         float delta = dy / (h * 0.65f);
                         int nextVol = Math.max(0, Math.min(maxVolume, Math.round(startVolume + delta * maxVolume)));
                         audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, nextVol, 0);
                         int pct = Math.round((nextVol * 100f) / maxVolume);
-                        showHud("🔊 " + pct + "%");
+                        showHud(tr("Volume ", "Громкость ") + pct + "%");
                     }
                     break;
                 case MotionEvent.ACTION_UP:
@@ -1140,7 +1153,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
                     if (sleepEndOfVideo) {
                         sleepEndOfVideo = false;
                         updateSleepButtonLabel();
-                        showHud(tr("🌙 Sleep timer finished", "🌙 Таймер сна завершён"));
+                        showHud(tr("Sleep timer finished", "Таймер сна завершён"));
                         setControlsVisible(true);
                     } else if (hasNext && autoNextEnabled && !autoNextCancelled && !inPipMode) {
                         autoNextCountdown = 8;
@@ -1373,24 +1386,41 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         return tv;
     }
 
-    private TextView makeCircleButton(String label, int sizeDp, boolean primary, View.OnClickListener listener) {
-        TextView tv = new TextView(this);
-        tv.setText(label);
-        tv.setGravity(Gravity.CENTER);
-        tv.setTextColor(primary ? Color.BLACK : Color.WHITE);
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, primary ? 24 : 13);
-        tv.setTypeface(Typeface.DEFAULT_BOLD);
+    private ImageView makeIconPillButton(int drawableRes, View.OnClickListener listener) {
+        ImageView iv = new ImageView(this);
+        iv.setImageResource(drawableRes);
+        iv.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        iv.setPadding(dp(10), dp(7), dp(10), dp(7));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(Color.parseColor("#B8141414"));
+        bg.setCornerRadius(dp(6));
+        bg.setStroke(dp(1), Color.parseColor("#38FFFFFF"));
+        iv.setBackground(bg);
+        iv.setOnClickListener(v -> {
+            scheduleHideControls();
+            listener.onClick(v);
+        });
+        return iv;
+    }
+
+    private ImageView makeCircleIconButton(int drawableRes, int sizeDp, boolean primary, View.OnClickListener listener) {
+        ImageView iv = new ImageView(this);
+        iv.setImageResource(drawableRes);
+        iv.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        iv.setImageTintList(ColorStateList.valueOf(primary ? Color.BLACK : Color.WHITE));
+        int pad = dp(primary ? 18 : 14);
+        iv.setPadding(pad, pad, pad, pad);
         GradientDrawable bg = new GradientDrawable();
         bg.setShape(GradientDrawable.OVAL);
         bg.setColor(primary ? Color.WHITE : Color.parseColor("#99000000"));
         if (!primary) bg.setStroke(dp(1), Color.parseColor("#55FFFFFF"));
-        tv.setBackground(bg);
-        tv.setLayoutParams(new LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp)));
-        tv.setOnClickListener(v -> {
+        iv.setBackground(bg);
+        iv.setLayoutParams(new LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp)));
+        iv.setOnClickListener(v -> {
             scheduleHideControls();
             listener.onClick(v);
         });
-        return tv;
+        return iv;
     }
 
     private void showHud(String msg) {
@@ -1410,7 +1440,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
 
     private void updatePlayPauseLabel() {
         if (playPauseBtn != null && player != null) {
-            playPauseBtn.setText(player.isPlaying() ? "⏸" : "▶");
+            playPauseBtn.setImageResource(player.isPlaying() ? R.drawable.ic_media_pause : R.drawable.ic_media_play);
         }
     }
 
@@ -1517,13 +1547,13 @@ public final class PhonePlayerActivity extends AppCompatActivity {
             labels.add((i == currentSubtitleIndex ? "✓ " : "") + subtitles.get(i).label);
         }
         final int idxOnline = !imdbId.isEmpty() ? labels.size() : -1;
-        if (idxOnline >= 0) labels.add(tr("🔍 Find more subtitles online…", "🔍 Найти субтитры онлайн…"));
+        if (idxOnline >= 0) labels.add(tr("Find more subtitles online…", "Найти субтитры онлайн…"));
         final int idxSync = labels.size();
-        labels.add(tr("⏱ Timing sync (", "⏱ Синхронизация (") + formatOffset(subtitleOffsetMs) + ")");
+        labels.add(tr("Timing sync (", "Синхронизация (") + formatOffset(subtitleOffsetMs) + ")");
         final int idxSize = labels.size();
-        labels.add(tr("Aa Text size (", "Aa Размер (") + subtitleSizeSp + "sp)");
+        labels.add(tr("Text size (", "Размер текста (") + subtitleSizeSp + "sp)");
         final int idxStyle = labels.size();
-        labels.add(tr("🎨 Style (Color & Background)", "🎨 Стиль (Цвет и фон)"));
+        labels.add(tr("Style (Color & Background)", "Стиль (Цвет и фон)"));
 
         new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
             .setTitle(tr("Subtitles", "Субтитры"))
@@ -1930,7 +1960,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
 
     private void updateRotateButtonLabel() {
         if (rotateBtn != null) {
-            rotateBtn.setText(isCurrentlyLandscape() ? "⟳" : "⛶");
+            rotateBtn.setContentDescription(isCurrentlyLandscape() ? "Portrait" : "Landscape");
         }
     }
 
