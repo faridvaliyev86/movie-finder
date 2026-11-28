@@ -39,6 +39,7 @@
   let toastTimer = null;
   let isSeeking = false;
   let isSlidingVol = false;
+  let volGuardUntilMs = 0;
   let activeTab = 'find';
   let prevTab = 'find';
   let activeDetailTab = 'similar';
@@ -235,6 +236,8 @@
     remoteSubBtn: document.getElementById('remoteSubBtn'),
     remoteSubVal: document.getElementById('remoteSubVal'),
     btnMute: document.getElementById('btnMute'),
+    btnVolDown: document.getElementById('btnVolDown'),
+    btnVolUp: document.getElementById('btnVolUp'),
     volumeSlider: document.getElementById('volumeSlider'),
     volumePct: document.getElementById('volumePct'),
     btnStopCast: document.getElementById('btnStopCast'),
@@ -5119,11 +5122,15 @@
     els.miniPlayPause.appendChild(createSvgPathIcon(playing ? 'M6 5h4v14H6zm8 0h4v14h-4z' : 'M8 5v14l11-7z', 18));
 
     const volPct = Math.round((Number(state.volume) || 0) * 100);
-    if (!isSlidingVol) {
+    const volGuarded = isSlidingVol || Date.now() < volGuardUntilMs;
+    if (!volGuarded) {
       els.volumeSlider.value = volPct;
       setSliderFill(els.volumeSlider);
+      els.volumePct.textContent = state.muted ? t('muteLabel') : (volPct + '%');
     }
-    els.volumePct.textContent = state.muted ? t('muteLabel') : (volPct + '%');
+    if (els.btnMute) {
+      els.btnMute.setAttribute('aria-pressed', String(Boolean(state.muted)));
+    }
 
     if (activeMedia) {
       els.miniTitle.textContent = state.title;
@@ -5706,7 +5713,59 @@
     els.volumeSlider.addEventListener(ev, () => { isSlidingVol = false; });
   });
 
-  els.btnMute.addEventListener('click', () => native && native.toggleMute());
+  function nudgeVolumePct(deltaPct) {
+    const cur = Math.max(0, Math.min(100, Number(els.volumeSlider.value) || 0));
+    const next = Math.max(0, Math.min(100, cur + deltaPct));
+    els.volumeSlider.value = next;
+    setSliderFill(els.volumeSlider);
+    els.volumePct.textContent = next + '%';
+    if (els.btnMute) els.btnMute.setAttribute('aria-pressed', 'false');
+    volGuardUntilMs = Date.now() + 1800;
+    if (native && native.setVolume) {
+      if (lastCastState && lastCastState.muted && native.toggleMute) {
+        native.toggleMute();
+      }
+      native.setVolume(next / 100);
+    }
+  }
+
+  function attachVolumeStepper(btn, deltaPct) {
+    if (!btn) return;
+    let holdDelay = null;
+    let repeatTimer = null;
+    let handledPointer = false;
+    const stopRepeat = () => {
+      if (holdDelay) { clearTimeout(holdDelay); holdDelay = null; }
+      if (repeatTimer) { clearInterval(repeatTimer); repeatTimer = null; }
+    };
+    btn.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      handledPointer = true;
+      stopRepeat();
+      nudgeVolumePct(deltaPct);
+      holdDelay = setTimeout(() => {
+        repeatTimer = setInterval(() => nudgeVolumePct(deltaPct), 110);
+      }, 360);
+    });
+    ['pointerup', 'pointercancel', 'pointerleave', 'blur'].forEach((ev) => {
+      btn.addEventListener(ev, stopRepeat);
+    });
+    btn.addEventListener('click', (e) => {
+      if (handledPointer) {
+        handledPointer = false;
+        e.preventDefault();
+        return;
+      }
+      nudgeVolumePct(deltaPct);
+    });
+  }
+
+  els.btnMute.addEventListener('click', () => {
+    volGuardUntilMs = 0;
+    if (native) native.toggleMute();
+  });
+  attachVolumeStepper(els.btnVolDown, -2);
+  attachVolumeStepper(els.btnVolUp, 2);
   els.volumeSlider.addEventListener('input', () => {
     isSlidingVol = true;
     setSliderFill(els.volumeSlider);
@@ -5714,6 +5773,7 @@
   });
   els.volumeSlider.addEventListener('change', () => {
     isSlidingVol = false;
+    volGuardUntilMs = Date.now() + 1500;
     setSliderFill(els.volumeSlider);
     if (native) native.setVolume(Number(els.volumeSlider.value) / 100);
   });
@@ -5818,7 +5878,7 @@
   });
 
   // Init
-  const version = native && native.getAppVersion ? native.getAppVersion() : '5.6.4';
+  const version = native && native.getAppVersion ? native.getAppVersion() : '5.6.5';
   els.appVersion.textContent = 'Movie Finder v' + version;
   applyTheme(settings.theme);
   applyLanguage(settings.lang, true);
