@@ -74,4 +74,12 @@ public class LocalStreamProxyTest {
         assertFalse(srt.contains("<b>"));
         assertTrue(srt.contains("2\r\n00:01:23,400 --> 00:01:25,000\r\nShort timestamp"));
     }
+
+    @Test
+    public void parseTotalFromContentRangeHandlesWildcardAndExactTotals() {
+        assertEquals(123456789L, LocalStreamProxy.parseTotalFromContentRange("bytes 0-0/123456789"));
+        assertEquals(-1L, LocalStreamProxy.parseTotalFromContentRange("bytes 0-0/*"));
+        assertEquals(-1L, LocalStreamProxy.parseTotalFromContentRange(null));
+        assertEquals(-1L, LocalStreamProxy.parseTotalFromContentRange("invalid"));
+    }
 }

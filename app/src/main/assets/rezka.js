@@ -330,11 +330,19 @@
     if (l.includes('рус') || l.includes('rus')) return 'ru';
     if (l.includes('анг') || l.includes('eng')) return 'en';
     if (l.includes('укр') || l.includes('ukr')) return 'uk';
+    if (l.includes('азер') || l.includes('azer')) return 'az';
     if (l.includes('нем') || l.includes('ger') || l.includes('deu')) return 'de';
     if (l.includes('фра') || l.includes('fre') || l.includes('fra')) return 'fr';
     if (l.includes('исп') || l.includes('spa')) return 'es';
+    if (l.includes('итал') || l.includes('ita')) return 'it';
+    if (l.includes('порт') || l.includes('por')) return 'pt';
+    if (l.includes('пол') || l.includes('pol')) return 'pl';
     if (l.includes('тур') || l.includes('tur')) return 'tr';
-    return 'en';
+    if (l.includes('араб') || l.includes('ara')) return 'ar';
+    if (l.includes('япон') || l.includes('jap') || l.includes('jpn')) return 'ja';
+    if (l.includes('кор') || l.includes('kor')) return 'ko';
+    if (l.includes('кит') || l.includes('chi') || l.includes('zho')) return 'zh';
+    return '';
   }
 
   function parseSubtitlesString(raw) {

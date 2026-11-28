@@ -135,9 +135,11 @@ public final class CastController {
     private String lastStreamUrl = "";
     private boolean lastHasNext = false;
     private boolean polling;
+    private volatile boolean holdingProxyForReconnect = false;
     private final Runnable delayedProxyStopTask = new Runnable() {
         @Override
         public void run() {
+            holdingProxyForReconnect = false;
             if (!isConnected()) {
                 StreamProxyService.stop(activity);
             }
@@ -168,12 +170,14 @@ public final class CastController {
     private final SessionManagerListener<CastSession> sessionListener = new SessionManagerListener<CastSession>() {
         @Override
         public void onSessionStarting(@NonNull CastSession session) {
+            holdingProxyForReconnect = false;
             handler.removeCallbacks(delayedProxyStopTask);
             listener.onCastEvent("connecting", "Connecting to TV...");
         }
 
         @Override
         public void onSessionStarted(@NonNull CastSession session, @NonNull String sessionId) {
+            holdingProxyForReconnect = false;
             handler.removeCallbacks(delayedProxyStopTask);
             attachSession(session);
             String name = getDeviceName(session);
@@ -187,6 +191,7 @@ public final class CastController {
 
         @Override
         public void onSessionStartFailed(@NonNull CastSession session, int error) {
+            holdingProxyForReconnect = false;
             pendingCast = null;
             int reason = -1;
             try {
@@ -208,9 +213,11 @@ public final class CastController {
             detachSession();
             handler.removeCallbacks(delayedProxyStopTask);
             if (error == 0) {
+                holdingProxyForReconnect = false;
                 StreamProxyService.stop(activity);
             } else {
                 // Keep local stream proxy alive briefly during unexpected drops so TV buffer/auto-resume survives
+                holdingProxyForReconnect = true;
                 Log.w(TAG, "Cast session ended unexpectedly (code " + error + "), holding proxy 12s");
                 handler.postDelayed(delayedProxyStopTask, 12_000L);
             }
@@ -220,11 +227,13 @@ public final class CastController {
 
         @Override
         public void onSessionResuming(@NonNull CastSession session, @NonNull String sessionId) {
+            holdingProxyForReconnect = false;
             handler.removeCallbacks(delayedProxyStopTask);
         }
 
         @Override
         public void onSessionResumed(@NonNull CastSession session, boolean wasSuspended) {
+            holdingProxyForReconnect = false;
             handler.removeCallbacks(delayedProxyStopTask);
             attachSession(session);
             emitState();
@@ -232,12 +241,15 @@ public final class CastController {
 
         @Override
         public void onSessionResumeFailed(@NonNull CastSession session, int error) {
+            holdingProxyForReconnect = false;
+            handler.removeCallbacks(delayedProxyStopTask);
             detachSession();
             emitState();
         }
 
         @Override
         public void onSessionSuspended(@NonNull CastSession session, int reason) {
+            holdingProxyForReconnect = true;
             emitState();
         }
     };
@@ -248,6 +260,7 @@ public final class CastController {
         try {
             castContext = CastContext.getSharedInstance(activity);
             sessionManager = castContext.getSessionManager();
+            sessionManager.addSessionManagerListener(sessionListener, CastSession.class);
             CastSession existing = sessionManager.getCurrentCastSession();
             if (existing != null && existing.isConnected()) {
                 attachSession(existing);
@@ -259,10 +272,14 @@ public final class CastController {
 
     public void onResume() {
         if (sessionManager != null) {
-            sessionManager.addSessionManagerListener(sessionListener, CastSession.class);
             CastSession existing = sessionManager.getCurrentCastSession();
             if (existing != null && existing.isConnected()) {
                 attachSession(existing);
+                if (pendingCast != null) {
+                    PendingCastRequest req = pendingCast;
+                    pendingCast = null;
+                    castMedia(req);
+                }
             } else if (currentSession != null) {
                 detachSession();
             }
@@ -272,18 +289,27 @@ public final class CastController {
     }
 
     public void onPause() {
-        if (sessionManager != null) {
-            sessionManager.removeSessionManagerListener(sessionListener, CastSession.class);
-        }
+        // Keep sessionListener registered while backgrounded/locked so unexpected Cast drops
+        // and session resumptions are handled without losing the local stream proxy grace window.
     }
 
     public void onDestroy() {
+        holdingProxyForReconnect = false;
         handler.removeCallbacks(delayedProxyStopTask);
         stopPolling();
+        if (sessionManager != null) {
+            try {
+                sessionManager.removeSessionManagerListener(sessionListener, CastSession.class);
+            } catch (Exception ignored) {}
+        }
         castWorker.shutdownNow();
         if (currentSession != null && currentSession.getRemoteMediaClient() != null) {
             currentSession.getRemoteMediaClient().unregisterCallback(mediaCallback);
         }
+    }
+
+    public boolean isHoldingProxyForReconnect() {
+        return holdingProxyForReconnect;
     }
 
     public boolean isConnected() {
@@ -574,6 +600,7 @@ public final class CastController {
                 } catch (Exception ignored) {
                 }
             }
+            holdingProxyForReconnect = false;
             handler.removeCallbacks(delayedProxyStopTask);
             detachSession();
             StreamProxyService.stop(activity);

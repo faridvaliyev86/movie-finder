@@ -292,6 +292,7 @@
     const byTypeNameExactYear = new Map();
     const byTypeNameFuzzyYear = new Map();
     const byTypeName = new Map();
+    const byTypeNameNoYear = new Map();
     const byNameYear = new Set();
     const byNameOnly = new Set();
     if (ratingsMap && typeof ratingsMap === 'object') {
@@ -316,6 +317,7 @@
             byNameYear.add(n + ':' + (y - 1));
             byNameYear.add(n + ':' + (y + 1));
           } else {
+            if (!byTypeNameNoYear.has(kNoYr)) byTypeNameNoYear.set(kNoYr, hit);
             byNameOnly.add(n);
           }
         }
@@ -335,6 +337,10 @@
         for (const n of names) {
           const fuzzy = byTypeNameFuzzyYear.get(type + '|' + n + ':' + y);
           if (fuzzy) return fuzzy;
+        }
+        for (const n of names) {
+          const noYrHit = byTypeNameNoYear.get(type + '|' + n);
+          if (noYrHit) return noYrHit;
         }
       } else {
         for (const n of names) {

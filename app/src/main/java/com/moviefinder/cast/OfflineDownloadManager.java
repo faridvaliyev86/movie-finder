@@ -50,7 +50,7 @@ public final class OfflineDownloadManager {
     public static final class DownloadItem {
         public final String id;
         public final String title;
-        public final String quality;
+        public volatile String quality;
         public final String mediaKey;
         public final String imdbId;
         public final String pageUrl;
@@ -58,8 +58,8 @@ public final class OfflineDownloadManager {
         public volatile String referer;
         public final String userAgent;
         public volatile String cookie;
-        public final String mimeType;
-        public final String videoPath;
+        public volatile String mimeType;
+        public volatile String videoPath;
         public final String posterUrl;
         public String posterPath;
         public String subtitleLabel;
@@ -256,11 +256,28 @@ public final class OfflineDownloadManager {
                 if (STATUS_COMPLETED.equals(existing.status) || STATUS_DOWNLOADING.equals(existing.status)) {
                     return existing.id;
                 }
-                existing.downloadUrl = downloadUrl == null ? existing.downloadUrl : downloadUrl;
-                existing.referer = referer == null ? existing.referer : referer;
-                existing.cookie = cookie == null ? existing.cookie : cookie;
-                resumeDownload(existing.id);
-                return existing.id;
+                String nextUrl = downloadUrl == null ? existing.downloadUrl : downloadUrl;
+                String nextQuality = quality == null ? existing.quality : quality;
+                boolean oldIsHls = existing.downloadUrl != null && existing.downloadUrl.toLowerCase(Locale.ROOT).contains(".m3u8");
+                boolean newIsHls = nextUrl != null && nextUrl.toLowerCase(Locale.ROOT).contains(".m3u8");
+                boolean formatChanged = oldIsHls != newIsHls;
+                boolean qualityChanged = !nextQuality.equals(existing.quality);
+                if (formatChanged) {
+                    deleteDownload(existing.id);
+                } else {
+                    if (qualityChanged) {
+                        deleteQuietly(existing.videoPath);
+                        existing.quality = nextQuality;
+                        existing.completedSegments = 0;
+                        existing.bytesDownloaded = 0L;
+                        existing.totalBytes = 0L;
+                    }
+                    existing.downloadUrl = nextUrl;
+                    existing.referer = referer == null ? existing.referer : referer;
+                    existing.cookie = cookie == null ? existing.cookie : cookie;
+                    resumeDownload(existing.id);
+                    return existing.id;
+                }
             }
         }
         String id = UUID.randomUUID().toString().replace("-", "").substring(0, 12);
@@ -401,6 +418,16 @@ public final class OfflineDownloadManager {
     public boolean refreshDownloadUrlAndResume(String id, String newUrl, String referer, String cookie) {
         DownloadItem item = items.get(id);
         if (item == null || newUrl == null || newUrl.isEmpty()) return false;
+        boolean oldIsHls = item.downloadUrl != null && item.downloadUrl.toLowerCase(Locale.ROOT).contains(".m3u8");
+        boolean newIsHls = newUrl.toLowerCase(Locale.ROOT).contains(".m3u8");
+        if (oldIsHls != newIsHls) {
+            deleteQuietly(item.videoPath);
+            item.videoPath = new File(baseDir, item.id + (newIsHls ? ".ts" : ".mp4")).getAbsolutePath();
+            item.mimeType = newIsHls ? "video/mp2t" : "video/mp4";
+            item.completedSegments = 0;
+            item.bytesDownloaded = 0L;
+            item.totalBytes = 0L;
+        }
         item.downloadUrl = newUrl;
         if (referer != null && !referer.isEmpty()) item.referer = referer;
         if (cookie != null) item.cookie = cookie;
@@ -490,8 +517,7 @@ public final class OfflineDownloadManager {
     private void downloadProgressiveMp4(DownloadItem item, AtomicBoolean cancelled) throws Exception {
         File outFile = new File(item.videoPath);
         long existingLen = outFile.exists() ? outFile.length() : 0L;
-        HttpURLConnection conn = openConnection(item.downloadUrl, item.referer, item.userAgent, item.cookie, existingLen);
-        activeConnections.put(item.id, conn);
+        HttpURLConnection conn = openConnection(item.downloadUrl, item.referer, item.userAgent, item.cookie, existingLen, item.id, cancelled);
         try {
             int code = conn.getResponseCode();
             if (code == 416 && existingLen > 0) {
@@ -506,10 +532,10 @@ public final class OfflineDownloadManager {
                         }
                     } catch (NumberFormatException ignored) {}
                 }
+                activeConnections.remove(item.id, conn);
                 conn.disconnect();
                 existingLen = 0L;
-                conn = openConnection(item.downloadUrl, item.referer, item.userAgent, item.cookie, 0L);
-                activeConnections.put(item.id, conn);
+                conn = openConnection(item.downloadUrl, item.referer, item.userAgent, item.cookie, 0L, item.id, cancelled);
                 code = conn.getResponseCode();
             }
 
@@ -557,18 +583,18 @@ public final class OfflineDownloadManager {
 
     private void downloadHlsToTs(DownloadItem item, AtomicBoolean cancelled) throws Exception {
         String playlistUrl = item.downloadUrl;
-        String manifest = fetchString(playlistUrl, item.referer, item.userAgent, item.cookie);
+        String manifest = fetchString(playlistUrl, item.referer, item.userAgent, item.cookie, item.id, cancelled);
         if (manifest != null && manifest.contains("#EXT-X-STREAM-INF")) {
             String bestVariant = pickBestHlsVariant(manifest, playlistUrl);
             if (bestVariant != null && !bestVariant.isEmpty()) {
                 playlistUrl = bestVariant;
-                manifest = fetchString(playlistUrl, item.referer, item.userAgent, item.cookie);
+                manifest = fetchString(playlistUrl, item.referer, item.userAgent, item.cookie, item.id, cancelled);
             }
         }
         List<String> segments = extractHlsSegments(manifest, playlistUrl);
         if (segments.size() == 1 && segments.get(0).toLowerCase(Locale.ROOT).contains(".m3u8")) {
             playlistUrl = segments.get(0);
-            manifest = fetchString(playlistUrl, item.referer, item.userAgent, item.cookie);
+            manifest = fetchString(playlistUrl, item.referer, item.userAgent, item.cookie, item.id, cancelled);
             segments = extractHlsSegments(manifest, playlistUrl);
         }
         if (manifest.contains("#EXT-X-KEY") && !manifest.contains("METHOD=NONE")) {
@@ -596,8 +622,7 @@ public final class OfflineDownloadManager {
                 long segStartPos = fos.getChannel().position();
                 long segBytes = 0L;
                 long expectedSegBytes = -1L;
-                HttpURLConnection segConn = openConnection(segments.get(i), item.referer, item.userAgent, item.cookie, 0L);
-                activeConnections.put(item.id, segConn);
+                HttpURLConnection segConn = openConnection(segments.get(i), item.referer, item.userAgent, item.cookie, 0L, item.id, cancelled);
                 try {
                     if (segConn.getResponseCode() < 200 || segConn.getResponseCode() >= 300) {
                         throw new IOException("Segment HTTP " + segConn.getResponseCode());
@@ -689,11 +714,7 @@ public final class OfflineDownloadManager {
         for (String raw : manifest.split("\\r?\\n")) {
             String line = raw.trim();
             if (line.isEmpty() || line.startsWith("#")) continue;
-            try {
-                list.add(URI.create(baseUrl).resolve(line).toString());
-            } catch (Exception e) {
-                list.add(line);
-            }
+            list.add(resolveUrlSafe(baseUrl, line));
         }
         return list;
     }
@@ -701,7 +722,7 @@ public final class OfflineDownloadManager {
     private void downloadSmallFile(String url, String referer, String ua, String cookie, File dest) {
         HttpURLConnection conn = null;
         try {
-            conn = openConnection(url, referer, ua, cookie, 0L);
+            conn = openConnection(url, referer, ua, cookie, 0L, null, null);
             if (conn.getResponseCode() >= 200 && conn.getResponseCode() < 300) {
                 try (InputStream in = conn.getInputStream(); FileOutputStream fos = new FileOutputStream(dest)) {
                     byte[] buf = new byte[16 * 1024];
@@ -718,7 +739,7 @@ public final class OfflineDownloadManager {
     private void downloadSubtitleAsVtt(String url, String referer, String ua, String cookie, File dest) {
         try {
             boolean ext = url.contains("strem.io");
-            String text = fetchString(url, ext ? "" : referer, ua, ext ? "" : cookie);
+            String text = fetchString(url, ext ? "" : referer, ua, ext ? "" : cookie, null, null);
             if (text != null && !text.isEmpty()) {
                 String vtt = LocalStreamProxy.convertSrtToVtt(text);
                 try (FileOutputStream fos = new FileOutputStream(dest)) {
@@ -729,8 +750,8 @@ public final class OfflineDownloadManager {
         }
     }
 
-    private static String fetchString(String url, String referer, String ua, String cookie) throws Exception {
-        HttpURLConnection conn = openConnection(url, referer, ua, cookie, 0L);
+    private String fetchString(String url, String referer, String ua, String cookie, String itemId, AtomicBoolean cancelled) throws Exception {
+        HttpURLConnection conn = openConnection(url, referer, ua, cookie, 0L, itemId, cancelled);
         try {
             if (conn.getResponseCode() < 200 || conn.getResponseCode() >= 300) {
                 throw new IOException("HTTP " + conn.getResponseCode());
@@ -741,6 +762,7 @@ public final class OfflineDownloadManager {
                 int n;
                 int total = 0;
                 while ((n = in.read(buf)) != -1) {
+                    if (cancelled != null && cancelled.get()) throw new IOException("Cancelled");
                     total += n;
                     if (total > 8 * 1024 * 1024) break;
                     out.write(buf, 0, n);
@@ -748,6 +770,7 @@ public final class OfflineDownloadManager {
             }
             return out.toString(StandardCharsets.UTF_8.name());
         } finally {
+            if (itemId != null) activeConnections.remove(itemId, conn);
             conn.disconnect();
         }
     }
@@ -759,34 +782,48 @@ public final class OfflineDownloadManager {
         return a.equals(b) || a.endsWith("." + b) || b.endsWith("." + a);
     }
 
-    private static HttpURLConnection openConnection(String startUrl, String referer, String ua, String cookie, long rangeStart) throws Exception {
+    private HttpURLConnection openConnection(
+        String startUrl, String referer, String ua, String cookie, long rangeStart,
+        String itemId, AtomicBoolean cancelled
+    ) throws Exception {
         String current = startUrl;
         String initHost = "";
         String refHost = "";
         try { initHost = new URL(startUrl).getHost(); } catch (Exception ignored) {}
         try { if (referer != null && !referer.isEmpty()) refHost = new URL(referer).getHost(); } catch (Exception ignored) {}
         for (int hops = 0; hops < 6; hops++) {
+            if (cancelled != null && cancelled.get()) {
+                throw new IOException("Cancelled");
+            }
             URL u = new URL(current);
             String reqHost = u.getHost();
             HttpURLConnection conn = (HttpURLConnection) u.openConnection();
-            conn.setInstanceFollowRedirects(false);
-            conn.setConnectTimeout(15_000);
-            conn.setReadTimeout(30_000);
-            if (ua != null && !ua.isEmpty()) conn.setRequestProperty("User-Agent", ua);
-            if (referer != null && !referer.isEmpty()) conn.setRequestProperty("Referer", referer);
-            if (cookie != null && !cookie.isEmpty() && (sameDomain(reqHost, initHost) || sameDomain(reqHost, refHost))) {
-                conn.setRequestProperty("Cookie", cookie);
-            }
-            if (rangeStart > 0) conn.setRequestProperty("Range", "bytes=" + rangeStart + "-");
-            int code = conn.getResponseCode();
-            if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
-                String loc = conn.getHeaderField("Location");
+            if (itemId != null) activeConnections.put(itemId, conn);
+            try {
+                conn.setInstanceFollowRedirects(false);
+                conn.setConnectTimeout(15_000);
+                conn.setReadTimeout(30_000);
+                if (ua != null && !ua.isEmpty()) conn.setRequestProperty("User-Agent", ua);
+                if (referer != null && !referer.isEmpty()) conn.setRequestProperty("Referer", referer);
+                if (cookie != null && !cookie.isEmpty() && (sameDomain(reqHost, initHost) || sameDomain(reqHost, refHost))) {
+                    conn.setRequestProperty("Cookie", cookie);
+                }
+                if (rangeStart > 0) conn.setRequestProperty("Range", "bytes=" + rangeStart + "-");
+                int code = conn.getResponseCode();
+                if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+                    String loc = conn.getHeaderField("Location");
+                    if (itemId != null) activeConnections.remove(itemId, conn);
+                    conn.disconnect();
+                    if (loc == null || loc.isEmpty()) throw new IOException("Redirect without Location");
+                    current = resolveUrlSafe(current, loc);
+                    continue;
+                }
+                return conn;
+            } catch (Exception e) {
+                if (itemId != null) activeConnections.remove(itemId, conn);
                 conn.disconnect();
-                if (loc == null || loc.isEmpty()) throw new IOException("Redirect without Location");
-                current = resolveUrlSafe(current, loc);
-                continue;
+                throw e;
             }
-            return conn;
         }
         throw new IOException("Too many redirects");
     }

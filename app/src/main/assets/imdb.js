@@ -336,6 +336,34 @@
     if (filters.year && /^\d{4}$/.test(filters.year)) {
       return [CINEMETA_BASE + '/' + type + '/year/genre=' + encodeURIComponent(filters.year) + skipSeg + '.json'];
     }
+    if (filters.year === 'pre1950') {
+      const start = 1930;
+      const end = 1949;
+      const preUrls = [];
+      const bucket = (page - 1) % 4;
+      const yearSkip = Math.floor((page - 1) / 4) * 50;
+      const ySkipSeg = yearSkip > 0 ? ('/skip=' + yearSkip) : '';
+      for (let y = end; y >= start; y--) {
+        if (((end - y) % 4) === bucket) {
+          preUrls.push(CINEMETA_BASE + '/' + type + '/year/genre=' + y + ySkipSeg + '.json');
+        }
+      }
+      return preUrls;
+    }
+    if (filters.year === 'classic') {
+      const start = 1950;
+      const end = 1989;
+      const classicUrls = [];
+      const bucket = (page - 1) % 8;
+      const yearSkip = Math.floor((page - 1) / 8) * 50;
+      const ySkipSeg = yearSkip > 0 ? ('/skip=' + yearSkip) : '';
+      for (let y = end; y >= start; y--) {
+        if (((end - y) % 8) === bucket) {
+          classicUrls.push(CINEMETA_BASE + '/' + type + '/year/genre=' + y + ySkipSeg + '.json');
+        }
+      }
+      return classicUrls;
+    }
     const decMatch = filters.year ? String(filters.year).match(/^(\d{4})s$/) : null;
     if (decMatch) {
       const start = Number(decMatch[1]);

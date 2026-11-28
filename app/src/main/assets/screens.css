@@ -1454,6 +1454,12 @@
   gap: 8px;
 }
 
+.volume-row .nf-slider {
+  flex: 1 1 0;
+  min-width: 0;
+  width: auto;
+}
+
 .vol-mute-btn .vol-svg-off {
   display: none;
 }

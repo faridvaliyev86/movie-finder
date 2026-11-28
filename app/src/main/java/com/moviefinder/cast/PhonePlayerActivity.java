@@ -378,6 +378,12 @@ public final class PhonePlayerActivity extends AppCompatActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        readExtras();
+        if (streamUrl.isEmpty()) {
+            Toast.makeText(this, tr("No stream URL", "Нет ссылки на видео"), Toast.LENGTH_SHORT).show();
+            finish();
+            return;
+        }
         activeInstance = this;
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         audioManager = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
@@ -385,7 +391,6 @@ public final class PhonePlayerActivity extends AppCompatActivity {
             maxVolume = Math.max(1, audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC));
         }
 
-        readExtras();
         SharedPreferences prefs = getSharedPreferences(PREFS_PROGRESS, MODE_PRIVATE);
         subtitleSizeSp = prefs.getInt(PREF_SUB_SIZE_SP, 18);
         subtitleColorMode = prefs.getInt(PREF_SUB_COLOR, 0);
@@ -1332,6 +1337,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
                 String nextMediaKey = p.optString("mediaKey", mediaKey);
                 if (!nextMediaKey.equals(mediaKey)) {
                     mediaKey = nextMediaKey;
+                    lastAddedSubJson = "";
                     subtitleOffsetMs = mediaKey.isEmpty()
                         ? 0
                         : getSharedPreferences(PREFS_PROGRESS, MODE_PRIVATE).getInt("sub_off_" + mediaKey, 0);
@@ -1342,6 +1348,8 @@ public final class PhonePlayerActivity extends AppCompatActivity {
             completedSent = false;
             autoNextCancelled = false;
             autoNextCountdown = 0;
+            handler.removeCallbacks(autoNextTick);
+            if (nextUpBanner != null) nextUpBanner.setVisibility(View.GONE);
 
             if (prevBtn != null) prevBtn.setVisibility(hasPrev ? View.VISIBLE : View.GONE);
             if (nextBtn != null) nextBtn.setVisibility(hasNext ? View.VISIBLE : View.GONE);
@@ -1779,21 +1787,45 @@ public final class PhonePlayerActivity extends AppCompatActivity {
                 } catch (Exception ignored) {
                 }
             } else {
-                HttpURLConnection conn = null;
-                try {
-                    conn = (HttpURLConnection) new URL(track.url).openConnection();
-                    conn.setConnectTimeout(10_000);
-                    conn.setReadTimeout(12_000);
-                    conn.setInstanceFollowRedirects(true);
-                    if (!userAgent.isEmpty()) conn.setRequestProperty("User-Agent", userAgent);
-                    if (!referer.isEmpty() && !track.url.contains("strem.io")) conn.setRequestProperty("Referer", referer);
-                    if (!cookie.isEmpty() && !track.url.contains("strem.io")) conn.setRequestProperty("Cookie", cookie);
-                    if (conn.getResponseCode() >= 200 && conn.getResponseCode() < 300) {
-                        parsed = parseSubtitles(readAllUtf8(conn.getInputStream()));
+                String current = track.url;
+                boolean externalSub = track.url.contains("strem.io");
+                String initHost = "";
+                String refHost = "";
+                try { initHost = new URL(track.url).getHost(); } catch (Exception ignored) {}
+                try { if (!referer.isEmpty()) refHost = new URL(referer).getHost(); } catch (Exception ignored) {}
+                for (int hops = 0; hops < 6; hops++) {
+                    HttpURLConnection conn = null;
+                    try {
+                        URL reqUrl = new URL(current);
+                        String reqHost = reqUrl.getHost();
+                        conn = (HttpURLConnection) reqUrl.openConnection();
+                        conn.setConnectTimeout(10_000);
+                        conn.setReadTimeout(12_000);
+                        conn.setInstanceFollowRedirects(false);
+                        if (!userAgent.isEmpty()) conn.setRequestProperty("User-Agent", userAgent);
+                        if (!referer.isEmpty() && !externalSub) conn.setRequestProperty("Referer", referer);
+                        if (!cookie.isEmpty() && !externalSub
+                            && (sameDomainHost(reqHost, initHost) || sameDomainHost(reqHost, refHost))) {
+                            conn.setRequestProperty("Cookie", cookie);
+                        }
+                        int code = conn.getResponseCode();
+                        if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+                            String loc = conn.getHeaderField("Location");
+                            conn.disconnect();
+                            conn = null;
+                            if (loc == null || loc.isEmpty()) break;
+                            current = new URL(reqUrl, loc).toString();
+                            continue;
+                        }
+                        if (code >= 200 && code < 300) {
+                            parsed = parseSubtitles(readAllUtf8(conn.getInputStream()));
+                        }
+                        break;
+                    } catch (Exception ignored) {
+                        break;
+                    } finally {
+                        if (conn != null) conn.disconnect();
                     }
-                } catch (Exception ignored) {
-                } finally {
-                    if (conn != null) conn.disconnect();
                 }
             }
             final List<SubtitleCue> finalCues = parsed;
@@ -1835,21 +1867,31 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         if (found == null) {
             int lo = 0;
             int hi = n - 1;
+            int rightmost = -1;
             while (lo <= hi) {
                 int mid = (lo + hi) >>> 1;
-                SubtitleCue c = cues.get(mid);
-                if (adj < c.startMs) {
-                    hi = mid - 1;
-                } else if (adj > c.endMs) {
+                if (cues.get(mid).startMs <= adj) {
+                    rightmost = mid;
                     lo = mid + 1;
                 } else {
-                    lastCueIndex = mid;
-                    found = c.text;
-                    break;
+                    hi = mid - 1;
                 }
             }
-            if (found == null && lo < n) {
-                lastCueIndex = Math.max(0, lo - 1);
+            if (rightmost >= 0) {
+                int minIdx = Math.max(0, rightmost - 8);
+                for (int i = rightmost; i >= minIdx; i--) {
+                    SubtitleCue c = cues.get(i);
+                    if (adj >= c.startMs && adj <= c.endMs) {
+                        lastCueIndex = i;
+                        found = c.text;
+                        break;
+                    }
+                }
+                if (found == null) {
+                    lastCueIndex = rightmost;
+                }
+            } else {
+                lastCueIndex = 0;
             }
         }
 
@@ -1970,11 +2012,21 @@ public final class PhonePlayerActivity extends AppCompatActivity {
             .apply();
     }
 
+    private static boolean sameDomainHost(String hostA, String hostB) {
+        if (hostA == null || hostB == null || hostA.isEmpty() || hostB.isEmpty()) return false;
+        String a = hostA.toLowerCase(Locale.ROOT);
+        String b = hostB.toLowerCase(Locale.ROOT);
+        return a.equals(b) || a.endsWith("." + b) || b.endsWith("." + a);
+    }
+
     private void finishWithAction(String action) {
         PhonePlaybackService.setCommandListener(null);
         PhonePlaybackService.stop(this);
         ioExecutor.shutdownNow();
         saveCurrentProgress(completedSent);
+        if (player != null) {
+            try { player.pause(); } catch (Exception ignored) {}
+        }
         double posSec = player != null ? Math.max(0.0, player.getCurrentPosition() / 1000.0) : 0.0;
         double durSec = player != null && player.getDuration() > 0 ? player.getDuration() / 1000.0 : 0.0;
         Intent result = new Intent();
@@ -2039,6 +2091,13 @@ public final class PhonePlayerActivity extends AppCompatActivity {
                 }
 
                 if (physicalBand == currentOrientationBand) return;
+                try {
+                    if (android.provider.Settings.System.getInt(
+                        getContentResolver(), android.provider.Settings.System.ACCELEROMETER_ROTATION, 1
+                    ) == 0) {
+                        return;
+                    }
+                } catch (Exception ignored) {}
                 long now = System.currentTimeMillis();
                 if (now - lastSensorRotateMs < 450L) return;
                 lastSensorRotateMs = now;

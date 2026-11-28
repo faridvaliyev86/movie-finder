@@ -427,7 +427,9 @@ public final class LocalStreamProxy {
             return;
         }
         String lowerName = file.getName().toLowerCase(Locale.ROOT);
-        boolean isSub = cfg.contentType.toLowerCase(Locale.ROOT).contains("vtt")
+        boolean isSub = cfg.serveSubtitleAsSrt
+            || cfg.contentType.toLowerCase(Locale.ROOT).contains("vtt")
+            || cfg.contentType.toLowerCase(Locale.ROOT).contains("srt")
             || lowerName.endsWith(".srt")
             || lowerName.endsWith(".vtt");
 
@@ -440,10 +442,18 @@ public final class LocalStreamProxy {
             if (cfg.subtitleOffsetMs != 0) {
                 text = shiftVttTimestamps(text, cfg.subtitleOffsetMs);
             }
+            String outMime;
+            if (cfg.serveSubtitleAsSrt) {
+                text = convertVttToSrt(text);
+                outMime = "text/srt; charset=utf-8";
+            } else {
+                outMime = "text/vtt; charset=utf-8";
+            }
             byte[] outBytes = text.getBytes(StandardCharsets.UTF_8);
             String headers = "HTTP/1.1 200 OK\r\n"
-                + "Content-Type: text/vtt; charset=utf-8\r\n"
+                + "Content-Type: " + outMime + "\r\n"
                 + "Content-Length: " + outBytes.length + "\r\n"
+                + "transferMode.dlna.org: Background\r\n"
                 + "Access-Control-Allow-Origin: *\r\n"
                 + "Cache-Control: no-cache\r\n"
                 + "Connection: close\r\n\r\n";
@@ -549,7 +559,7 @@ public final class LocalStreamProxy {
             || low.startsWith("text/plain");
     }
 
-    private static long parseTotalFromContentRange(String cr) {
+    static long parseTotalFromContentRange(String cr) {
         if (cr == null) return -1L;
         int slash = cr.lastIndexOf('/');
         if (slash < 0 || slash + 1 >= cr.length()) return -1L;
@@ -579,7 +589,7 @@ public final class LocalStreamProxy {
             long len = -1L;
             if (code == 206) {
                 long total = parseTotalFromContentRange(conn.getHeaderField("Content-Range"));
-                len = total > 0 ? total : conn.getContentLengthLong();
+                len = total > 0 ? total : -1L;
             } else if (code >= 200 && code < 300) {
                 len = conn.getContentLengthLong();
             }
@@ -627,11 +637,23 @@ public final class LocalStreamProxy {
             return;
         }
 
+        boolean preIsSub = cfg.serveSubtitleAsSrt
+            || cfg.contentType.toLowerCase(Locale.ROOT).contains("vtt")
+            || cfg.contentType.toLowerCase(Locale.ROOT).contains("srt")
+            || targetUrl.toLowerCase(Locale.ROOT).contains(".srt")
+            || targetUrl.toLowerCase(Locale.ROOT).contains(".vtt");
+        boolean preIsHls = !preIsSub && isHlsPlaylist(targetUrl, cfg.contentType);
+        Map<String, String> upstreamHeaders = clientHeaders;
+        if ((preIsSub || preIsHls) && clientHeaders.containsKey("range")) {
+            upstreamHeaders = new HashMap<>(clientHeaders);
+            upstreamHeaders.remove("range");
+        }
+
         HttpURLConnection conn = null;
         IOException connectErr = null;
         for (int attempt = 0; attempt < 2; attempt++) {
             try {
-                conn = openWithRedirects(targetUrl, method, cfg, clientHeaders, CONNECT_TIMEOUT_MS, READ_TIMEOUT_MS);
+                conn = openWithRedirects(targetUrl, method, cfg, upstreamHeaders, CONNECT_TIMEOUT_MS, READ_TIMEOUT_MS);
                 connectErr = null;
                 break;
             } catch (IOException e) {
@@ -667,8 +689,12 @@ public final class LocalStreamProxy {
                     msg = "OK";
                     contentType = conn.getContentType();
                     acceptRanges = "bytes";
-                    long total = parseTotalFromContentRange(conn.getHeaderField("Content-Range"));
-                    contentLength = total > 0 ? String.valueOf(total) : conn.getHeaderField("Content-Length");
+                    if (probeCode == 206) {
+                        long total = parseTotalFromContentRange(conn.getHeaderField("Content-Range"));
+                        contentLength = total > 0 ? String.valueOf(total) : null;
+                    } else {
+                        contentLength = conn.getHeaderField("Content-Length");
+                    }
                     contentRange = null;
                 } else {
                     code = probeCode;

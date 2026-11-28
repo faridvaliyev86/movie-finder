@@ -55,6 +55,7 @@ public final class StreamProxyService extends Service {
     public static final String EXTRA_VOLUME = "volume";
     public static final String EXTRA_MUTED = "muted";
     public static final String EXTRA_HAS_NEXT = "hasNext";
+    public static final String EXTRA_START_GEN = "startGen";
 
     private static final String CHANNEL_ID = "movie_finder_cast_proxy";
     private static final int NOTIFICATION_ID = 4201;
@@ -114,10 +115,11 @@ public final class StreamProxyService extends Service {
 
     public static void start(Context context, String title) {
         lastStartAtMs = System.currentTimeMillis();
-        startGen.incrementAndGet();
+        int gen = startGen.incrementAndGet();
         Intent intent = new Intent(context, StreamProxyService.class);
         intent.setAction(ACTION_START);
         intent.putExtra(EXTRA_TITLE, title == null ? "" : title);
+        intent.putExtra(EXTRA_START_GEN, gen);
         try {
             context.startForegroundService(intent);
         } catch (Exception ignored) {
@@ -134,8 +136,11 @@ public final class StreamProxyService extends Service {
             return;
         }
         if (title != null && !title.isEmpty()) {
+            lastStartAtMs = System.currentTimeMillis();
+            int gen = startGen.incrementAndGet();
             Intent intent = new Intent(context, StreamProxyService.class);
             intent.setAction(ACTION_UPDATE);
+            intent.putExtra(EXTRA_START_GEN, gen);
             intent.putExtra(EXTRA_TITLE, title);
             intent.putExtra(EXTRA_DEVICE, deviceName == null ? "TV" : deviceName);
             intent.putExtra(EXTRA_POSTER, posterUrl == null ? "" : posterUrl);
@@ -195,9 +200,14 @@ public final class StreamProxyService extends Service {
             return START_NOT_STICKY;
         } else if (ACTION_STOP_PLAY.equals(action)) {
             if (h != null) h.onStop();
+            else stopSelf();
             return START_NOT_STICKY;
         }
 
+        int gen = intent.getIntExtra(EXTRA_START_GEN, -1);
+        if (gen > 0) {
+            instanceStartGen = gen;
+        }
         String t = intent.getStringExtra(EXTRA_TITLE);
         if (t != null && !t.isEmpty()) currentTitle = t;
         if (ACTION_UPDATE.equals(action)) {
@@ -309,6 +319,7 @@ public final class StreamProxyService extends Service {
             public void onStop() {
                 RemoteActionHandler h = actionHandler;
                 if (h != null) h.onStop();
+                else stopSelf();
             }
 
             @Override
@@ -335,6 +346,7 @@ public final class StreamProxyService extends Service {
                     if (h != null) h.onNextEpisode();
                 } else if (CUSTOM_STOP_CAST.equals(action)) {
                     if (h != null) h.onStop();
+                    else stopSelf();
                 }
             }
         });
@@ -344,16 +356,20 @@ public final class StreamProxyService extends Service {
         volumeProvider = new VolumeProviderCompat(VolumeProviderCompat.VOLUME_CONTROL_ABSOLUTE, 100, 50) {
             @Override
             public void onSetVolumeTo(int volume) {
-                setCurrentVolume(volume);
+                int clamped = Math.max(0, Math.min(100, volume));
+                currentVolume = clamped / 100.0;
+                setCurrentVolume(clamped);
                 RemoteActionHandler h = actionHandler;
-                if (h != null) h.onSetVolume(volume / 100.0);
+                if (h != null) h.onSetVolume(currentVolume);
             }
 
             @Override
             public void onAdjustVolume(int direction) {
                 if (direction == 0) return;
                 double delta = direction > 0 ? 0.06 : -0.06;
-                int next = Math.max(0, Math.min(100, (int) Math.round((currentVolume + delta) * 100.0)));
+                double nextLevel = Math.max(0.0, Math.min(1.0, currentVolume + delta));
+                currentVolume = nextLevel;
+                int next = (int) Math.round(nextLevel * 100.0);
                 setCurrentVolume(next);
                 RemoteActionHandler h = actionHandler;
                 if (h != null) h.onAdjustVolume(delta);
@@ -509,14 +525,16 @@ public final class StreamProxyService extends Service {
                 wifiLock.acquire();
             }
         }
-        if (cpuWakeLock == null || !cpuWakeLock.isHeld()) {
+        if (cpuWakeLock == null) {
             PowerManager pm = (PowerManager) getApplicationContext().getSystemService(Context.POWER_SERVICE);
             if (pm != null) {
                 cpuWakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "MovieFinder:CastCpu");
                 cpuWakeLock.setReferenceCounted(false);
-                // Keep CPU awake so Doze / Deep Sleep does not pause LocalStreamProxy mid-movie
-                cpuWakeLock.acquire(4L * 60L * 60L * 1000L);
             }
+        }
+        if (cpuWakeLock != null) {
+            // Refresh 4h timeout on every start/episode switch so long binges don't hit Doze
+            cpuWakeLock.acquire(4L * 60L * 60L * 1000L);
         }
     }
 

@@ -29,6 +29,7 @@
   let cachedRadarCards = [];
 
   const formatTitleCount = (n) => (i18n && i18n.formatCount ? i18n.formatCount(n, 'title') : t(n === 1 ? 'titleSingular' : 'titlePlural', { n }));
+  const formatEpisodeCount = (n) => (i18n && i18n.formatCount ? i18n.formatCount(n, 'episode') : t(n === 1 ? 'episodeSingular' : 'episodePlural', { n }));
 
   const pendingRequests = new Map();
   const jsonCache = new Map();
@@ -38,6 +39,9 @@
   let searchSeq = 0;
   let canLoadMoreCatalog = false;
   let isLoadingMoreCatalog = false;
+  let infiniteObserver = null;
+  let consecutiveEmptyAppendPages = 0;
+  let zeroVisibleAppendPages = 0;
   let toastTimer = null;
   let isSeeking = false;
   let isSlidingVol = false;
@@ -68,6 +72,38 @@
   };
 
   let currentMovie = null;
+  let castMovie = null;
+
+  function getRemoteMovie() {
+    return castMovie || currentMovie;
+  }
+
+  function getSelectedTranslatorFor(movie) {
+    if (!movie || !Array.isArray(movie.translators)) return null;
+    return movie.translators.find(tr => String(tr.id) === String(movie.selectedTranslatorId)) || movie.translators[0] || null;
+  }
+
+  function getEpisodesForSeasonOf(movie, seasonId) {
+    if (!movie || !Array.isArray(movie.episodes)) return [];
+    return movie.episodes.filter(e => !seasonId || String(e.season) === String(seasonId));
+  }
+
+  function getMediaKeyFor(movie) {
+    if (!movie || !movie.url) return '';
+    if (movie.isSeries && movie.selectedSeason && movie.selectedEpisode) {
+      return movie.url + '#S' + movie.selectedSeason + 'E' + movie.selectedEpisode;
+    }
+    return movie.url;
+  }
+
+  function adoptCastMovieAsCurrent() {
+    if (castMovie && currentMovie !== castMovie) {
+      currentMovie = castMovie;
+      renderMovieHeader();
+      renderRichEpisodesList();
+      renderMovieControls();
+    }
+  }
 
   const els = {
     topbar: document.getElementById('topbar'),
@@ -395,6 +431,15 @@
     renderWatchHistory();
     renderCastState(lastCastState);
     renderHistory();
+    if (els.radarCount && cachedRadarCards.length > 0) {
+      els.radarCount.textContent = t('recentCount', { n: cachedRadarCards.length });
+    }
+    if (displayedItems.length > 0 && els.resultCount) {
+      els.resultCount.textContent = formatTitleCount(els.results.children.length || displayedItems.length);
+    }
+    if (activeTab === 'search' && lastSearchItems.length > 0 && els.searchResultCount) {
+      els.searchResultCount.textContent = formatTitleCount(lastSearchItems.length);
+    }
     if (featuredItem) renderFeaturedHero(displayedItems);
     if (currentMovie) {
       renderMovieHeader();
@@ -548,7 +593,9 @@
             year: row.year,
             type: row.type
           });
-          const key = existingHit ? existingHit.key : (row.title.toLowerCase() + ':' + (row.year || ''));
+          const key = existingHit
+            ? existingHit.key
+            : ((row.type === 'series' ? 'series:' : '') + row.title.toLowerCase() + ':' + (row.year || ''));
           const prev = rMap[key] || {};
           rMap[key] = Object.assign({}, prev, {
             score: row.score,
@@ -638,6 +685,18 @@
     const map = Object.assign({}, loadRatingsMap());
     const existingHit = (!map[key] && metaItem && mdSync) ? mdSync.findRatingForItem(metaItem, map, getRatingTitleIndex()) : null;
     const targetKey = existingHit ? existingHit.key : key;
+    const prev = map[targetKey] || map[key] || {};
+    const m = metaItem || {};
+    const mergedForMd = {
+      enTitle: m.enTitle || '',
+      title: m.enTitle || m.title || prev.title || '',
+      origTitle: m.origTitle || prev.origTitle || m.title || '',
+      russianTitle: m.russianTitle || m.ruTitle || prev.russianTitle || '',
+      year: Number(m.year || prev.year) || 0,
+      genres: (Array.isArray(m.genres) && m.genres.length) ? m.genres.slice(0, 4) : (prev.genres || []),
+      type: m.type || (m.isSeries ? 'series' : (prev.type || 'movie')),
+      isSeries: Boolean(m.isSeries || m.type === 'series' || prev.type === 'series')
+    };
     if (!score || score <= 0) {
       if (targetKey !== key) {
         const wMap = Object.assign({}, loadWatchedMap());
@@ -650,19 +709,17 @@
       delete map[targetKey];
       delete map[key];
     } else {
-      const prev = map[targetKey] || map[key] || {};
-      const m = metaItem || {};
       map[key] = {
         score: Number(score),
         note: String(note || '').trim(),
-        title: m.enTitle || m.title || prev.title || '',
-        origTitle: m.origTitle || prev.origTitle || m.title || '',
-        russianTitle: m.russianTitle || m.ruTitle || prev.russianTitle || '',
+        title: mergedForMd.title,
+        origTitle: mergedForMd.origTitle,
+        russianTitle: mergedForMd.russianTitle,
         imdbId: m.imdbId || prev.imdbId || '',
         ytsId: Number(m.ytsId || prev.ytsId) || 0,
-        year: Number(m.year || prev.year) || 0,
-        genres: (Array.isArray(m.genres) && m.genres.length) ? m.genres.slice(0, 4) : (prev.genres || []),
-        type: m.type || (m.isSeries ? 'series' : (prev.type || 'movie')),
+        year: mergedForMd.year,
+        genres: mergedForMd.genres,
+        type: mergedForMd.type,
         ratedOn: prev.ratedOn || (mdSync ? mdSync.todayIsoDate() : ''),
         kinopoiskId: m.kinopoiskId || prev.kinopoiskId || '',
         updatedAt: Date.now()
@@ -681,8 +738,8 @@
     localStorage.setItem(RATINGS_KEY, JSON.stringify(map));
     invalidateLibraryCaches();
     loadPersonalizedRecommendations();
-    if (!skipMdSync && metaItem && settings.mdSyncEnabled) {
-      syncSingleRatingToMarkdown(metaItem, score);
+    if (!skipMdSync && (mergedForMd.enTitle || mergedForMd.title) && settings.mdSyncEnabled) {
+      syncSingleRatingToMarkdown(mergedForMd, score);
     }
   }
 
@@ -1269,10 +1326,11 @@
     if (els.remoteNextBanner) els.remoteNextBanner.hidden = true;
   }
 
-  function hasNextEpisode() {
-    if (!currentMovie || !currentMovie.isSeries) return false;
-    const eps = getEpisodesForSeason(currentMovie.selectedSeason);
-    const curIdx = eps.findIndex(e => String(e.episode) === String(currentMovie.selectedEpisode));
+  function hasNextEpisode(movieArg) {
+    const m = movieArg || getRemoteMovie();
+    if (!m || !m.isSeries) return false;
+    const eps = getEpisodesForSeasonOf(m, m.selectedSeason);
+    const curIdx = eps.findIndex(e => String(e.episode) === String(m.selectedEpisode));
     return curIdx >= 0 && curIdx + 1 < eps.length;
   }
 
@@ -1295,13 +1353,14 @@
 
   window.__remoteNextEpisode = () => {
     cancelTvAutoNext();
-    if (currentMovie && currentMovie.isSeries) stepEpisode(1, 'tv');
+    const rm = getRemoteMovie();
+    if (rm && rm.isSeries) stepEpisode(1, 'tv');
   };
 
   let hydratingCastUrl = '';
 
   async function hydrateCurrentMovieForCastState(state) {
-    if (!state || !state.connected || !state.title || currentMovie || !native || !native.loadRezkaMovie) return;
+    if (!state || !state.connected || !state.title || castMovie || !native || !native.loadRezkaMovie) return;
     const pool = loadContinueList().concat(loadWatchHistory());
     const match = pool.find(x => x && x.pageUrl && (
       (state.streamUrl && x.streamUrl === state.streamUrl)
@@ -1311,23 +1370,60 @@
     hydratingCastUrl = match.pageUrl;
     try {
       const rawJson = await callNativeAsync(id => native.loadRezkaMovie(id, match.pageUrl));
-      if (currentMovie) return;
+      if (castMovie) return;
       const data = JSON.parse(rawJson || '{}');
       const seasons = Array.isArray(data.seasons) ? data.seasons : [];
       const episodes = Array.isArray(data.episodes) ? data.episodes : [];
       const translators = Array.isArray(data.translators) ? data.translators : [];
+      const defaultTrans = translators.find(tr => tr.active) || translators[0];
       const activeTrans = (match.translatorId && translators.find(tr => String(tr.id) === String(match.translatorId)))
-        || translators.find(tr => tr.active) || translators[0];
+        || defaultTrans;
+      const defaultSeason = seasons.find(s => s.active) || seasons[0];
       const activeSeason = (match.season && seasons.find(s => String(s.id) === String(match.season)))
-        || seasons.find(s => s.active) || seasons[0];
+        || defaultSeason;
       const selSeason = activeSeason ? activeSeason.id : (match.season || '');
       const seasonEps = selSeason ? episodes.filter(e => String(e.season) === String(selSeason)) : episodes;
+      const defaultEp = seasonEps.find(e => e.active) || seasonEps[0];
       const activeEp = (match.episode && seasonEps.find(e => String(e.episode) === String(match.episode)))
-        || seasonEps.find(e => e.active) || seasonEps[0];
-      const streams = catalog.parseStreamsString(data.rawStreams || '');
-      const subtitles = catalog.parseSubtitlesString(data.rawSubtitles || '');
+        || defaultEp;
+      const selEpisode = activeEp ? activeEp.episode : (match.episode || '');
+      let streams = catalog.parseStreamsString(data.rawStreams || '');
+      let subtitles = catalog.parseSubtitlesString(data.rawSubtitles || '');
+      let nextSeasons = seasons;
+      let nextEpisodes = episodes;
+
+      const isSeriesHydrated = Boolean(data.isSeries || match.isSeries || seasons.length > 0 || episodes.length > 0);
+      const selectionDiffers = Boolean(
+        (activeTrans && defaultTrans && String(activeTrans.id) !== String(defaultTrans.id))
+        || (isSeriesHydrated && match.season && defaultSeason && String(match.season) !== String(defaultSeason.id))
+        || (isSeriesHydrated && match.episode && defaultEp && String(match.episode) !== String(defaultEp.episode))
+      );
+      if ((selectionDiffers || streams.length === 0) && data.id && activeTrans && native.fetchRezkaStreams) {
+        try {
+          const epRaw = await callNativeAsync(id => native.fetchRezkaStreams(
+            id,
+            String(data.id),
+            String(activeTrans.id),
+            isSeriesHydrated,
+            String(selSeason || '1'),
+            String(selEpisode || '1'),
+            String(activeTrans.camrip || '0'),
+            String(activeTrans.ads || '0'),
+            String(activeTrans.director || '0')
+          ));
+          const epRes = JSON.parse(epRaw || '{}');
+          if (Array.isArray(epRes.seasons) && epRes.seasons.length > 0) nextSeasons = epRes.seasons;
+          if (Array.isArray(epRes.episodes) && epRes.episodes.length > 0) nextEpisodes = epRes.episodes;
+          const parsedStreams = catalog.parseStreamsString(epRes.rawStreams || '');
+          if (parsedStreams.length > 0) streams = parsedStreams;
+          const parsedSubs = catalog.parseSubtitlesString(epRes.rawSubtitles || '');
+          if (parsedSubs.length > 0) subtitles = parsedSubs;
+        } catch (_) {}
+      }
+
+      if (castMovie) return;
       const cleanTitle = String(match.title || data.title || 'Movie').replace(/\s*·\s*S\d+E\d+$/i, '').trim();
-      currentMovie = {
+      const hydrated = {
         id: data.id || '',
         imdbId: match.imdbId || '',
         ytsId: 0,
@@ -1358,13 +1454,13 @@
         runtime: '',
         budget: '',
         revenue: '',
-        isSeries: Boolean(data.isSeries || match.isSeries || seasons.length > 0 || episodes.length > 0),
+        isSeries: isSeriesHydrated,
         translators,
         selectedTranslatorId: activeTrans ? activeTrans.id : '',
-        seasons,
-        episodes,
+        seasons: nextSeasons,
+        episodes: nextEpisodes,
         selectedSeason: selSeason,
-        selectedEpisode: activeEp ? activeEp.episode : (match.episode || ''),
+        selectedEpisode: selEpisode,
         streams,
         selectedQualityIndex: imdb.matchPreferredQuality(streams, settings.prefQuality),
         subtitles,
@@ -1376,6 +1472,17 @@
         _autoMirrorTried: false,
         allStubsWarning: false
       };
+      castMovie = hydrated;
+      if (!currentMovie) {
+        currentMovie = hydrated;
+        renderMovieHeader();
+        renderRichEpisodesList();
+        renderMovieControls();
+        if (hydrated.imdbId) {
+          enrichMovieMetadata(hydrated);
+          loadSimilarTitles(hydrated);
+        }
+      }
       syncRemoteMovieControls();
     } catch (_) {
     } finally {
@@ -1390,30 +1497,33 @@
     if (wasConnected && !state.connected) {
       clearRemoteSleep();
       cancelTvAutoNext();
+      lastTvAutoNextKey = '';
+      castMovie = null;
     }
-    if (state.connected && state.title && !currentMovie) {
+    if (state.connected && state.title && !castMovie) {
       hydrateCurrentMovieForCastState(state);
     }
     renderCastState(state);
+    const activeCastMovie = getRemoteMovie();
     const streamMatchesCurrent = Boolean(
-      currentMovie
+      activeCastMovie
       && state.streamUrl
-      && Array.isArray(currentMovie.streams)
-      && currentMovie.streams.some(s => s && (s.url === state.streamUrl || s.mp4Url === state.streamUrl))
+      && Array.isArray(activeCastMovie.streams)
+      && activeCastMovie.streams.some(s => s && (s.url === state.streamUrl || s.mp4Url === state.streamUrl))
     );
     if (state.connected && state.streamUrl && state.positionSec > 5) {
       const now = Date.now();
       if (now - lastSavedPosTick > 5000) {
         lastSavedPosTick = now;
-        const mKey = (streamMatchesCurrent ? getCurrentMediaKey() : '') || state.streamUrl;
+        const mKey = (streamMatchesCurrent ? getMediaKeyFor(activeCastMovie) : '') || state.streamUrl;
         if (native && native.saveProgress) native.saveProgress(mKey, state.positionSec, state.durationSec);
         updateContinuePosition(state.streamUrl, mKey, state.positionSec, state.durationSec);
       }
       if (state.durationSec > 60 && state.positionSec >= state.durationSec * 0.90 && streamMatchesCurrent) {
-        const wKey = getEpisodeWatchedKey(currentMovie, currentMovie.selectedSeason, currentMovie.selectedEpisode);
+        const wKey = getEpisodeWatchedKey(activeCastMovie, activeCastMovie.selectedSeason, activeCastMovie.selectedEpisode);
         if (!isKeyWatched(wKey)) {
           setKeyWatched(wKey, true);
-          maybeAutoCleanWatchedDownload(getCurrentMediaKey());
+          maybeAutoCleanWatchedDownload(getMediaKeyFor(activeCastMovie));
         }
       }
     }
@@ -1421,13 +1531,15 @@
       cancelTvAutoNext();
     }
     if (state.connected && state.idleReason === 'FINISHED' && streamMatchesCurrent) {
-      const epKey = getEpisodeWatchedKey(currentMovie, currentMovie.selectedSeason, currentMovie.selectedEpisode);
+      const epKey = getEpisodeWatchedKey(activeCastMovie, activeCastMovie.selectedSeason, activeCastMovie.selectedEpisode);
       if (!isKeyWatched(epKey)) {
         setKeyWatched(epKey, true);
-        renderMovieHeader();
-        renderRichEpisodesList();
+        if (currentMovie === activeCastMovie) {
+          renderMovieHeader();
+          renderRichEpisodesList();
+        }
       }
-      if (settings.autoNext && currentMovie.isSeries && hasNextEpisode()) {
+      if (settings.autoNext && activeCastMovie.isSeries && hasNextEpisode(activeCastMovie)) {
         startTvAutoNextCountdown(epKey);
       }
     }
@@ -1454,7 +1566,7 @@
       return true;
     }
     if (activeTab === 'movie') {
-      switchTab((prevTab === 'search' || prevTab === 'downloads' || prevTab === 'history') ? prevTab : 'find');
+      switchTab((prevTab === 'search' || prevTab === 'downloads' || prevTab === 'history' || prevTab === 'remote') ? prevTab : 'find');
       return true;
     }
     if (activeTab === 'search' || activeTab === 'history' || activeTab === 'remote' || activeTab === 'downloads') {
@@ -1749,7 +1861,7 @@
     if (!currentMovie || !currentMovie.streams.length) return;
     const opts = currentMovie.streams.map((s, idx) => ({
       value: String(idx),
-      label: s.quality + (s.mp4Url ? ' (MP4 · resumable)' : ' (HLS)')
+      label: s.quality + (s.mp4Url ? (' ' + t('mp4Resumable')) : ' (HLS)')
     }));
     openSheet(t('sheetDownloadQuality'), opts, String(currentMovie.selectedQualityIndex), (val) => {
       const chosen = currentMovie.streams[Number(val)] || currentMovie.streams[0];
@@ -1973,11 +2085,14 @@
     if (!record || !record.title) return;
     const prev = loadContinueList();
     const mKey = record.mediaKey || record.pageUrl || record.streamUrl || '';
-    const existing = prev.find(item => (item.mediaKey && item.mediaKey === mKey) || item.pageUrl === record.pageUrl);
-    const list = prev.filter(item => !((item.mediaKey && item.mediaKey === mKey) || item.pageUrl === record.pageUrl || item.streamUrl === record.streamUrl));
+    const isSeriesRec = Boolean(record.isSeries || /#s\d+e\d+$/i.test(mKey));
+    const existingSameMedia = prev.find(item => item.mediaKey && item.mediaKey === mKey);
+    const existingByPage = record.pageUrl ? prev.find(item => item.pageUrl === record.pageUrl) : null;
+    const progressSource = existingSameMedia || (!isSeriesRec ? existingByPage : null);
+    const list = prev.filter(item => !((item.mediaKey && item.mediaKey === mKey) || (record.pageUrl && item.pageUrl === record.pageUrl) || (record.streamUrl && item.streamUrl === record.streamUrl)));
     list.unshift({
       mediaKey: mKey,
-      imdbId: record.imdbId || (existing ? existing.imdbId || '' : ''),
+      imdbId: record.imdbId || (progressSource && progressSource.imdbId) || (existingByPage && existingByPage.imdbId) || '',
       title: record.title,
       pageUrl: record.pageUrl || '',
       streamUrl: record.streamUrl || '',
@@ -1985,16 +2100,16 @@
       quality: record.quality || '',
       referer: record.referer || '',
       mimeType: record.mimeType || 'application/x-mpegurl',
-      isSeries: Boolean(record.isSeries),
+      isSeries: isSeriesRec,
       season: record.season || '',
       episode: record.episode || '',
       translatorId: record.translatorId || '',
-      positionSec: existing ? (existing.positionSec || 0) : 0,
-      durationSec: existing ? (existing.durationSec || 0) : 0,
+      positionSec: progressSource ? (progressSource.positionSec || 0) : 0,
+      durationSec: progressSource ? (progressSource.durationSec || 0) : 0,
       updatedAt: Date.now()
     });
     localStorage.setItem(CONTINUE_KEY, JSON.stringify(list.slice(0, 10)));
-    recordWatchHistoryEntry(record, mKey, existing);
+    recordWatchHistoryEntry(record, mKey, progressSource);
     renderContinueList();
   };
 
@@ -2033,7 +2148,8 @@
   function recordWatchHistoryEntry(record, mKey, continueExisting) {
     const now = Date.now();
     const list = loadWatchHistory();
-    const existingIdx = list.findIndex(item => (item.mediaKey && item.mediaKey === mKey) || (record.pageUrl && item.pageUrl === record.pageUrl));
+    const isSeriesRec = Boolean(record.isSeries || /#s\d+e\d+$/i.test(mKey));
+    const existingIdx = list.findIndex(item => (item.mediaKey && item.mediaKey === mKey) || (!isSeriesRec && record.pageUrl && item.pageUrl === record.pageUrl));
     const prev = existingIdx >= 0 ? list[existingIdx] : null;
     if (existingIdx >= 0) list.splice(existingIdx, 1);
 
@@ -2478,17 +2594,17 @@
       playBadge.appendChild(createSvgPathIcon('M8 5v14l11-7z', 20));
       wrap.appendChild(playBadge);
 
+      const cleanTitle = String(item.title || 'Movie').replace(/\s*·\s*S\d+E\d+$/i, '').trim();
       const handleResumeClick = (e) => {
         if (e) e.stopPropagation();
-        const ageMs = Date.now() - (Number(item.updatedAt) || 0);
         const wasStub = Number(item.durationSec) > 0 && Number(item.durationSec) <= 125;
-        const needHydrateSeries = Boolean(item.isSeries && (!currentMovie || currentMovie.url !== item.pageUrl));
-        const isStale = !item.streamUrl || ageMs > 20 * 60 * 1000 || /ultra/i.test(item.quality || '') || wasStub || needHydrateSeries;
-        if (isStale && item.pageUrl) {
-          showToast(t('toastRefreshingStream', { title: item.title }));
+        if (item.pageUrl) {
+          showToast(savedPos > 5 && !wasStub
+            ? t('toastResumingAt', { title: item.title, time: catalog.formatTime(savedPos) })
+            : t('toastRefreshingStream', { title: item.title }));
           openMovieDetails({
             imdbId: item.imdbId || '',
-            title: item.title,
+            title: cleanTitle || item.title,
             url: item.pageUrl,
             posterUrl: item.posterUrl,
             type: item.isSeries ? 'series' : 'movie',
@@ -2501,10 +2617,7 @@
           });
           return;
         }
-        if (!item.streamUrl) {
-          if (item.pageUrl) openMovieDetails({ title: item.title, url: item.pageUrl, posterUrl: item.posterUrl, meta: '' });
-          return;
-        }
+        if (!item.streamUrl) return;
         showToast(savedPos > 5
           ? t('toastResumingAt', { title: item.title, time: catalog.formatTime(savedPos) })
           : t('toastPlayingTitle', { title: item.title }));
@@ -2558,7 +2671,17 @@
         ];
         openSheet(item.title, opts, '', (val) => {
           if (val === 'details' && item.pageUrl) {
-            openMovieDetails({ imdbId: item.imdbId || '', title: item.title, url: item.pageUrl, posterUrl: item.posterUrl, type: item.isSeries ? 'series' : 'movie', meta: '' });
+            openMovieDetails({
+              imdbId: item.imdbId || '',
+              title: cleanTitle || item.title,
+              url: item.pageUrl,
+              posterUrl: item.posterUrl,
+              type: item.isSeries ? 'series' : 'movie',
+              savedSeason: item.season || '',
+              savedEpisode: item.episode || '',
+              savedTranslatorId: item.translatorId || '',
+              meta: ''
+            });
           } else if (val === 'remove') {
             const next = loadContinueList().filter(x => (x.mediaKey || x.pageUrl || x.streamUrl) !== mKey);
             localStorage.setItem(CONTINUE_KEY, JSON.stringify(next));
@@ -2885,8 +3008,9 @@
       if ((currentMovie.streams.length === 0 || needRestoreSelection) && currentMovie.id && currentMovie.selectedTranslatorId) {
         await refreshStreamsForSelection(item.autoPlay ? (lastCastState.connected ? 'castResume' : 'phoneResume') : null, item.resumeSec || 0);
       } else {
-        const probeOutcome = await verifyStreamsNotStubs(currentMovie, new Set());
-        if (currentMovie !== movieRef) return;
+        const mySeq = ++streamReqSeq;
+        const probeOutcome = await verifyStreamsNotStubs(currentMovie, new Set(), mySeq);
+        if (currentMovie !== movieRef || mySeq !== streamReqSeq) return;
         if (probeOutcome === 'retryTranslator') {
           await refreshStreamsForSelection(
             item.autoPlay ? (lastCastState.connected ? 'castResume' : 'phoneResume') : null,
@@ -2900,7 +3024,7 @@
           if (switched) return;
         }
         await maybeAutoFetchPreferredSubtitle(currentMovie);
-        if (currentMovie !== movieRef) return;
+        if (currentMovie !== movieRef || mySeq !== streamReqSeq) return;
         movieRef.isLoadingStreams = false;
         renderMovieControls();
         syncRemoteMovieControls();
@@ -2913,8 +3037,9 @@
     } catch (err) {
       if (currentMovie !== movieRef) return;
       movieRef.isLoadingStreams = false;
-      els.detailStatus.textContent = t('couldNotLoadStreams', { err: err.message });
       renderMovieControls();
+      els.detailStatus.hidden = false;
+      els.detailStatus.textContent = t('couldNotLoadStreams', { err: err.message });
     }
   }
 
@@ -3045,6 +3170,8 @@
     const clean = String(personName || '').trim();
     if (!clean) return;
     const seq = ++querySeq;
+    canLoadMoreCatalog = false;
+    isLoadingMoreCatalog = false;
     switchTab('find');
     window.scrollTo(0, 0);
     queryState.scope = 'movies';
@@ -3052,6 +3179,11 @@
     queryState.collection = '';
     queryState.query = '';
     syncFilterUI();
+    if (els.featuredHero) els.featuredHero.hidden = true;
+    if (els.homeRailsContainer) els.homeRailsContainer.hidden = true;
+    if (els.forYouSection) els.forYouSection.hidden = true;
+    if (els.continueSection) els.continueSection.hidden = true;
+    if (els.radarSection) els.radarSection.hidden = true;
     els.resultsTitle.textContent = t('filmographyPrefix', { name: clean });
     els.resultCount.textContent = '';
     els.searchSummary.hidden = false;
@@ -3070,7 +3202,7 @@
         items = imdb.parseWikidataFilmography(wd);
       }
       displayedItems = items;
-      els.resultCount.textContent = t(items.length === 1 ? 'titleSingular' : 'titlePlural', { n: items.length });
+      els.resultCount.textContent = formatTitleCount(items.length);
       if (items.length === 0) {
         els.searchSummary.textContent = t('filmographyEmpty', { name: clean });
         renderFallbackEmpty(t('filmographyEmptyHint'), '');
@@ -3128,13 +3260,13 @@
     const metaMap = currentMovie.episodeMetaMap || {};
     const seasonNum = currentMovie.selectedSeason || '1';
     const sObj = currentMovie.seasons.find(s => String(s.id) === String(seasonNum));
-    els.episodesSeasonBtn.textContent = (sObj ? sObj.name : ('Season ' + seasonNum)) + (currentMovie.seasons.length > 1 ? ' ▾' : '');
+    els.episodesSeasonBtn.textContent = (sObj ? sObj.name : t('seasonN', { n: seasonNum })) + (currentMovie.seasons.length > 1 ? ' ▾' : '');
     els.episodesSeasonBtn.disabled = currentMovie.seasons.length <= 1;
     let watchedInSeason = 0;
     for (const ep of eps) {
       if (isKeyWatched(getEpisodeWatchedKey(currentMovie, seasonNum, ep.episode))) watchedInSeason++;
     }
-    const baseEpCount = t(eps.length === 1 ? 'episodeSingular' : 'episodePlural', { n: eps.length });
+    const baseEpCount = formatEpisodeCount(eps.length);
     els.episodesCount.textContent = watchedInSeason > 0
       ? (baseEpCount + ' · ' + t('watchedProgress', { done: watchedInSeason, total: eps.length }))
       : baseEpCount;
@@ -3522,6 +3654,8 @@
         if (keep) movieRef.selectedEpisode = keep.episode;
       }
 
+      const prevSub = (movieRef.selectedSubtitleIndex >= 0 && movieRef.subtitles[movieRef.selectedSubtitleIndex])
+        ? movieRef.subtitles[movieRef.selectedSubtitleIndex] : null;
       movieRef.streams = catalog.parseStreamsString(res.rawStreams || '');
       movieRef.subtitles = catalog.parseSubtitlesString(res.rawSubtitles || '');
       if (tried.size === 0) movieRef.stubNotice = '';
@@ -3530,9 +3664,17 @@
       movieRef.selectedQualityIndex = matchIdx >= 0
         ? matchIdx
         : imdb.matchPreferredQuality(movieRef.streams, settings.prefQuality);
-      if (movieRef.selectedSubtitleIndex >= movieRef.subtitles.length || movieRef.selectedSubtitleIndex < 0) {
-        movieRef.selectedSubtitleIndex = imdb.matchPreferredSubtitle(movieRef.subtitles, settings.prefSub);
+      let nextSubIdx = -1;
+      if (prevSub) {
+        nextSubIdx = movieRef.subtitles.findIndex(s =>
+          (prevSub.lang && s.lang && s.lang === prevSub.lang)
+          || (prevSub.label && s.label && s.label.toLowerCase() === prevSub.label.toLowerCase())
+        );
       }
+      if (nextSubIdx < 0) {
+        nextSubIdx = imdb.matchPreferredSubtitle(movieRef.subtitles, settings.prefSub);
+      }
+      movieRef.selectedSubtitleIndex = nextSubIdx;
 
       const probeOutcome = await verifyStreamsNotStubs(movieRef, tried, mySeq);
       if (currentMovie !== movieRef || mySeq !== streamReqSeq) return;
@@ -3749,7 +3891,7 @@
     if (currentMovie.translators.length > 1) {
       const tr = getSelectedTranslator();
       els.audioPickerBtn.hidden = false;
-      els.audioPickerBtn.textContent = (tr ? tr.name : 'Audio') + ' ▾';
+      els.audioPickerBtn.textContent = (tr ? tr.name : t('audioLbl')) + ' ▾';
       visiblePills++;
     } else {
       els.audioPickerBtn.hidden = true;
@@ -3761,7 +3903,7 @@
       const sub = currentMovie.selectedSubtitleIndex >= 0
         ? currentMovie.subtitles[currentMovie.selectedSubtitleIndex] : null;
       const off = currentMovie.subtitleOffsetMs ? (' ' + formatSubOffset(currentMovie.subtitleOffsetMs)) : '';
-      els.subPickerBtn.textContent = 'CC: ' + (sub ? (sub.label + off) : 'Off') + ' ▾';
+      els.subPickerBtn.textContent = t('subLbl') + ': ' + (sub ? (sub.label + off) : t('off')) + ' ▾';
       els.detailCcBadge.hidden = currentMovie.subtitles.length === 0;
       visiblePills++;
     } else {
@@ -3775,14 +3917,14 @@
       const eps = getEpisodesForSeason(currentMovie.selectedSeason);
       if (currentMovie.seasons.length > 0) {
         els.seasonPickerBtn.hidden = false;
-        els.seasonPickerBtn.textContent = (sObj ? sObj.name : ('Season ' + currentMovie.selectedSeason)) + ' ▾';
+        els.seasonPickerBtn.textContent = (sObj ? sObj.name : t('seasonN', { n: currentMovie.selectedSeason })) + ' ▾';
         visiblePills++;
       } else {
         els.seasonPickerBtn.hidden = true;
       }
       if (eps.length > 0) {
         els.episodePickerBtn.hidden = false;
-        els.episodePickerBtn.textContent = 'Ep ' + currentMovie.selectedEpisode + ' ▾';
+        els.episodePickerBtn.textContent = t('epShort', { n: currentMovie.selectedEpisode }) + ' ▾';
         visiblePills++;
       } else {
         els.episodePickerBtn.hidden = true;
@@ -3851,6 +3993,8 @@
 
   function castCurrentMovie(resumeSec) {
     if (!currentMovie || currentMovie.streams.length === 0) return;
+    castMovie = currentMovie;
+    lastTvAutoNextKey = '';
     const chosen = currentMovie.streams[currentMovie.selectedQualityIndex] || currentMovie.streams[0];
     const tr = getSelectedTranslator();
     const displayTitle = buildDisplayTitle();
@@ -4039,6 +4183,7 @@
   }
 
   function stepEpisode(delta, target) {
+    if (target === 'tv') adoptCastMovieAsCurrent();
     if (!currentMovie || !currentMovie.isSeries) return;
     const eps = getEpisodesForSeason(currentMovie.selectedSeason);
     const curIdx = eps.findIndex(e => String(e.episode) === String(currentMovie.selectedEpisode));
@@ -4051,47 +4196,48 @@
   }
 
   function syncRemoteMovieControls() {
-    const hasMovie = Boolean(currentMovie && currentMovie.streams.length > 0);
+    const rm = getRemoteMovie();
+    const hasMovie = Boolean(rm && rm.streams.length > 0);
     const hasSeries = Boolean(
-      currentMovie
-      && currentMovie.isSeries
-      && (currentMovie.seasons.length > 0 || currentMovie.episodes.length > 0)
+      rm
+      && rm.isSeries
+      && (rm.seasons.length > 0 || rm.episodes.length > 0)
     );
     const hasTracks = Array.isArray(lastCastState.tracks) && lastCastState.tracks.length > 0;
 
     // Series season & episode bar (stays visible even while refreshing streams)
     if (hasSeries) {
-      const eps = getEpisodesForSeason(currentMovie.selectedSeason);
-      const curIdx = eps.findIndex(e => String(e.episode) === String(currentMovie.selectedEpisode));
-      const hasMultiSeasons = currentMovie.seasons.length > 1;
+      const eps = getEpisodesForSeasonOf(rm, rm.selectedSeason);
+      const curIdx = eps.findIndex(e => String(e.episode) === String(rm.selectedEpisode));
+      const hasMultiSeasons = rm.seasons.length > 1;
       els.remoteEpisodeRow.hidden = eps.length === 0 && !hasMultiSeasons;
       els.btnPrevEpisode.disabled = curIdx <= 0;
       els.btnNextEpisode.disabled = curIdx < 0 || curIdx + 1 >= eps.length;
       if (els.btnRemoteSeasonPicker) {
         els.btnRemoteSeasonPicker.hidden = !hasMultiSeasons;
-        els.btnRemoteSeasonPicker.textContent = 'S' + (currentMovie.selectedSeason || '1') + ' ▾';
+        els.btnRemoteSeasonPicker.textContent = 'S' + (rm.selectedSeason || '1') + ' ▾';
       }
       els.btnRemoteEpisodePicker.textContent = hasMultiSeasons
-        ? ('E' + (currentMovie.selectedEpisode || '1') + ' ▾')
-        : ('S' + (currentMovie.selectedSeason || '1') + ' · E' + (currentMovie.selectedEpisode || '1') + ' ▾');
+        ? ('E' + (rm.selectedEpisode || '1') + ' ▾')
+        : ('S' + (rm.selectedSeason || '1') + ' · E' + (rm.selectedEpisode || '1') + ' ▾');
     } else {
       els.remoteEpisodeRow.hidden = true;
     }
 
     // Quality / Audio / Subtitles option pills on Remote
     let anyOpt = false;
-    if (hasMovie && currentMovie.streams.length > 1) {
+    if (hasMovie && rm.streams.length > 1) {
       els.remoteQualityBtn.hidden = false;
-      els.remoteQualityVal.textContent = (currentMovie.streams[currentMovie.selectedQualityIndex] || currentMovie.streams[0]).quality;
+      els.remoteQualityVal.textContent = (rm.streams[rm.selectedQualityIndex] || rm.streams[0]).quality;
       anyOpt = true;
     } else {
       els.remoteQualityBtn.hidden = true;
     }
 
-    if (hasMovie && currentMovie.translators.length > 1) {
-      const tr = getSelectedTranslator();
+    if (hasMovie && rm.translators.length > 1) {
+      const tr = getSelectedTranslatorFor(rm);
       els.remoteAudioBtn.hidden = false;
-      els.remoteAudioVal.textContent = tr ? tr.name : 'Default';
+      els.remoteAudioVal.textContent = tr ? tr.name : t('audioDefaultShort');
       anyOpt = true;
     } else {
       els.remoteAudioBtn.hidden = true;
@@ -4099,15 +4245,17 @@
 
     if (hasTracks || hasMovie) {
       els.remoteSubBtn.hidden = false;
-      let activeLabel = 'Off';
-      if (hasTracks && lastCastState.activeTrackId > 0) {
-        const found = lastCastState.tracks.find(t => Number(t.id) === Number(lastCastState.activeTrackId));
-        if (found) activeLabel = found.name;
-      } else if (hasMovie && currentMovie.selectedSubtitleIndex >= 0 && currentMovie.subtitles[currentMovie.selectedSubtitleIndex]) {
-        activeLabel = currentMovie.subtitles[currentMovie.selectedSubtitleIndex].label;
+      let activeLabel = t('off');
+      if (hasTracks) {
+        if (lastCastState.activeTrackId > 0) {
+          const found = lastCastState.tracks.find(tr => Number(tr.id) === Number(lastCastState.activeTrackId));
+          if (found) activeLabel = found.name;
+        }
+      } else if (hasMovie && rm.selectedSubtitleIndex >= 0 && rm.subtitles[rm.selectedSubtitleIndex]) {
+        activeLabel = rm.subtitles[rm.selectedSubtitleIndex].label;
       }
-      if (hasMovie && currentMovie.subtitleOffsetMs) {
-        activeLabel += ' (' + formatSubOffset(currentMovie.subtitleOffsetMs) + ')';
+      if (hasMovie && rm.subtitleOffsetMs && activeLabel !== t('off')) {
+        activeLabel += ' (' + formatSubOffset(rm.subtitleOffsetMs) + ')';
       }
       els.remoteSubVal.textContent = activeLabel;
       anyOpt = true;
@@ -4264,7 +4412,7 @@
     showToast(next ? t('toastHideWatchedOn') : t('toastHideWatchedOff'));
     if (displayedItems.length > 0 && queryState.scope !== 'watchlist') {
       renderMovieCards(displayedItems);
-      if (next && !queryState.query && queryState.scope !== 'collection' && !els.loadMoreBtn.hidden && queryState.page < 3) {
+      if (next && !queryState.query && queryState.scope !== 'collection' && !els.loadMoreBtn.hidden && !isLoadingMoreCatalog && queryState.page < 3) {
         const visCount = displayedItems.filter(x => !isItemWatched(x)).length;
         if (visCount < 12) {
           queryState.page += 1;
@@ -4560,6 +4708,8 @@
     if (!append) {
       queryState.page = 1;
       canLoadMoreCatalog = false;
+      consecutiveEmptyAppendPages = 0;
+      zeroVisibleAppendPages = 0;
     }
     syncFilterUI();
     els.loadMoreBtn.disabled = true;
@@ -4651,27 +4801,48 @@
         return;
       }
 
-      // If user typed Cyrillic (Russian), search rezka.ag directly so Russian queries work seamlessly
+      // If user typed Cyrillic (Russian), search rezka.ag directly with backup mirror failover
       if (queryState.query && /[а-яё]/i.test(queryState.query)) {
-        const html = await nativeFetchText(catalog.buildSearchUrl(settings.mirror, queryState.query));
+        const mirrors = catalog.parseMirrorList(settings.mirror, settings.backupMirrors);
+        let rezkaItems = [];
+        let usedMirror = settings.mirror;
+        for (const m of mirrors) {
+          try {
+            const html = await nativeFetchText(catalog.buildSearchUrl(m, queryState.query));
+            if (seq !== querySeq) return;
+            if (!catalog.isBotChallenge(html)) {
+              const parsed = catalog.parseRezkaListing(html, m);
+              usedMirror = m;
+              if (parsed.length > 0) {
+                rezkaItems = parsed;
+                break;
+              }
+            }
+          } catch (_) {}
+        }
         if (seq !== querySeq) return;
-        const rezkaItems = catalog.isBotChallenge(html) ? [] : catalog.parseRezkaListing(html, settings.mirror);
-        displayedItems = rezkaItems.map(it => ({
-          url: it.url,
-          title: it.title,
-          yearText: '',
-          ratingText: '',
-          kind: it.kind,
-          badge: it.badge,
-          meta: it.meta,
-          posterUrl: it.posterUrl,
-          fallbackPoster: it.posterUrl
-        }));
+        displayedItems = rezkaItems.map(it => {
+          const ym = String(it.meta || '').match(/\b(19\d{2}|20\d{2})\b/);
+          const yr = ym ? Number(ym[1]) : 0;
+          return {
+            url: it.url,
+            title: it.title,
+            year: yr,
+            yearText: yr ? String(yr) : '',
+            ratingText: '',
+            type: it.kind === 'Series' ? 'series' : 'movie',
+            kind: it.kind,
+            badge: it.badge,
+            meta: it.meta,
+            posterUrl: it.posterUrl,
+            fallbackPoster: it.posterUrl
+          };
+        });
         els.resultCount.textContent = formatTitleCount(displayedItems.length);
         if (displayedItems.length === 0) {
           els.searchSummary.hidden = false;
           els.searchSummary.textContent = t('noTitlesMatched');
-          renderFallbackEmpty(t('tryAnotherSpelling'), catalog.buildSearchUrl(settings.mirror, queryState.query));
+          renderFallbackEmpty(t('tryAnotherSpelling'), catalog.buildSearchUrl(usedMirror, queryState.query));
         } else {
           renderMovieCards(displayedItems);
         }
@@ -4697,12 +4868,15 @@
 
       if (needCinemeta) {
         const isTwoPageSeries = queryState.type === 'series' && !queryState.query && (queryState.minRating || queryState.year);
-        const urls = imdb.buildCinemetaUrls(isTwoPageSeries ? Object.assign({}, queryState, { page: (queryState.page - 1) * 2 + 1 }) : queryState);
-        // Fetch 2 non-overlapping 50-item chunks for Series when filtering by rating/decade
-        if (isTwoPageSeries && urls.length > 0) {
-          const nextSkip = ((queryState.page - 1) * 2 + 1) * 50;
-          const extraUrls = urls.map(u => u.replace(/\/skip=\d+/, '').replace(/\.json$/, '') + '/skip=' + nextSkip + '.json');
-          urls.push(...extraUrls);
+        let urls;
+        if (isTwoPageSeries) {
+          const p1 = (queryState.page - 1) * 2 + 1;
+          const p2 = p1 + 1;
+          const u1 = imdb.buildCinemetaUrls(Object.assign({}, queryState, { page: p1 }));
+          const u2 = imdb.buildCinemetaUrls(Object.assign({}, queryState, { page: p2 }));
+          urls = Array.from(new Set(u1.concat(u2)));
+        } else {
+          urls = imdb.buildCinemetaUrls(queryState);
         }
         const results = await Promise.all(urls.map(fetchJsonSafe));
         if (seq !== querySeq) return;
@@ -4726,6 +4900,9 @@
         throw new Error(t('toastConnectionError'));
       }
 
+      const prevVisibleCount = (settings.hideWatched && queryState.scope !== 'watchlist')
+        ? displayedItems.filter(x => !isItemWatched(x)).length
+        : displayedItems.length;
       const filtered = imdb.applyFiltersAndSort(rawItems, queryState);
       let addedCount = filtered.length;
       if (append) {
@@ -4745,7 +4922,13 @@
         }
       }
 
-      const canLoadMore = !queryState.query && rawItems.length >= 20 && (!append || addedCount > 0);
+      const nextVisibleCount = (settings.hideWatched && queryState.scope !== 'watchlist')
+        ? displayedItems.filter(x => !isItemWatched(x)).length
+        : displayedItems.length;
+      consecutiveEmptyAppendPages = (append && addedCount === 0) ? (consecutiveEmptyAppendPages + 1) : 0;
+      zeroVisibleAppendPages = (append && nextVisibleCount <= prevVisibleCount) ? (zeroVisibleAppendPages + 1) : 0;
+
+      const canLoadMore = !queryState.query && rawItems.length >= 20 && (!append || addedCount > 0 || consecutiveEmptyAppendPages < 3);
       canLoadMoreCatalog = canLoadMore;
 
       els.resultCount.textContent = formatTitleCount(displayedItems.length);
@@ -4782,6 +4965,14 @@
       if (seq === querySeq) {
         isLoadingMoreCatalog = false;
         els.loadMoreBtn.disabled = false;
+        if (infiniteObserver && activeTab === 'find' && canLoadMoreCatalog && !els.loadMoreBtn.hidden && zeroVisibleAppendPages < 3) {
+          requestAnimationFrame(() => {
+            if (infiniteObserver && activeTab === 'find' && canLoadMoreCatalog && !isLoadingMoreCatalog && !els.loadMoreBtn.hidden) {
+              infiniteObserver.unobserve(els.loadMoreBtn);
+              infiniteObserver.observe(els.loadMoreBtn);
+            }
+          });
+        }
       }
     }
   }
@@ -4806,20 +4997,39 @@
     try {
       let items = [];
       if (/[а-яё]/i.test(query)) {
-        const html = await nativeFetchText(catalog.buildSearchUrl(settings.mirror, query));
+        const mirrors = catalog.parseMirrorList(settings.mirror, settings.backupMirrors);
+        let rezkaItems = [];
+        for (const m of mirrors) {
+          try {
+            const html = await nativeFetchText(catalog.buildSearchUrl(m, query));
+            if (seq !== searchSeq) return;
+            if (!catalog.isBotChallenge(html)) {
+              const parsed = catalog.parseRezkaListing(html, m);
+              if (parsed.length > 0) {
+                rezkaItems = parsed;
+                break;
+              }
+            }
+          } catch (_) {}
+        }
         if (seq !== searchSeq) return;
-        const rezkaItems = catalog.isBotChallenge(html) ? [] : catalog.parseRezkaListing(html, settings.mirror);
-        items = rezkaItems.map(it => ({
-          url: it.url,
-          title: it.title,
-          yearText: '',
-          ratingText: '',
-          kind: it.kind,
-          badge: it.badge,
-          meta: it.meta,
-          posterUrl: it.posterUrl,
-          fallbackPoster: it.posterUrl
-        }));
+        items = rezkaItems.map(it => {
+          const ym = String(it.meta || '').match(/\b(19\d{2}|20\d{2})\b/);
+          const yr = ym ? Number(ym[1]) : 0;
+          return {
+            url: it.url,
+            title: it.title,
+            year: yr,
+            yearText: yr ? String(yr) : '',
+            ratingText: '',
+            type: it.kind === 'Series' ? 'series' : 'movie',
+            kind: it.kind,
+            badge: it.badge,
+            meta: it.meta,
+            posterUrl: it.posterUrl,
+            fallbackPoster: it.posterUrl
+          };
+        });
       } else {
         const searchState = { query, type: '', sort: 'popular', minRating: '', genre: '', year: '', page: 1 };
         const rawItems = [];
@@ -5147,9 +5357,9 @@
       els.volumeSlider.value = volPct;
       setSliderFill(els.volumeSlider);
       els.volumePct.textContent = state.muted ? t('muteLabel') : (volPct + '%');
-    }
-    if (els.btnMute) {
-      els.btnMute.setAttribute('aria-pressed', String(Boolean(state.muted)));
+      if (els.btnMute) {
+        els.btnMute.setAttribute('aria-pressed', String(Boolean(state.muted)));
+      }
     }
 
     if (activeMedia) {
@@ -5174,6 +5384,7 @@
   // ---- PICKER TRIGGERS ----
 
   function openAudioSheet(recastOnChange) {
+    if (recastOnChange) adoptCastMovieAsCurrent();
     if (!currentMovie) return;
     openSheet(
       t('sheetAudio'),
@@ -5188,6 +5399,7 @@
   }
 
   function openSeasonSheet(castImmediately) {
+    if (castImmediately) adoptCastMovieAsCurrent();
     if (!currentMovie) return;
     openSheet(
       t('sheetSeason'),
@@ -5198,6 +5410,7 @@
         const eps = getEpisodesForSeason(val);
         currentMovie.selectedEpisode = eps[0] ? eps[0].episode : '1';
         renderMovieHeader();
+        renderRichEpisodesList();
         syncRemoteMovieControls();
         if (castImmediately) showToast(t('toastLoadingEpTv'));
         refreshStreamsForSelection(castImmediately ? 'castFresh' : null);
@@ -5206,6 +5419,7 @@
   }
 
   function openEpisodeSheet(castImmediately) {
+    if (castImmediately) adoptCastMovieAsCurrent();
     if (!currentMovie) return;
     const eps = getEpisodesForSeason(currentMovie.selectedSeason);
     const opts = [];
@@ -5239,6 +5453,7 @@
   }
 
   function openQualitySheet(recastOnChange) {
+    if (recastOnChange) adoptCastMovieAsCurrent();
     if (!currentMovie || !currentMovie.streams.length) return;
     openSheet(
       t('sheetQuality'),
@@ -5330,6 +5545,7 @@
   }
 
   function openSubtitlesSheet(isRemote) {
+    if (isRemote) adoptCastMovieAsCurrent();
     const tracks = Array.isArray(lastCastState.tracks) ? lastCastState.tracks : [];
     const hasMovie = Boolean(currentMovie);
     const opts = [{ value: '-1', label: t('off') }];
@@ -5365,7 +5581,14 @@
         if (isRemote && native) native.setSubtitleTrack(-1);
         if (currentMovie) currentMovie.selectedSubtitleIndex = -1;
       } else if (val.startsWith('track:')) {
-        if (native) native.setSubtitleTrack(Number(val.slice(6)));
+        const trackId = Number(val.slice(6));
+        if (native) native.setSubtitleTrack(trackId);
+        if (currentMovie && Array.isArray(currentMovie.subtitles)) {
+          const idx = trackId - 1;
+          if (idx >= 0 && idx < currentMovie.subtitles.length) {
+            currentMovie.selectedSubtitleIndex = idx;
+          }
+        }
       } else if (val.startsWith('idx:') && currentMovie) {
         currentMovie.selectedSubtitleIndex = Number(val.slice(4));
         if (isRemote && lastCastState.connected) {
@@ -5433,9 +5656,10 @@
   els.openSearchBtn.addEventListener('click', () => switchTab('search'));
   els.searchBackBtn.addEventListener('click', () => {
     clearTimeout(searchDebounceTimer);
+    searchSeq++;
     switchTab('find');
   });
-  els.detailBackBtn.addEventListener('click', () => switchTab((prevTab === 'search' || prevTab === 'downloads' || prevTab === 'history') ? prevTab : 'find'));
+  els.detailBackBtn.addEventListener('click', () => switchTab((prevTab === 'search' || prevTab === 'downloads' || prevTab === 'history' || prevTab === 'remote') ? prevTab : 'find'));
   els.bannerDisconnectBtn.addEventListener('click', () => {
     clearRemoteSleep();
     if (native) native.disconnectCast();
@@ -5511,6 +5735,7 @@
     els.searchClearBtn.hidden = !val;
     clearTimeout(searchDebounceTimer);
     if (!val) {
+      searchSeq++;
       renderSearchTopSuggestions();
       return;
     }
@@ -5524,6 +5749,7 @@
   });
   els.searchClearBtn.addEventListener('click', () => {
     clearTimeout(searchDebounceTimer);
+    searchSeq++;
     els.searchInput.value = '';
     els.searchClearBtn.hidden = true;
     renderSearchTopSuggestions();
@@ -5603,7 +5829,7 @@
   els.loadMoreBtn.addEventListener('click', () => triggerLoadMoreCatalog());
 
   if (typeof IntersectionObserver !== 'undefined' && els.loadMoreBtn) {
-    const infiniteObserver = new IntersectionObserver((entries) => {
+    infiniteObserver = new IntersectionObserver((entries) => {
       if (entries.some(e => e.isIntersecting)) {
         triggerLoadMoreCatalog();
       }
@@ -5637,6 +5863,11 @@
       meta: currentMovie.meta
     });
     renderMovieHeader();
+    if (queryState.scope === 'watchlist') {
+      runImdbQuery(false);
+    } else if (displayedItems.length > 0) {
+      renderMovieCards(displayedItems);
+    }
   });
   els.detailRateBtn.addEventListener('click', () => openRatingSheet());
   els.detailShareBtn.addEventListener('click', () => {
@@ -5674,9 +5905,14 @@
       const next = !isItemWatched(currentMovie);
       setItemWatched(currentMovie, next);
       renderMovieHeader();
-      if (displayedItems.length > 0) renderMovieCards(displayedItems);
+      if (queryState.scope === 'watchlist' && myListState.filter === 'unwatched') {
+        runImdbQuery(false);
+      } else if (displayedItems.length > 0) {
+        renderMovieCards(displayedItems);
+      }
       renderHomeRails();
       renderForYouRail();
+      if (lastSearchItems.length > 0) renderSearchGrid(lastSearchItems);
       showToast(next ? t('toastWatched') : t('toastUnwatched'));
     }
   });
@@ -5734,7 +5970,10 @@
     if (native) native.stopPlayback();
   });
   if (els.btnRemoteSleep) els.btnRemoteSleep.addEventListener('click', () => openRemoteSleepSheet());
-  els.btnOpenMovieFromRemote.addEventListener('click', () => switchTab(currentMovie ? 'movie' : 'find'));
+  els.btnOpenMovieFromRemote.addEventListener('click', () => {
+    adoptCastMovieAsCurrent();
+    switchTab(currentMovie ? 'movie' : 'find');
+  });
 
   els.seekSlider.addEventListener('input', () => {
     isSeeking = true;
@@ -5754,13 +5993,16 @@
   function nudgeVolumePct(deltaPct) {
     const cur = Math.max(0, Math.min(100, Number(els.volumeSlider.value) || 0));
     const next = Math.max(0, Math.min(100, cur + deltaPct));
+    const wasMuted = Boolean(lastCastState && lastCastState.muted);
+    if (next === cur && !wasMuted) return;
     els.volumeSlider.value = next;
     setSliderFill(els.volumeSlider);
     els.volumePct.textContent = next + '%';
     if (els.btnMute) els.btnMute.setAttribute('aria-pressed', 'false');
+    if (lastCastState) lastCastState.muted = false;
     volGuardUntilMs = Date.now() + 1800;
     if (native && native.setVolume) {
-      if (lastCastState && lastCastState.muted && native.toggleMute) {
+      if (wasMuted && native.toggleMute) {
         native.toggleMute();
       }
       native.setVolume(next / 100);
@@ -5813,7 +6055,13 @@
     isSlidingVol = false;
     volGuardUntilMs = Date.now() + 1500;
     setSliderFill(els.volumeSlider);
-    if (native) native.setVolume(Number(els.volumeSlider.value) / 100);
+    if (els.btnMute) els.btnMute.setAttribute('aria-pressed', 'false');
+    const wasMuted = Boolean(lastCastState && lastCastState.muted);
+    if (lastCastState) lastCastState.muted = false;
+    if (native) {
+      if (wasMuted && native.toggleMute) native.toggleMute();
+      native.setVolume(Number(els.volumeSlider.value) / 100);
+    }
   });
 
   // Settings (instant auto-save on every change — no Save button needed)
@@ -5843,6 +6091,7 @@
       if (displayedItems.length > 0 && queryState.scope !== 'watchlist') renderMovieCards(displayedItems);
       renderHomeRails();
       renderForYouRail();
+      if (lastSearchItems.length > 0) renderSearchGrid(lastSearchItems);
     }
   }
 
@@ -5916,7 +6165,7 @@
   });
 
   // Init
-  const version = native && native.getAppVersion ? native.getAppVersion() : '5.6.7';
+  const version = native && native.getAppVersion ? native.getAppVersion() : '5.7.0';
   els.appVersion.textContent = 'Movie Finder v' + version;
   applyTheme(settings.theme);
   applyLanguage(settings.lang, true);
@@ -5924,7 +6173,7 @@
   setSliderFill(els.volumeSlider);
   if (native && native.setUseProxy) native.setUseProxy(settings.useProxy);
   if (native && native.getCastState) {
-    try { renderCastState(JSON.parse(native.getCastState())); } catch (_) {}
+    try { window.__onCastState(JSON.parse(native.getCastState())); } catch (_) {}
   }
   updateWatchlistChipLabel();
   refreshDownloadsFromNative();

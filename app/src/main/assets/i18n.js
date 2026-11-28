@@ -357,7 +357,9 @@
       toastRateFirstForNote: 'Pick a rating (1-10) first to attach a note.',
       toastConnectionError: 'Could not reach catalog. Check your connection.',
       retryBtn: 'Retry',
-      muteLabel: 'Muted'
+      muteLabel: 'Muted',
+      mp4Resumable: '(MP4 · resumable)',
+      audioDefaultShort: 'Default'
     },
     ru: {
       appTitle: 'Movie Finder',
@@ -703,7 +705,9 @@
       toastRateFirstForNote: 'Сначала выберите оценку (1-10), чтобы добавить заметку.',
       toastConnectionError: 'Нет связи с каталогом. Проверьте интернет.',
       retryBtn: 'Повторить',
-      muteLabel: 'Без звука'
+      muteLabel: 'Без звука',
+      mp4Resumable: '(MP4 · докачка)',
+      audioDefaultShort: 'По умолч.'
     }
   };
 

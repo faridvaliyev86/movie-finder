@@ -580,6 +580,9 @@ public final class MainActivity extends AppCompatActivity {
         if (downloadManager != null) downloadManager.setListener(null);
         if (castController != null) castController.onDestroy();
         if (dlnaController != null) dlnaController.onDestroy();
+        if (isFinishing()) {
+            StreamProxyService.stop(this);
+        }
         workers.shutdownNow();
         probeWorkers.shutdownNow();
         mdSyncExecutor.shutdownNow();
@@ -606,16 +609,18 @@ public final class MainActivity extends AppCompatActivity {
 
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
-        if (event.getAction() == KeyEvent.ACTION_DOWN) {
+        int action = event.getAction();
+        if (action == KeyEvent.ACTION_DOWN || action == KeyEvent.ACTION_UP) {
             int code = event.getKeyCode();
             if (code == KeyEvent.KEYCODE_VOLUME_UP || code == KeyEvent.KEYCODE_VOLUME_DOWN) {
-                double delta = code == KeyEvent.KEYCODE_VOLUME_UP ? 0.06 : -0.06;
-                if (dlnaController != null && dlnaController.isConnected()) {
-                    dlnaController.adjustVolume(delta);
-                    return true;
-                }
-                if (castController != null && castController.isConnected()) {
-                    castController.adjustVolume(delta);
+                boolean dlnaActive = dlnaController != null && dlnaController.isConnected();
+                boolean castActive = !dlnaActive && castController != null && castController.isConnected();
+                if (dlnaActive || castActive) {
+                    if (action == KeyEvent.ACTION_DOWN) {
+                        double delta = code == KeyEvent.KEYCODE_VOLUME_UP ? 0.06 : -0.06;
+                        if (dlnaActive) dlnaController.adjustVolume(delta);
+                        else castController.adjustVolume(delta);
+                    }
                     return true;
                 }
             }
@@ -1143,6 +1148,7 @@ public final class MainActivity extends AppCompatActivity {
             siteCastStatusBtn.setText("Cast");
         }
         siteCastStatusBtn.setBackground(bg);
+        refreshStreamBar();
     }
 
     private void openSiteOverlay(String url, String title, String posterUrl) {
@@ -1158,6 +1164,12 @@ public final class MainActivity extends AppCompatActivity {
 
     private void closeSiteOverlay(boolean switchToRemote) {
         runOnUiThread(() -> {
+            if (pendingExtractReqId != null) {
+                String cancelledReq = pendingExtractReqId;
+                pendingExtractReqId = null;
+                extractAutoHid = false;
+                replyToJs(cancelledReq, false, "Cancelled");
+            }
             pauseSiteVideos();
             siteContainer.setVisibility(View.GONE);
             if (switchToRemote && uiWebView != null) {
@@ -1246,12 +1258,17 @@ public final class MainActivity extends AppCompatActivity {
             count = detectedStreams.size();
             subCount = detectedSubtitles.size();
         }
+        if (castNowBtn == null || streamSummaryText == null) return;
+        boolean tvConnected = (dlnaController != null && dlnaController.isConnected())
+            || (castController != null && castController.isConnected());
         if (active == null) {
-            streamSummaryText.setText("Tap Play on the video to detect stream for TV casting");
+            streamSummaryText.setText(tvConnected
+                ? "Tap Play on the video to detect stream for TV casting"
+                : "Tap Play on the video to detect stream");
             streamSummaryText.setTextColor(Color.parseColor("#B3B3B3"));
             castNowBtn.setEnabled(false);
             castNowBtn.setAlpha(0.45f);
-            castNowBtn.setText("Cast to TV");
+            castNowBtn.setText(tvConnected ? "Cast to TV" : "▶ Play");
             phonePlayBtn.setEnabled(false);
             phonePlayBtn.setAlpha(0.45f);
             qualityPickerBtn.setEnabled(false);
@@ -1263,7 +1280,7 @@ public final class MainActivity extends AppCompatActivity {
             streamSummaryText.setTextColor(Color.parseColor("#46D369"));
             castNowBtn.setEnabled(true);
             castNowBtn.setAlpha(1f);
-            castNowBtn.setText("Cast " + active.quality);
+            castNowBtn.setText((tvConnected ? "Cast " : "▶ Play ") + active.quality);
             phonePlayBtn.setEnabled(true);
             phonePlayBtn.setAlpha(1f);
             qualityPickerBtn.setEnabled(count > 1);
@@ -1360,9 +1377,13 @@ public final class MainActivity extends AppCompatActivity {
                     state.optBoolean("muted", false),
                     state.optBoolean("hasNext", false)
                 );
-            } else if (StreamProxyService.isRunning()
-                && (!connected || ("IDLE".equals(pState) && !StreamProxyService.isInStartupGracePeriod()))) {
-                StreamProxyService.stop(this);
+            } else {
+                boolean holdingProxy = castController != null && castController.isHoldingProxyForReconnect();
+                if (StreamProxyService.isRunning()
+                    && !holdingProxy
+                    && (!connected || ("IDLE".equals(pState) && !StreamProxyService.isInStartupGracePeriod()))) {
+                    StreamProxyService.stop(this);
+                }
             }
             if (uiWebView != null) {
                 uiWebView.evaluateJavascript(
@@ -1409,6 +1430,7 @@ public final class MainActivity extends AppCompatActivity {
 
     private void openUnifiedTvPicker() {
         runOnUiThread(() -> {
+            if (isFinishing() || isDestroyed()) return;
             if (dlnaController != null && dlnaController.isConnected()) {
                 new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
                     .setTitle(dlnaController.getDeviceName() + " (DLNA)")
@@ -1432,6 +1454,7 @@ public final class MainActivity extends AppCompatActivity {
     }
 
     private void showUnifiedChooserDialog() {
+        if (isFinishing() || isDestroyed()) return;
         List<String> labels = new ArrayList<>();
         List<DlnaController.DlnaDevice> dlnaDevices = new ArrayList<>();
         labels.add("Google TV / Chromecast…");
@@ -1443,31 +1466,41 @@ public final class MainActivity extends AppCompatActivity {
 
         AlertDialog dialog = new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
             .setTitle("Connect to TV")
-            .setAdapter(adapter, (d, which) -> {
-                CastController.PendingCastRequest req = pendingUnifiedCast;
-                pendingUnifiedCast = null;
+            .setAdapter(adapter, null)
+            .setNegativeButton("Cancel", (d, w) -> pendingUnifiedCast = null)
+            .setOnCancelListener(d -> pendingUnifiedCast = null)
+            .create();
+        dialog.show();
+
+        android.widget.ListView listView = dialog.getListView();
+        if (listView != null) {
+            listView.setOnItemClickListener((parent, view, which, id) -> {
                 if (which == 0) {
+                    CastController.PendingCastRequest req = pendingUnifiedCast;
+                    pendingUnifiedCast = null;
+                    dialog.dismiss();
                     if (castController != null) {
                         if (req != null) castController.castMedia(req);
                         else castController.openCastPicker();
                     }
                 } else {
                     int dlnaIdx = which - 1;
-                    if (dlnaIdx >= 0 && dlnaIdx < dlnaDevices.size() && dlnaController != null) {
-                        if (castController != null && castController.isConnected()) castController.disconnect();
-                        dlnaController.connect(dlnaDevices.get(dlnaIdx));
-                        if (req != null) dlnaController.castMedia(req);
+                    if (dlnaIdx < 0 || dlnaIdx >= dlnaDevices.size() || dlnaController == null) {
+                        return; // Ignore taps on "Scanning..." / "No DLNA TVs" placeholder rows
                     }
+                    CastController.PendingCastRequest req = pendingUnifiedCast;
+                    pendingUnifiedCast = null;
+                    dialog.dismiss();
+                    if (castController != null && castController.isConnected()) castController.disconnect();
+                    dlnaController.connect(dlnaDevices.get(dlnaIdx));
+                    if (req != null) dlnaController.castMedia(req);
                 }
-            })
-            .setNegativeButton("Cancel", (d, w) -> pendingUnifiedCast = null)
-            .setOnCancelListener(d -> pendingUnifiedCast = null)
-            .create();
-        dialog.show();
+            });
+        }
 
         if (dlnaController != null) {
             dlnaController.discoverDevices(found -> {
-                if (!dialog.isShowing()) return;
+                if (isFinishing() || isDestroyed() || !dialog.isShowing()) return;
                 labels.clear();
                 dlnaDevices.clear();
                 labels.add("Google TV / Chromecast…");
@@ -1689,34 +1722,61 @@ public final class MainActivity extends AppCompatActivity {
         }
 
         private String fetchSmallText(String url, String referer, String cookie) {
-            HttpURLConnection conn = null;
-            try {
-                conn = (HttpURLConnection) new URL(url).openConnection();
-                conn.setConnectTimeout(4500);
-                conn.setReadTimeout(4500);
-                conn.setInstanceFollowRedirects(true);
-                conn.setRequestProperty("User-Agent", DEFAULT_UA);
-                if (referer != null && !referer.isEmpty()) conn.setRequestProperty("Referer", referer);
-                if (cookie != null && !cookie.isEmpty()) conn.setRequestProperty("Cookie", cookie);
-                int code = conn.getResponseCode();
-                if (code < 200 || code >= 300) return "";
-                ByteArrayOutputStream buf = new ByteArrayOutputStream();
-                try (InputStream in = conn.getInputStream()) {
-                    byte[] chunk = new byte[8192];
-                    int n;
-                    int total = 0;
-                    while ((n = in.read(chunk)) != -1) {
-                        buf.write(chunk, 0, n);
-                        total += n;
-                        if (total >= 262_144) break;
+            String current = url;
+            String initHost = "";
+            String refHost = "";
+            try { initHost = new URL(url).getHost(); } catch (Exception ignored) {}
+            try { if (referer != null && !referer.isEmpty()) refHost = new URL(referer).getHost(); } catch (Exception ignored) {}
+            for (int hops = 0; hops < 6; hops++) {
+                HttpURLConnection conn = null;
+                try {
+                    URL reqUrl = new URL(current);
+                    String reqHost = reqUrl.getHost();
+                    conn = (HttpURLConnection) reqUrl.openConnection();
+                    conn.setConnectTimeout(4500);
+                    conn.setReadTimeout(4500);
+                    conn.setInstanceFollowRedirects(false);
+                    conn.setRequestProperty("User-Agent", DEFAULT_UA);
+                    if (referer != null && !referer.isEmpty()) conn.setRequestProperty("Referer", referer);
+                    if (cookie != null && !cookie.isEmpty() && (sameDomainHost(reqHost, initHost) || sameDomainHost(reqHost, refHost))) {
+                        conn.setRequestProperty("Cookie", cookie);
                     }
+                    int code = conn.getResponseCode();
+                    if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+                        String loc = conn.getHeaderField("Location");
+                        conn.disconnect();
+                        conn = null;
+                        if (loc == null || loc.isEmpty()) return "";
+                        current = new URL(reqUrl, loc).toString();
+                        continue;
+                    }
+                    if (code < 200 || code >= 300) return "";
+                    ByteArrayOutputStream buf = new ByteArrayOutputStream();
+                    try (InputStream in = conn.getInputStream()) {
+                        byte[] chunk = new byte[8192];
+                        int n;
+                        int total = 0;
+                        while ((n = in.read(chunk)) != -1) {
+                            buf.write(chunk, 0, n);
+                            total += n;
+                            if (total >= 262_144) break;
+                        }
+                    }
+                    return buf.toString(StandardCharsets.UTF_8.name());
+                } catch (Exception ignored) {
+                    return "";
+                } finally {
+                    if (conn != null) conn.disconnect();
                 }
-                return buf.toString(StandardCharsets.UTF_8.name());
-            } catch (Exception ignored) {
-                return "";
-            } finally {
-                if (conn != null) conn.disconnect();
             }
+            return "";
+        }
+
+        private boolean sameDomainHost(String hostA, String hostB) {
+            if (hostA == null || hostB == null || hostA.isEmpty() || hostB.isEmpty()) return false;
+            String a = hostA.toLowerCase(java.util.Locale.ROOT);
+            String b = hostB.toLowerCase(java.util.Locale.ROOT);
+            return a.equals(b) || a.endsWith("." + b) || b.endsWith("." + a);
         }
 
         @JavascriptInterface
@@ -1819,19 +1879,19 @@ public final class MainActivity extends AppCompatActivity {
 
         @JavascriptInterface
         public void unlinkMarkdownSyncFile() {
-            mdSyncExecutor.execute(() -> {
-                SharedPreferences sp = getSharedPreferences(MD_SYNC_PREFS, MODE_PRIVATE);
-                String uriStr = sp.getString(KEY_MD_URI, "");
-                if (uriStr != null && !uriStr.isEmpty()) {
+            SharedPreferences sp = getSharedPreferences(MD_SYNC_PREFS, MODE_PRIVATE);
+            final String uriStr = sp.getString(KEY_MD_URI, "");
+            sp.edit().clear().apply();
+            if (uriStr != null && !uriStr.isEmpty()) {
+                mdSyncExecutor.execute(() -> {
                     try {
                         getContentResolver().releasePersistableUriPermission(
                             Uri.parse(uriStr),
                             Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
                         );
                     } catch (Exception ignored) {}
-                }
-                sp.edit().clear().apply();
-            });
+                });
+            }
         }
 
         @JavascriptInterface
@@ -2086,14 +2146,34 @@ public final class MainActivity extends AppCompatActivity {
 
         @JavascriptInterface
         public void openWebPage(String url, String title, String posterUrl) {
-            pendingExtractReqId = null;
-            extractAutoHid = false;
-            openSiteOverlay(url, title, posterUrl);
+            runOnUiThread(() -> {
+                if (pendingExtractReqId != null) {
+                    String prevReq = pendingExtractReqId;
+                    pendingExtractReqId = null;
+                    extractAutoHid = false;
+                    replyToJs(prevReq, false, "Cancelled");
+                } else {
+                    extractAutoHid = false;
+                }
+                currentSiteTitle = title == null ? "" : title;
+                currentSitePoster = posterUrl == null ? "" : posterUrl;
+                siteContainer.setVisibility(View.VISIBLE);
+                if (url != null && !url.isEmpty()) {
+                    loadSiteUrl(url);
+                }
+            });
         }
 
         @JavascriptInterface
         public void loadRezkaMovie(String requestId, String url) {
             runOnUiThread(() -> {
+                if (siteWebView == null || isDestroyed()) {
+                    replyToJs(requestId, false, "Browser unavailable");
+                    return;
+                }
+                if (pendingExtractReqId != null && !pendingExtractReqId.equals(requestId)) {
+                    replyToJs(pendingExtractReqId, false, "Superseded");
+                }
                 pendingExtractReqId = requestId;
                 extractAutoHid = false;
                 currentSiteUrl = url;
@@ -2333,26 +2413,51 @@ public final class MainActivity extends AppCompatActivity {
                         replyToJs(requestId, false, "Only HTTP/HTTPS URLs are supported.");
                         return;
                     }
-                    conn = (HttpURLConnection) new URL(url).openConnection();
-                    conn.setConnectTimeout(15_000);
-                    conn.setReadTimeout(20_000);
-                    conn.setInstanceFollowRedirects(true);
-                    if (url.contains("wikidata.org")) {
-                        conn.setRequestProperty("User-Agent", "MovieFinder/4.0.0 (Android; personal app)");
-                        conn.setRequestProperty("Accept", "application/sparql-results+json,application/json");
-                    } else if (url.contains(".json") || url.contains("/api/")) {
-                        conn.setRequestProperty("User-Agent", DEFAULT_UA);
-                        conn.setRequestProperty("Accept", "application/json,*/*;q=0.8");
-                    } else {
-                        conn.setRequestProperty("User-Agent", DEFAULT_UA);
-                        conn.setRequestProperty("Accept", "text/html,application/xhtml+xml,*/*;q=0.8");
-                        conn.setRequestProperty("Accept-Language", "ru-RU,ru;q=0.9,en-US;q=0.8,en;q=0.7");
+                    String current = url;
+                    int code = -1;
+                    for (int hops = 0; hops < 6; hops++) {
+                        URL reqUrl = new URL(current);
+                        conn = (HttpURLConnection) reqUrl.openConnection();
+                        conn.setConnectTimeout(15_000);
+                        conn.setReadTimeout(20_000);
+                        conn.setInstanceFollowRedirects(false);
+                        if (current.contains("wikidata.org")) {
+                            conn.setRequestProperty("User-Agent", "MovieFinder/4.0.0 (Android; personal app)");
+                            conn.setRequestProperty("Accept", "application/sparql-results+json,application/json");
+                        } else if (current.contains(".json") || current.contains("/api/")) {
+                            conn.setRequestProperty("User-Agent", DEFAULT_UA);
+                            conn.setRequestProperty("Accept", "application/json,*/*;q=0.8");
+                        } else {
+                            conn.setRequestProperty("User-Agent", DEFAULT_UA);
+                            conn.setRequestProperty("Accept", "text/html,application/xhtml+xml,*/*;q=0.8");
+                            conn.setRequestProperty("Accept-Language", "ru-RU,ru;q=0.9,en-US;q=0.8,en;q=0.7");
+                        }
+                        String cookie = CookieManager.getInstance().getCookie(current);
+                        if (cookie != null && !cookie.isEmpty()) {
+                            conn.setRequestProperty("Cookie", cookie);
+                        }
+                        code = conn.getResponseCode();
+                        if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+                            String loc = conn.getHeaderField("Location");
+                            conn.disconnect();
+                            conn = null;
+                            if (loc == null || loc.isEmpty()) {
+                                replyToJs(requestId, false, "Redirect without Location");
+                                return;
+                            }
+                            current = new URL(reqUrl, loc).toString();
+                            if (!current.startsWith("http://") && !current.startsWith("https://")) {
+                                replyToJs(requestId, false, "Unsupported redirect scheme");
+                                return;
+                            }
+                            continue;
+                        }
+                        break;
                     }
-                    String cookie = CookieManager.getInstance().getCookie(url);
-                    if (cookie != null && !cookie.isEmpty()) {
-                        conn.setRequestProperty("Cookie", cookie);
+                    if (conn == null) {
+                        replyToJs(requestId, false, "Too many redirects");
+                        return;
                     }
-                    int code = conn.getResponseCode();
                     InputStream in = code >= 400 ? conn.getErrorStream() : conn.getInputStream();
                     ByteArrayOutputStream buf = new ByteArrayOutputStream();
                     if (in != null) {

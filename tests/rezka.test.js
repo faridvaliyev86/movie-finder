@@ -546,3 +546,46 @@ test('v5.6.0 regressions: apostrophe title exclusion, YTS minRating, mdsync exac
   assert.equal(imdb.applyFiltersAndSort(oldItems, { type: 'movie', year: 'pre1950', sort: 'rating' })[0].title, 'Casablanca');
   assert.ok(imdb.buildCinemetaUrls({ type: 'movie', year: '1970s', page: 1 }).some(u => u.includes('/year/genre=1978')));
 });
+
+test('v5.7.0 regressions: pre1950/classic Cinemeta URLs, guessLangCode unknown, mdsync yearless fallback, storage series isolation', () => {
+  const mdSync = require('../app/src/main/assets/mdsync.js');
+  const store = require('../app/src/main/assets/storage.js');
+
+  // 1. pre1950 and classic generate per-year Cinemeta URLs across pages (works for both movies and series)
+  const pre1 = imdb.buildCinemetaUrls({ type: 'series', year: 'pre1950', page: 1 });
+  const pre2 = imdb.buildCinemetaUrls({ type: 'series', year: 'pre1950', page: 2 });
+  assert.ok(pre1.length >= 4 && pre1.every(u => /\/series\/year\/genre=19[34]\d\.json$/.test(u)));
+  assert.ok(pre2.length >= 4 && pre2.every(u => u !== pre1[0]));
+  const cl1 = imdb.buildCinemetaUrls({ type: 'movie', year: 'classic', page: 1 });
+  assert.ok(cl1.length >= 4 && cl1.every(u => /\/movie\/year\/genre=19[5-8]\d\.json$/.test(u)));
+
+  // Decade pages 1 & 2 cover both even and odd years
+  const dec1 = imdb.buildCinemetaUrls({ type: 'series', year: '2010s', page: 1 });
+  const dec2 = imdb.buildCinemetaUrls({ type: 'series', year: '2010s', page: 2 });
+  assert.ok(dec1.some(u => u.includes('genre=2018')));
+  assert.ok(dec2.some(u => u.includes('genre=2019')));
+
+  // 2. Unknown subtitle languages return '' (never 'en'), and Azerbaijani/Italian/Japanese map explicitly
+  const rezkaMod = require('../app/src/main/assets/rezka.js');
+  const subs = rezkaMod.parseSubtitlesString('[Persian]https://cdn/fa.vtt,[Azerbaijani]https://cdn/az.vtt,[English]https://cdn/en.vtt');
+  assert.equal(subs.length, 3);
+  assert.equal(subs[0].lang, '');
+  assert.equal(subs[1].lang, 'az');
+  assert.equal(subs[2].lang, 'en');
+
+  // 3. mdsync matches a yearless rating entry against a dated catalog item of the same type
+  const idx = mdSync.buildTitleYearIndex({
+    'inception:': { score: 10, title: 'Inception', year: 0, type: 'movie' }
+  });
+  const hit = idx.find({ title: 'Inception', year: 2010, type: 'movie' });
+  assert.ok(hit && hit.entry && hit.entry.score === 10);
+  assert.equal(idx.find({ title: 'Inception', year: 2010, type: 'series' }), null);
+
+  // 4. storage.js never copies pageUrl progress onto a different series episode
+  const cont = [{ mediaKey: 'https://rezka.ag/s/1#S1E2', pageUrl: 'https://rezka.ag/s/1', isSeries: true, positionSec: 0, durationSec: 0 }];
+  const res = store.syncNativeProgressIntoLists(cont, [], {
+    'https://rezka.ag/s/1': { pos: 1500, dur: 2400 }
+  });
+  assert.equal(res.continueChanged, false);
+  assert.equal(cont[0].positionSec, 0);
+});

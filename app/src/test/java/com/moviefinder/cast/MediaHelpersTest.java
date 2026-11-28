@@ -84,5 +84,17 @@ public class MediaHelpersTest {
             "Living Room & TV",
             DlnaController.extractXmlTag("<root><friendlyName>Living Room &amp; TV</friendlyName></root>", "friendlyName")
         );
+        // Word boundary prevents prefix tag collisions (<UDNList> must not match <UDN>)
+        assertEquals(
+            "uuid:tv-123",
+            DlnaController.extractXmlTag("<root><UDNList>skip</UDNList><UDN>uuid:tv-123</UDN></root>", "UDN")
+        );
+        // Special characters in relative HLS segment paths still resolve cleanly via resolveUrlSafe
+        List<String> specialSegs = OfflineDownloadManager.extractHlsSegments(
+            "#EXTM3U\n#EXTINF:5.0,\nseg [1].ts\n",
+            "https://cdn.example.com/hls/index.m3u8"
+        );
+        assertEquals(1, specialSegs.size());
+        assertEquals("https://cdn.example.com/hls/seg [1].ts", specialSegs.get(0));
     }
 }

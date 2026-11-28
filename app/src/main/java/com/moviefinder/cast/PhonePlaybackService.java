@@ -288,6 +288,7 @@ public final class PhonePlaybackService extends Service {
                 }
             }
         });
+        mediaSession.setSessionActivity(buildOpenPlayerPendingIntent());
         mediaSession.setActive(true);
     }
 
@@ -406,12 +407,18 @@ public final class PhonePlaybackService extends Service {
         return PendingIntent.getService(this, reqCode, i, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
     }
 
-    private Notification buildNotification() {
+    private PendingIntent buildOpenPlayerPendingIntent() {
         Intent openIntent = new Intent(this, PhonePlayerActivity.class);
-        openIntent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
-        PendingIntent contentIntent = PendingIntent.getActivity(
+        openIntent.setFlags(
+            Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
+        );
+        return PendingIntent.getActivity(
             this, 10, openIntent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
         );
+    }
+
+    private Notification buildNotification() {
+        PendingIntent contentIntent = buildOpenPlayerPendingIntent();
 
         NotificationCompat.Builder b = new NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_media_play)

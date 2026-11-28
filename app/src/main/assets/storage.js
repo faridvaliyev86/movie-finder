@@ -77,7 +77,8 @@
       for (const item of list) {
         if (!item) continue;
         const mKey = item.mediaKey || item.pageUrl || item.streamUrl || '';
-        const entry = progressMap[mKey] || (item.pageUrl ? progressMap[item.pageUrl] : null);
+        const isSeriesItem = !!(item.isSeries || item.type === 'series' || item.kind === 'Series' || /#s\d+e\d+$/i.test(mKey));
+        const entry = progressMap[mKey] || (!isSeriesItem && item.pageUrl ? progressMap[item.pageUrl] : null);
         if (!entry || typeof entry !== 'object') continue;
         const pos = Math.max(0, Math.floor(Number(entry.pos) || 0));
         const dur = Math.max(0, Math.floor(Number(entry.dur) || 0));
