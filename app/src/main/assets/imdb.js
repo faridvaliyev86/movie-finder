@@ -592,17 +592,24 @@
   function matchPreferredAudio(translators, pref) {
     if (!Array.isArray(translators) || translators.length === 0 || !pref || pref === 'default') return null;
     const freePool = translators.filter(t => !t.premium);
-    const pool = freePool.length > 0 ? freePool : translators;
+    const basePool = freePool.length > 0 ? freePool : translators;
+    const cleanPool = basePool.filter(t => String(t.ads || '0') !== '1' && String(t.camrip || '0') !== '1');
+    const pool = cleanPool.length > 0 ? cleanPool : basePool;
     if (pref === 'original') {
-      return pool.find(t => /оригинал|original|eng|субтитр/i.test(t.name || '')) || null;
+      return pool.find(t => /оригинал|original|eng|субтитр/i.test(t.name || ''))
+        || basePool.find(t => /оригинал|original|eng|субтитр/i.test(t.name || ''))
+        || null;
     }
     if (pref === 'russian') {
       return pool.find(t => /дубляж|hdrezka|lostfilm|кубик|пифагор|newstudio|rhs/i.test(t.name || ''))
         || pool.find(t => !/оригинал|original|eng/i.test(t.name || ''))
+        || basePool.find(t => !/оригинал|original|eng/i.test(t.name || ''))
         || null;
     }
     const lower = String(pref).toLowerCase();
-    return pool.find(t => String(t.name || '').toLowerCase().includes(lower)) || null;
+    return pool.find(t => String(t.name || '').toLowerCase().includes(lower))
+      || basePool.find(t => String(t.name || '').toLowerCase().includes(lower))
+      || null;
   }
 
   function matchPreferredQuality(streams, pref) {

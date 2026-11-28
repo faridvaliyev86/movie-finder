@@ -227,7 +227,6 @@
     importBackupBtn: document.getElementById('importBackupBtn'),
     customSiteInput: document.getElementById('customSiteInput'),
     openCustomSiteBtn: document.getElementById('openCustomSiteBtn'),
-    saveSettings: document.getElementById('saveSettings'),
     toast: document.getElementById('toast')
   };
 
@@ -3527,7 +3526,21 @@
     if (native) native.setVolume(Number(els.volumeSlider.value) / 100);
   });
 
-  // Settings
+  // Settings (instant auto-save on every change — no Save button needed)
+  function persistSettingsFromDialog() {
+    saveSettings({
+      theme: els.themeModeSelect.value,
+      lang: els.appLangSelect.value,
+      prefAudio: els.prefAudioSelect.value,
+      prefQuality: els.prefQualitySelect.value,
+      prefSub: els.prefSubSelect.value,
+      mirror: els.mirrorInput.value,
+      backupMirrors: els.backupMirrorsInput.value,
+      autoNext: els.autoNextCheck.checked,
+      useProxy: els.useProxyCheck.checked
+    });
+  }
+
   els.settingsButton.addEventListener('click', () => {
     els.themeModeSelect.value = settings.theme;
     els.appLangSelect.value = settings.lang;
@@ -3540,31 +3553,24 @@
     els.useProxyCheck.checked = settings.useProxy;
     els.settingsDialog.showModal();
   });
-  els.themeModeSelect.addEventListener('change', () => {
-    applyTheme(els.themeModeSelect.value);
-  });
-  els.appLangSelect.addEventListener('change', () => {
-    applyLanguage(els.appLangSelect.value, false);
+  [
+    els.themeModeSelect,
+    els.appLangSelect,
+    els.prefAudioSelect,
+    els.prefQualitySelect,
+    els.prefSubSelect,
+    els.autoNextCheck,
+    els.useProxyCheck,
+    els.mirrorInput,
+    els.backupMirrorsInput
+  ].forEach((ctrl) => {
+    ctrl.addEventListener('change', persistSettingsFromDialog);
   });
   els.settingsDialog.addEventListener('close', () => {
-    if (els.settingsDialog.returnValue !== 'save') {
-      applyTheme(settings.theme);
-      applyLanguage(settings.lang, false);
-    }
+    persistSettingsFromDialog();
   });
-  els.saveSettings.addEventListener('click', () => {
-    saveSettings({
-      theme: els.themeModeSelect.value,
-      lang: els.appLangSelect.value,
-      prefAudio: els.prefAudioSelect.value,
-      prefQuality: els.prefQualitySelect.value,
-      prefSub: els.prefSubSelect.value,
-      mirror: els.mirrorInput.value,
-      backupMirrors: els.backupMirrorsInput.value,
-      autoNext: els.autoNextCheck.checked,
-      useProxy: els.useProxyCheck.checked
-    });
-    showToast(t('settingsSaved'));
+  els.settingsDialog.addEventListener('click', (e) => {
+    if (e.target === els.settingsDialog) els.settingsDialog.close();
   });
   els.exportBackupBtn.addEventListener('click', () => exportLibraryBackup());
   els.importBackupBtn.addEventListener('click', () => {
@@ -3580,7 +3586,7 @@
   });
 
   // Init
-  const version = native && native.getAppVersion ? native.getAppVersion() : '4.1.0';
+  const version = native && native.getAppVersion ? native.getAppVersion() : '4.1.1';
   els.appVersion.textContent = 'Movie Finder v' + version;
   applyTheme(settings.theme);
   applyLanguage(settings.lang, true);

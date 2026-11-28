@@ -262,8 +262,9 @@ test('ImdbEngine parses series episodes and filters recent Release Radar episode
 
 test('ImdbEngine smart default matchers select preferred audio, quality, and subtitles', () => {
   const trs = [
-    { id: '1', name: 'Дубляж' },
-    { id: '2', name: 'Оригинал (+субтитры)' }
+    { id: '0', name: 'Дубляж (с рекламой)', ads: '1', camrip: '0' },
+    { id: '1', name: 'Дубляж', ads: '0', camrip: '0' },
+    { id: '2', name: 'Оригинал (+субтитры)', ads: '0', camrip: '0' }
   ];
   assert.equal(imdb.matchPreferredAudio(trs, 'original').id, '2');
   assert.equal(imdb.matchPreferredAudio(trs, 'russian').id, '1');
