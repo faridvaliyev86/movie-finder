@@ -522,7 +522,7 @@
   width: 100%;
   padding: 13px 14px;
   border-radius: var(--r-sm);
-  border: 0;
+  border: 1px solid transparent;
   background: var(--nf-surface-2);
   color: var(--nf-text);
   font-size: var(--fs-body);
@@ -532,15 +532,54 @@
 
 .nf-sheet-option.active {
   background: var(--nf-surface-3);
+  border-color: var(--nf-border-strong);
   color: var(--nf-text);
-  font-weight: 800;
+  font-weight: 700;
 }
 
 .nf-sheet-check {
-  color: var(--nf-red);
+  width: 22px;
+  height: 22px;
+  border-radius: var(--r-pill);
+  background: var(--nf-btn-primary-bg);
+  color: var(--nf-btn-primary-ink);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 22px;
+}
+
+/* Compact 5x2 Rating Grid inside bottom sheet */
+.nf-rate-grid {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.nf-rate-cell {
+  height: 44px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--nf-border);
+  background: var(--nf-surface-2);
+  color: var(--nf-text);
   font-size: 15px;
-  font-weight: 900;
-  flex: 0 0 auto;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.nf-rate-cell.active {
+  background: var(--nf-btn-primary-bg);
+  border-color: var(--nf-btn-primary-bg);
+  color: var(--nf-btn-primary-ink);
+  font-weight: 800;
+}
+
+.nf-rate-actions {
+  display: grid;
+  gap: 6px;
 }
 
 /* ---- SETTINGS SWITCH ---- */

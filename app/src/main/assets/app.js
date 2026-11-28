@@ -458,39 +458,69 @@
     if (!currentMovie) return;
     const key = getTitleKey(currentMovie);
     const existing = getPersonalRating(key);
-    const opts = [];
-    for (let s = 10; s >= 1; s--) {
-      opts.push({ value: String(s), label: '★ ' + s + ' / 10' });
-    }
-    opts.push({ value: 'note', label: existing && existing.note ? t('optEditNote') : t('optAddNote') });
-    if (existing) opts.push({ value: 'clear', label: t('optClearRating') });
+    activeSheetCancel = null;
+    els.sheetTitle.textContent = t('sheetRate', { title: currentMovie.title });
+    els.sheetList.textContent = '';
 
-    openSheet(t('sheetRate', { title: currentMovie.title }), opts, existing ? String(existing.score) : '', (val) => {
-      if (val === 'clear') {
+    const grid = document.createElement('div');
+    grid.className = 'nf-rate-grid';
+    for (let s = 1; s <= 10; s++) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'nf-rate-cell' + (existing && Number(existing.score) === s ? ' active' : '');
+      btn.textContent = String(s);
+      btn.addEventListener('click', () => {
+        els.sheetBackdrop.hidden = true;
+        savePersonalRating(key, s, existing ? existing.note : '');
+        setKeyWatched(key, true);
+        showToast(t('toastRated', { s }));
+        renderMovieHeader();
+        if (displayedItems.length > 0) renderMovieCards(displayedItems);
+      });
+      grid.appendChild(btn);
+    }
+    els.sheetList.appendChild(grid);
+
+    const actions = document.createElement('div');
+    actions.className = 'nf-rate-actions';
+
+    const noteBtn = document.createElement('button');
+    noteBtn.type = 'button';
+    noteBtn.className = 'nf-sheet-option';
+    noteBtn.textContent = existing && existing.note ? t('optEditNote') : t('optAddNote');
+    noteBtn.addEventListener('click', () => {
+      els.sheetBackdrop.hidden = true;
+      openInputModal(
+        t('notePromptTitle', { title: currentMovie.title }),
+        t('notePromptPlaceholder'),
+        existing ? existing.note : '',
+        (nextNote) => {
+          savePersonalRating(key, existing ? existing.score : 8, nextNote);
+          showToast(t('toastNoteSaved'));
+          renderMovieHeader();
+          if (displayedItems.length > 0) renderMovieCards(displayedItems);
+        }
+      );
+    });
+    actions.appendChild(noteBtn);
+
+    if (existing) {
+      const clearBtn = document.createElement('button');
+      clearBtn.type = 'button';
+      clearBtn.className = 'nf-sheet-option';
+      clearBtn.textContent = t('optClearRating');
+      clearBtn.addEventListener('click', () => {
+        els.sheetBackdrop.hidden = true;
         savePersonalRating(key, 0, '');
         showToast(t('toastRatingCleared'));
-      } else if (val === 'note') {
-        openInputModal(
-          t('notePromptTitle', { title: currentMovie.title }),
-          t('notePromptPlaceholder'),
-          existing ? existing.note : '',
-          (nextNote) => {
-            savePersonalRating(key, existing ? existing.score : 8, nextNote);
-            showToast(t('toastNoteSaved'));
-            renderMovieHeader();
-            if (displayedItems.length > 0) renderMovieCards(displayedItems);
-          }
-        );
-        return;
-      } else {
-        const sc = Number(val);
-        savePersonalRating(key, sc, existing ? existing.note : '');
-        setKeyWatched(key, true);
-        showToast(t('toastRated', { s: sc }));
-      }
-      renderMovieHeader();
-      if (displayedItems.length > 0) renderMovieCards(displayedItems);
-    });
+        renderMovieHeader();
+        if (displayedItems.length > 0) renderMovieCards(displayedItems);
+      });
+      actions.appendChild(clearBtn);
+    }
+
+    els.sheetList.appendChild(actions);
+    els.sheetBackdrop.hidden = false;
   }
 
   function openSurpriseMe() {
@@ -865,7 +895,20 @@
       if (isSelected) {
         const chk = document.createElement('span');
         chk.className = 'nf-sheet-check';
-        chk.textContent = '✓';
+        const ns = 'http://www.w3.org/2000/svg';
+        const svg = document.createElementNS(ns, 'svg');
+        svg.setAttribute('viewBox', '0 0 24 24');
+        svg.setAttribute('width', '13');
+        svg.setAttribute('height', '13');
+        svg.setAttribute('fill', 'none');
+        svg.setAttribute('stroke', 'currentColor');
+        svg.setAttribute('stroke-width', '3');
+        svg.setAttribute('stroke-linecap', 'round');
+        svg.setAttribute('stroke-linejoin', 'round');
+        const poly = document.createElementNS(ns, 'polyline');
+        poly.setAttribute('points', '20 6 9 17 4 12');
+        svg.appendChild(poly);
+        chk.appendChild(svg);
         btn.appendChild(chk);
       }
       btn.addEventListener('click', () => {
@@ -3097,7 +3140,7 @@
     els.detailWatchlistSvg.appendChild(wlPath);
 
     const myRate = getPersonalRating(getTitleKey(currentMovie));
-    els.detailRateLabel.textContent = myRate ? (myRate.score + ' / 10') : t('rate');
+    els.detailRateLabel.textContent = myRate ? ('★ ' + myRate.score) : t('rate');
     els.detailRateBtn.classList.toggle('is-active', Boolean(myRate));
     if (myRate && myRate.note) {
       els.detailMyNote.textContent = t('myNotePrefix') + myRate.note;
@@ -3667,11 +3710,6 @@
     els.filterRatingBtn.textContent = rLabel + ' ▾';
     els.filterSortBtn.textContent = sLabel + ' ▾';
 
-    els.filterGenreBtn.classList.toggle('is-active', Boolean(queryState.genre));
-    els.filterYearBtn.classList.toggle('is-active', Boolean(queryState.year));
-    els.filterRatingBtn.classList.toggle('is-active', Boolean(queryState.minRating));
-    els.filterSortBtn.classList.toggle('is-active', queryState.sort !== 'popular');
-
     const defaultRating = queryState.scope === 'collection'
       ? (COLLECTION_CONFIGS[queryState.collectionKey]?.minRating || '')
       : '8.0';
@@ -3681,6 +3719,12 @@
     const defaultSort = queryState.scope === 'collection'
       ? (COLLECTION_CONFIGS[queryState.collectionKey]?.sort || 'rating')
       : 'rating';
+
+    els.filterGenreBtn.classList.toggle('is-active', Boolean(queryState.genre));
+    els.filterYearBtn.classList.toggle('is-active', Boolean(queryState.year));
+    els.filterRatingBtn.classList.toggle('is-active', Boolean(queryState.minRating));
+    els.filterSortBtn.classList.toggle('is-active', queryState.sort !== defaultSort);
+
     els.filterResetBtn.hidden = !(
       queryState.genre
       || queryState.year !== defaultYear
@@ -4897,7 +4941,7 @@
   });
 
   // Init
-  const version = native && native.getAppVersion ? native.getAppVersion() : '5.2.1';
+  const version = native && native.getAppVersion ? native.getAppVersion() : '5.2.2';
   els.appVersion.textContent = 'Movie Finder v' + version;
   applyTheme(settings.theme);
   applyLanguage(settings.lang, true);

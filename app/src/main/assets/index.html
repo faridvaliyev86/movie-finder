@@ -20,6 +20,9 @@
       <span id="topbarTitle" class="nf-brand-title">Movie Finder</span>
     </div>
     <div class="nf-topbar-actions">
+      <button id="surpriseMeBtn" class="nf-icon-btn" type="button" aria-label="Surprise Me" title="Surprise Me">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3.5"/><circle cx="8.5" cy="8.5" r="1.2" fill="currentColor" stroke="none"/><circle cx="15.5" cy="8.5" r="1.2" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.2" fill="currentColor" stroke="none"/><circle cx="8.5" cy="15.5" r="1.2" fill="currentColor" stroke="none"/><circle cx="15.5" cy="15.5" r="1.2" fill="currentColor" stroke="none"/></svg>
+      </button>
       <button id="castHeaderBtn" class="nf-icon-btn" type="button" aria-label="Connect to TV" title="Cast to TV">
         <svg class="cast-svg" viewBox="0 0 24 24" aria-hidden="true">
           <path d="M21 3H3c-1.1 0-2 .9-2 2v3h2V5h18v14h-7v2h7c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zM1 18v3h3c0-1.66-1.34-3-3-3zm0-4v2c2.76 0 5 2.24 5 5h2c0-3.87-3.13-7-7-7zm0-4v2c4.97 0 9 4.03 9 9h2c0-6.08-4.93-11-11-11z"/>
@@ -46,22 +49,21 @@
 
     <!-- HOME SCREEN -->
     <section id="viewFind" class="view">
-      <!-- Row 1: Primary Content Scope (What you're browsing) -->
-      <div class="nf-pill-row home-pills" id="homeNavPills">
-        <button type="button" class="nf-pill" id="pillMovies" data-scope="movies" data-i18n="scopeMovies">Movies</button>
-        <button type="button" class="nf-pill" id="pillSeries" data-scope="series" data-i18n="scopeSeries">TV Shows</button>
-        <button type="button" class="nf-pill" id="watchlistPresetBtn" data-scope="watchlist" data-i18n="scopeMyList">My List</button>
-        <button type="button" class="nf-pill" id="collectionsBtn" data-i18n="scopeLists">Lists ▾</button>
-        <button type="button" class="nf-pill" id="surpriseMeBtn" data-i18n="surpriseShort">🎲 Surprise</button>
+      <!-- Row 1: Primary Content Scope Tabs (flat underline tabs, clearly distinct from filters) -->
+      <div class="home-scope-tabs" id="homeNavPills" role="tablist">
+        <button type="button" class="home-scope-tab" id="pillMovies" data-scope="movies" data-i18n="scopeMovies">Movies</button>
+        <button type="button" class="home-scope-tab" id="pillSeries" data-scope="series" data-i18n="scopeSeries">TV Shows</button>
+        <button type="button" class="home-scope-tab" id="watchlistPresetBtn" data-scope="watchlist" data-i18n="scopeMyList">My List</button>
+        <button type="button" class="home-scope-tab" id="collectionsBtn" data-i18n="scopeLists">Lists ▾</button>
       </div>
 
-      <!-- Row 2: Refine Bar (Filters & Sort for the current scope — no duplicate type picker) -->
-      <div id="filtersRow" class="nf-pill-row home-filters-row">
-        <button type="button" class="nf-pill nf-pill--subtle" id="filterGenreBtn">All Genres ▾</button>
-        <button type="button" class="nf-pill nf-pill--subtle" id="filterYearBtn">All Years ▾</button>
-        <button type="button" class="nf-pill nf-pill--subtle" id="filterRatingBtn">★ 8.0+ ▾</button>
-        <button type="button" class="nf-pill nf-pill--subtle" id="filterSortBtn">IMDb Rating ▾</button>
-        <button type="button" class="nf-pill nf-pill--subtle" id="filterResetBtn" hidden data-i18n="reset">Reset</button>
+      <!-- Row 2: Lightweight Compact Filter Dropdowns (visually subordinate to Row 1) -->
+      <div id="filtersRow" class="home-refine-bar">
+        <button type="button" class="refine-chip" id="filterGenreBtn">All Genres ▾</button>
+        <button type="button" class="refine-chip" id="filterYearBtn">All Years ▾</button>
+        <button type="button" class="refine-chip" id="filterRatingBtn">★ 8.0+ ▾</button>
+        <button type="button" class="refine-chip" id="filterSortBtn">IMDb Rating ▾</button>
+        <button type="button" class="refine-chip refine-chip--reset" id="filterResetBtn" hidden data-i18n="reset">Reset</button>
       </div>
 
       <!-- My List Filters & Custom Lists Row (shown only on My List) -->
