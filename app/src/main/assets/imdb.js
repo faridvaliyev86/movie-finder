@@ -549,6 +549,88 @@
     return out;
   }
 
+  function parseSeriesEpisodes(meta) {
+    const map = {};
+    if (!meta || !Array.isArray(meta.videos)) return map;
+    for (const v of meta.videos) {
+      if (!v) continue;
+      const s = Number(v.season);
+      const e = Number(v.episode != null ? v.episode : v.number);
+      if (!Number.isFinite(s) || !Number.isFinite(e) || s <= 0 || e <= 0) continue;
+      const rawDate = v.released || v.firstAired || '';
+      const ms = rawDate ? Date.parse(rawDate) : 0;
+      map[s + ':' + e] = {
+        season: s,
+        episode: e,
+        name: v.name || v.title || ('Episode ' + e),
+        overview: v.overview || v.description || '',
+        thumbnail: v.thumbnail || '',
+        released: rawDate ? rawDate.slice(0, 10) : '',
+        releasedMs: Number.isFinite(ms) ? ms : 0
+      };
+    }
+    return map;
+  }
+
+  function getRecentEpisodes(meta, nowMs, daysBack) {
+    const map = parseSeriesEpisodes(meta);
+    const now = Number(nowMs) || Date.now();
+    const windowMs = (Number(daysBack) || 35) * 24 * 60 * 60 * 1000;
+    const minMs = now - windowMs;
+    const maxMs = now + 24 * 60 * 60 * 1000;
+    const list = [];
+    for (const k of Object.keys(map)) {
+      const ep = map[k];
+      if (ep.releasedMs >= minMs && ep.releasedMs <= maxMs) {
+        list.push(ep);
+      }
+    }
+    list.sort((a, b) => b.releasedMs - a.releasedMs);
+    return list;
+  }
+
+  function matchPreferredAudio(translators, pref) {
+    if (!Array.isArray(translators) || translators.length === 0 || !pref || pref === 'default') return null;
+    if (pref === 'original') {
+      return translators.find(t => /оригинал|original|eng|субтитр/i.test(t.name || '')) || null;
+    }
+    if (pref === 'russian') {
+      return translators.find(t => /дубляж|hdrezka|lostfilm|кубик|пифагор|newstudio|rhs/i.test(t.name || ''))
+        || translators.find(t => !/оригинал|original|eng/i.test(t.name || ''))
+        || null;
+    }
+    const lower = String(pref).toLowerCase();
+    return translators.find(t => String(t.name || '').toLowerCase().includes(lower)) || null;
+  }
+
+  function matchPreferredQuality(streams, pref) {
+    if (!Array.isArray(streams) || streams.length === 0 || !pref || pref === 'best') return 0;
+    const target = Number(pref) || 0;
+    if (!target) return 0;
+    const exact = streams.findIndex(s => String(s.quality || '').includes(String(target)));
+    if (exact >= 0) return exact;
+    for (let i = 0; i < streams.length; i++) {
+      const m = String(streams[i].quality || '').match(/(\d{3,4})/);
+      if (m && Number(m[1]) <= target) return i;
+    }
+    return 0;
+  }
+
+  function matchPreferredSubtitle(subtitles, prefLang) {
+    if (!Array.isArray(subtitles) || subtitles.length === 0 || !prefLang || prefLang === 'off') return -1;
+    const code = String(prefLang).toLowerCase();
+    return subtitles.findIndex(s => {
+      const l = String(s.lang || '').toLowerCase();
+      const lbl = String(s.label || '').toLowerCase();
+      if (l === code || l.startsWith(code)) return true;
+      if (code === 'en' && /english|анг/i.test(lbl)) return true;
+      if (code === 'ru' && /рус|rus/i.test(lbl)) return true;
+      if (code === 'tr' && /türk|turk|тур/i.test(lbl)) return true;
+      if (code === 'az' && /azər|azer/i.test(lbl)) return true;
+      return false;
+    });
+  }
+
   return {
     TYPES,
     SORTS,
@@ -575,6 +657,11 @@
     buildImdbPersonSuggestUrl,
     extractPersonNmId,
     buildWikidataFilmographyUrl,
-    parseWikidataFilmography
+    parseWikidataFilmography,
+    parseSeriesEpisodes,
+    getRecentEpisodes,
+    matchPreferredAudio,
+    matchPreferredQuality,
+    matchPreferredSubtitle
   };
 });

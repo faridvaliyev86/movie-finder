@@ -37,6 +37,7 @@ import androidx.activity.OnBackPressedCallback;
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.content.FileProvider;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
@@ -46,7 +47,10 @@ import org.json.JSONObject;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
@@ -57,6 +61,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 public final class MainActivity extends AppCompatActivity {
     private static final int REQUEST_NOTIFICATIONS = 4202;
@@ -161,6 +167,11 @@ public final class MainActivity extends AppCompatActivity {
     private DlnaController dlnaController;
     private OfflineDownloadManager downloadManager;
     private ActivityResultLauncher<Intent> phonePlayerLauncher;
+    private ActivityResultLauncher<String> exportBackupLauncher;
+    private ActivityResultLauncher<String[]> importBackupLauncher;
+    private String pendingBackupPayload = "";
+    private String pendingDeepLinkImdbId = "";
+    private boolean uiReady = false;
     private WebView uiWebView;
     private WebView siteWebView;
     private LinearLayout siteContainer;
@@ -199,6 +210,58 @@ public final class MainActivity extends AppCompatActivity {
         phonePlayerLauncher = registerForActivityResult(
             new ActivityResultContracts.StartActivityForResult(),
             result -> handlePhonePlayerResult(result.getData())
+        );
+
+        exportBackupLauncher = registerForActivityResult(
+            new ActivityResultContracts.CreateDocument("application/json"),
+            uri -> {
+                if (uri == null || pendingBackupPayload.isEmpty()) return;
+                String payload = pendingBackupPayload;
+                pendingBackupPayload = "";
+                workers.execute(() -> {
+                    try (OutputStream os = getContentResolver().openOutputStream(uri)) {
+                        if (os != null) {
+                            os.write(payload.getBytes(StandardCharsets.UTF_8));
+                            os.flush();
+                            emitEventToUi("info", "Backup saved successfully.");
+                        }
+                    } catch (Exception e) {
+                        emitEventToUi("error", "Backup export failed: " + e.getMessage());
+                    }
+                });
+            }
+        );
+
+        importBackupLauncher = registerForActivityResult(
+            new ActivityResultContracts.OpenDocument(),
+            uri -> {
+                if (uri == null) return;
+                workers.execute(() -> {
+                    try (InputStream is = getContentResolver().openInputStream(uri)) {
+                        if (is == null) return;
+                        ByteArrayOutputStream buf = new ByteArrayOutputStream();
+                        byte[] chunk = new byte[8192];
+                        int n;
+                        int total = 0;
+                        while ((n = is.read(chunk)) != -1) {
+                            total += n;
+                            if (total > 5 * 1024 * 1024) break;
+                            buf.write(chunk, 0, n);
+                        }
+                        String json = buf.toString(StandardCharsets.UTF_8.name());
+                        runOnUiThread(() -> {
+                            if (uiWebView != null) {
+                                uiWebView.evaluateJavascript(
+                                    "window.__onBackupImported && window.__onBackupImported(" + JSONObject.quote(json) + ")",
+                                    null
+                                );
+                            }
+                        });
+                    } catch (Exception e) {
+                        emitEventToUi("error", "Backup import failed: " + e.getMessage());
+                    }
+                });
+            }
         );
 
         uiWebView = createUiWebView();
@@ -296,6 +359,7 @@ public final class MainActivity extends AppCompatActivity {
             }
         });
 
+        handleIncomingIntent(getIntent());
         uiWebView.loadUrl("file:///android_asset/index.html");
 
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
@@ -320,6 +384,30 @@ public final class MainActivity extends AppCompatActivity {
                 }
             }
         });
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleIncomingIntent(intent);
+    }
+
+    private void handleIncomingIntent(Intent intent) {
+        if (intent == null || intent.getData() == null) return;
+        String raw = intent.getData().toString();
+        Matcher m = Pattern.compile("(tt\\d{5,})", Pattern.CASE_INSENSITIVE).matcher(raw);
+        if (m.find()) {
+            String imdbId = m.group(1).toLowerCase(java.util.Locale.ROOT);
+            if (uiReady && uiWebView != null) {
+                runOnUiThread(() -> uiWebView.evaluateJavascript(
+                    "window.__openImdbDeepLink && window.__openImdbDeepLink(" + JSONObject.quote(imdbId) + ")",
+                    null
+                ));
+            } else {
+                pendingDeepLinkImdbId = imdbId;
+            }
+        }
     }
 
     @Override
@@ -418,6 +506,20 @@ public final class MainActivity extends AppCompatActivity {
                 }
                 openSiteOverlay(uri.toString(), "", "");
                 return true;
+            }
+
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                super.onPageFinished(view, url);
+                uiReady = true;
+                if (!pendingDeepLinkImdbId.isEmpty()) {
+                    String id = pendingDeepLinkImdbId;
+                    pendingDeepLinkImdbId = "";
+                    view.postDelayed(() -> view.evaluateJavascript(
+                        "window.__openImdbDeepLink && window.__openImdbDeepLink(" + JSONObject.quote(id) + ")",
+                        null
+                    ), 300L);
+                }
             }
         });
         wv.addJavascriptInterface(new UiBridge(), "MovieFinderNative");
@@ -1168,7 +1270,82 @@ public final class MainActivity extends AppCompatActivity {
     private final class UiBridge {
         @JavascriptInterface
         public String getAppVersion() {
-            return "3.1.0";
+            return "3.2.0";
+        }
+
+        @JavascriptInterface
+        public void shareMovie(String title, String year, String rating, String overview, String posterUrl, String imdbId) {
+            workers.execute(() -> {
+                StringBuilder text = new StringBuilder();
+                text.append(title == null || title.isEmpty() ? "Movie" : title);
+                if (year != null && !year.isEmpty()) text.append(" (").append(year).append(")");
+                if (rating != null && !rating.isEmpty()) text.append(" · ").append(rating);
+                if (overview != null && !overview.isEmpty()) {
+                    String shortPlot = overview.length() > 160 ? (overview.substring(0, 157).trim() + "...") : overview;
+                    text.append("\n\n").append(shortPlot);
+                }
+                if (imdbId != null && !imdbId.isEmpty()) {
+                    text.append("\n\nIMDb: https://www.imdb.com/title/").append(imdbId).append("/");
+                    text.append("\nOpen in Movie Finder: moviefinder://title/").append(imdbId);
+                }
+
+                Uri posterUri = null;
+                if (posterUrl != null && posterUrl.startsWith("http")) {
+                    HttpURLConnection conn = null;
+                    try {
+                        File dir = new File(getCacheDir(), "shared");
+                        if (!dir.exists()) dir.mkdirs();
+                        File imgFile = new File(dir, "share_poster.jpg");
+                        conn = (HttpURLConnection) new URL(posterUrl).openConnection();
+                        conn.setConnectTimeout(6000);
+                        conn.setReadTimeout(8000);
+                        conn.setInstanceFollowRedirects(true);
+                        if (conn.getResponseCode() >= 200 && conn.getResponseCode() < 300) {
+                            try (InputStream in = conn.getInputStream(); FileOutputStream fos = new FileOutputStream(imgFile)) {
+                                byte[] buf = new byte[16 * 1024];
+                                int n;
+                                while ((n = in.read(buf)) != -1) fos.write(buf, 0, n);
+                            }
+                            posterUri = FileProvider.getUriForFile(
+                                MainActivity.this, getPackageName() + ".fileprovider", imgFile
+                            );
+                        }
+                    } catch (Exception ignored) {
+                    } finally {
+                        if (conn != null) conn.disconnect();
+                    }
+                }
+
+                final Uri finalPosterUri = posterUri;
+                final String finalText = text.toString();
+                runOnUiThread(() -> {
+                    Intent send = new Intent(Intent.ACTION_SEND);
+                    send.putExtra(Intent.EXTRA_SUBJECT, title == null ? "Movie Finder" : title);
+                    send.putExtra(Intent.EXTRA_TEXT, finalText);
+                    if (finalPosterUri != null) {
+                        send.setType("image/jpeg");
+                        send.putExtra(Intent.EXTRA_STREAM, finalPosterUri);
+                        send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    } else {
+                        send.setType("text/plain");
+                    }
+                    startActivity(Intent.createChooser(send, "Share movie"));
+                });
+            });
+        }
+
+        @JavascriptInterface
+        public void exportBackupJson(String jsonPayload) {
+            if (jsonPayload == null || jsonPayload.isEmpty()) return;
+            runOnUiThread(() -> {
+                pendingBackupPayload = jsonPayload;
+                exportBackupLauncher.launch("movie-finder-backup.json");
+            });
+        }
+
+        @JavascriptInterface
+        public void importBackupJson() {
+            runOnUiThread(() -> importBackupLauncher.launch(new String[]{"application/json", "text/plain", "*/*"}));
         }
 
         @JavascriptInterface
@@ -1536,7 +1713,7 @@ public final class MainActivity extends AppCompatActivity {
                     conn.setReadTimeout(20_000);
                     conn.setInstanceFollowRedirects(true);
                     if (url.contains("wikidata.org")) {
-                        conn.setRequestProperty("User-Agent", "MovieFinder/3.1.0 (Android; personal app)");
+                        conn.setRequestProperty("User-Agent", "MovieFinder/3.2.0 (Android; personal app)");
                         conn.setRequestProperty("Accept", "application/sparql-results+json,application/json");
                     } else if (url.contains(".json") || url.contains("/api/")) {
                         conn.setRequestProperty("User-Agent", DEFAULT_UA);

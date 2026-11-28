@@ -58,6 +58,7 @@
           <button type="button" class="chip chip-accent" data-preset="top_movies">★ Top Movies</button>
           <button type="button" class="chip chip-accent" data-preset="top_series">★ Top Series</button>
           <button type="button" class="chip chip-watchlist" data-preset="watchlist" id="watchlistPresetBtn">♥ My List</button>
+          <button type="button" class="chip chip-surprise" id="surpriseMeBtn">🎲 Surprise Me</button>
           <button type="button" class="chip" data-preset="pop_movies">Popular Movies</button>
           <button type="button" class="chip" data-preset="pop_series">Popular Series</button>
           <button type="button" class="chip" data-preset="best_recent">Best of 2025–26</button>
@@ -85,6 +86,14 @@
           <h2>Continue Watching</h2>
         </div>
         <div id="continueList" class="continue-carousel" aria-label="Continue watching"></div>
+      </section>
+
+      <section id="radarSection" class="section-block" hidden>
+        <div class="section-heading">
+          <h2>New Episodes</h2>
+          <span id="radarCount"></span>
+        </div>
+        <div id="radarList" class="radar-carousel" aria-label="Recent series episodes"></div>
       </section>
 
       <section class="section-block">
@@ -118,9 +127,16 @@
 
           <div class="detail-sec-row">
             <button id="detailWatchlistBtn" class="sec-action-btn" type="button">+ My List</button>
+            <button id="detailRateBtn" class="sec-action-btn" type="button">★ Rate</button>
             <button id="detailTrailerBtn" class="sec-action-btn" type="button" hidden>▶ Trailer</button>
-            <button id="detailWatchedBtn" class="sec-action-btn" type="button">✓ Mark Watched</button>
+            <button id="detailWatchedBtn" class="sec-action-btn" type="button">✓ Watched</button>
+            <button id="detailShareBtn" class="sec-action-btn sec-share-btn" type="button" aria-label="Share movie" title="Share">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>
+              <span>Share</span>
+            </button>
           </div>
+
+          <div id="detailMyNote" class="my-note-banner" hidden></div>
 
           <p id="detailDesc" class="detail-desc" hidden></p>
           <div id="detailAwards" class="awards-banner" hidden></div>
@@ -164,6 +180,14 @@
               </button>
             </div>
           </div>
+
+          <section id="episodesSection" class="episodes-section" hidden>
+            <div class="episodes-header">
+              <h3 id="episodesHeading" class="similar-heading">Episodes</h3>
+              <span id="episodesCount" class="episodes-count"></span>
+            </div>
+            <div id="episodesList" class="episodes-list"></div>
+          </section>
 
           <section id="similarSection" class="similar-section" hidden>
             <h3 class="similar-heading">More Like This</h3>
@@ -345,10 +369,37 @@
         <button class="icon-button small" value="cancel" aria-label="Close settings">✕</button>
       </div>
 
-      <h3>Rezka mirror</h3>
-      <label for="mirrorInput">Preferred rezka.ag mirror URL</label>
+      <h3>Smart defaults</h3>
+      <label for="prefAudioSelect">Preferred audio track</label>
+      <select id="prefAudioSelect" class="settings-select">
+        <option value="default">Site default</option>
+        <option value="original">Original (English)</option>
+        <option value="russian">Russian dub</option>
+      </select>
+
+      <label for="prefQualitySelect">Preferred resolution</label>
+      <select id="prefQualitySelect" class="settings-select">
+        <option value="best">Best available (1080p Ultra / 1080p)</option>
+        <option value="1080">1080p</option>
+        <option value="720">720p</option>
+        <option value="480">480p</option>
+      </select>
+
+      <label for="prefSubSelect">Auto-subtitles</label>
+      <select id="prefSubSelect" class="settings-select">
+        <option value="off">Off</option>
+        <option value="en">English (auto-fetch online if missing)</option>
+        <option value="ru">Русский</option>
+        <option value="tr">Türkçe</option>
+        <option value="az">Azərbaycanca</option>
+      </select>
+
+      <h3>Rezka mirror & failover</h3>
+      <label for="mirrorInput">Primary rezka.ag mirror URL</label>
       <input id="mirrorInput" type="url" placeholder="https://rezka.ag" spellcheck="false">
-      <p class="hint">Change this if rezka.ag switches domain.</p>
+      <label for="backupMirrorsInput">Backup mirrors (comma-separated)</label>
+      <input id="backupMirrorsInput" type="text" placeholder="https://hdrezka.ag, https://hdrezka.me" spellcheck="false">
+      <p class="hint">Tried automatically if the primary mirror is unreachable.</p>
 
       <h3>Playback</h3>
       <label class="check">
@@ -356,6 +407,13 @@
         Auto-play next episode (series)
       </label>
       <p class="hint">Starts an 8-second countdown when a series episode finishes on phone or TV.</p>
+
+      <h3>Library backup & restore</h3>
+      <div class="inline-row">
+        <button id="exportBackupBtn" type="button" class="ghost-pill" style="flex:1">Export JSON</button>
+        <button id="importBackupBtn" type="button" class="ghost-pill" style="flex:1">Import JSON</button>
+      </div>
+      <p class="hint">Saves My List, Watched history, Ratings, Continue Watching, and Settings.</p>
 
       <h3>Chromecast streaming</h3>
       <label class="check">

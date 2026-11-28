@@ -229,3 +229,46 @@ test('ImdbEngine.normalizeYtsMovie captures ytsId, trailerId, and suggestions UR
     'https://movies-api.accel.li/api/v2/movie_suggestions.json?movie_id=3709'
   );
 });
+
+test('RezkaCatalog.parseMirrorList deduplicates primary, custom backups, and defaults', () => {
+  const list = rezka.parseMirrorList('https://myrezka.org/films/', 'hdrezka.me, https://myrezka.org');
+  assert.equal(list[0], 'https://myrezka.org');
+  assert.equal(list[1], 'https://hdrezka.me');
+  assert.ok(list.includes('https://rezka.ag'));
+  assert.equal(new Set(list).size, list.length);
+});
+
+test('ImdbEngine parses series episodes and filters recent Release Radar episodes', () => {
+  const now = Date.parse('2026-11-28T12:00:00Z');
+  const meta = {
+    videos: [
+      { season: 0, episode: 1, name: 'Trailer', released: '2026-11-20T00:00:00Z' },
+      { season: 2, episode: 3, name: 'Old Ep', released: '2026-08-01T00:00:00Z' },
+      { season: 2, episode: 4, name: 'Fresh Ep', overview: 'Big twist', thumbnail: 'https://img/4.jpg', released: '2026-11-25T00:00:00Z' }
+    ]
+  };
+  const map = imdb.parseSeriesEpisodes(meta);
+  assert.equal(map['2:4'].name, 'Fresh Ep');
+  assert.equal(map['0:1'], undefined);
+
+  const recent = imdb.getRecentEpisodes(meta, now, 30);
+  assert.equal(recent.length, 1);
+  assert.equal(recent[0].episode, 4);
+});
+
+test('ImdbEngine smart default matchers select preferred audio, quality, and subtitles', () => {
+  const trs = [
+    { id: '1', name: 'Дубляж' },
+    { id: '2', name: 'Оригинал (+субтитры)' }
+  ];
+  assert.equal(imdb.matchPreferredAudio(trs, 'original').id, '2');
+  assert.equal(imdb.matchPreferredAudio(trs, 'russian').id, '1');
+
+  const streams = [{ quality: '1080p Ultra' }, { quality: '1080p' }, { quality: '720p' }];
+  assert.equal(imdb.matchPreferredQuality(streams, 'best'), 0);
+  assert.equal(imdb.matchPreferredQuality(streams, '720'), 2);
+
+  const subs = [{ label: 'Русский', lang: 'ru' }, { label: 'English', lang: 'en' }];
+  assert.equal(imdb.matchPreferredSubtitle(subs, 'en'), 1);
+  assert.equal(imdb.matchPreferredSubtitle(subs, 'off'), -1);
+});

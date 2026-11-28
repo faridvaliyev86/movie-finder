@@ -6,6 +6,32 @@
   }
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
   const DEFAULT_MIRROR = 'https://rezka.ag';
+  const DEFAULT_BACKUP_MIRRORS = [
+    'https://rezka.ag',
+    'https://hdrezka.ag',
+    'https://hdrezka.me',
+    'https://rezka-ua.org'
+  ];
+
+  function parseMirrorList(primary, rawBackups) {
+    const out = [];
+    const seen = new Set();
+    const push = (u) => {
+      if (!u || !String(u).trim()) return;
+      const norm = normalizeMirror(u);
+      if (!seen.has(norm)) {
+        seen.add(norm);
+        out.push(norm);
+      }
+    };
+    push(primary || DEFAULT_MIRROR);
+    const extra = Array.isArray(rawBackups)
+      ? rawBackups
+      : String(rawBackups || '').split(/[\s,;]+/);
+    for (const m of extra) push(m);
+    for (const d of DEFAULT_BACKUP_MIRRORS) push(d);
+    return out;
+  }
 
   function normalizeMirror(raw) {
     const trimmed = String(raw || '').trim();
@@ -279,7 +305,9 @@
 
   return {
     DEFAULT_MIRROR,
+    DEFAULT_BACKUP_MIRRORS,
     normalizeMirror,
+    parseMirrorList,
     buildSearchUrl,
     buildCategoryUrl,
     isBotChallenge,
