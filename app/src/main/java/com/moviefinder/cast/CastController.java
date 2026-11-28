@@ -135,6 +135,14 @@ public final class CastController {
     private String lastStreamUrl = "";
     private boolean lastHasNext = false;
     private boolean polling;
+    private final Runnable delayedProxyStopTask = new Runnable() {
+        @Override
+        public void run() {
+            if (!isConnected()) {
+                StreamProxyService.stop(activity);
+            }
+        }
+    };
 
     private final Runnable pollTask = new Runnable() {
         @Override
@@ -160,11 +168,13 @@ public final class CastController {
     private final SessionManagerListener<CastSession> sessionListener = new SessionManagerListener<CastSession>() {
         @Override
         public void onSessionStarting(@NonNull CastSession session) {
+            handler.removeCallbacks(delayedProxyStopTask);
             listener.onCastEvent("connecting", "Connecting to TV...");
         }
 
         @Override
         public void onSessionStarted(@NonNull CastSession session, @NonNull String sessionId) {
+            handler.removeCallbacks(delayedProxyStopTask);
             attachSession(session);
             String name = getDeviceName(session);
             listener.onCastEvent("connected", "Connected to " + name);
@@ -178,7 +188,15 @@ public final class CastController {
         @Override
         public void onSessionStartFailed(@NonNull CastSession session, int error) {
             pendingCast = null;
-            listener.onCastEvent("error", "Could not connect to Cast device (code " + error + ")");
+            int reason = -1;
+            try {
+                if (castContext != null) reason = castContext.getCastReasonCodeForCastStatusCode(error);
+            } catch (Exception ignored) {}
+            Log.w(TAG, "Cast session start failed: status=" + error + " reason=" + reason);
+            String msg = error == 2252
+                ? "TV Cast session busy (code 2252) - tap Cast again in a moment"
+                : ("Could not connect to Cast device (code " + error + ")");
+            listener.onCastEvent("error", msg);
             emitState();
         }
 
@@ -188,16 +206,26 @@ public final class CastController {
         @Override
         public void onSessionEnded(@NonNull CastSession session, int error) {
             detachSession();
-            StreamProxyService.stop(activity);
+            handler.removeCallbacks(delayedProxyStopTask);
+            if (error == 0) {
+                StreamProxyService.stop(activity);
+            } else {
+                // Keep local stream proxy alive briefly during unexpected drops so TV buffer/auto-resume survives
+                Log.w(TAG, "Cast session ended unexpectedly (code " + error + "), holding proxy 12s");
+                handler.postDelayed(delayedProxyStopTask, 12_000L);
+            }
             listener.onCastEvent("disconnected", "Disconnected from TV");
             emitState();
         }
 
         @Override
-        public void onSessionResuming(@NonNull CastSession session, @NonNull String sessionId) {}
+        public void onSessionResuming(@NonNull CastSession session, @NonNull String sessionId) {
+            handler.removeCallbacks(delayedProxyStopTask);
+        }
 
         @Override
         public void onSessionResumed(@NonNull CastSession session, boolean wasSuspended) {
+            handler.removeCallbacks(delayedProxyStopTask);
             attachSession(session);
             emitState();
         }
@@ -250,6 +278,7 @@ public final class CastController {
     }
 
     public void onDestroy() {
+        handler.removeCallbacks(delayedProxyStopTask);
         stopPolling();
         castWorker.shutdownNow();
         if (currentSession != null && currentSession.getRemoteMediaClient() != null) {
@@ -545,6 +574,7 @@ public final class CastController {
                 } catch (Exception ignored) {
                 }
             }
+            handler.removeCallbacks(delayedProxyStopTask);
             detachSession();
             StreamProxyService.stop(activity);
             listener.onCastEvent("disconnected", "Disconnected from TV");

@@ -15,6 +15,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import android.os.PowerManager;
 import android.support.v4.media.MediaMetadataCompat;
 import android.support.v4.media.session.MediaSessionCompat;
 import android.support.v4.media.session.PlaybackStateCompat;
@@ -79,6 +80,7 @@ public final class StreamProxyService extends Service {
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final ExecutorService artExecutor = Executors.newSingleThreadExecutor();
     private WifiManager.WifiLock wifiLock;
+    private PowerManager.WakeLock cpuWakeLock;
     private MediaSessionCompat mediaSession;
     private VolumeProviderCompat volumeProvider;
 
@@ -499,18 +501,31 @@ public final class StreamProxyService extends Service {
     }
 
     private void acquireWifiLock() {
-        if (wifiLock != null && wifiLock.isHeld()) return;
-        WifiManager wm = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
-        if (wm != null) {
-            wifiLock = wm.createWifiLock(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "MovieFinder:CastProxy");
-            wifiLock.setReferenceCounted(false);
-            wifiLock.acquire();
+        if (wifiLock == null || !wifiLock.isHeld()) {
+            WifiManager wm = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+            if (wm != null) {
+                wifiLock = wm.createWifiLock(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "MovieFinder:CastProxy");
+                wifiLock.setReferenceCounted(false);
+                wifiLock.acquire();
+            }
+        }
+        if (cpuWakeLock == null || !cpuWakeLock.isHeld()) {
+            PowerManager pm = (PowerManager) getApplicationContext().getSystemService(Context.POWER_SERVICE);
+            if (pm != null) {
+                cpuWakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "MovieFinder:CastCpu");
+                cpuWakeLock.setReferenceCounted(false);
+                // Keep CPU awake so Doze / Deep Sleep does not pause LocalStreamProxy mid-movie
+                cpuWakeLock.acquire(4L * 60L * 60L * 1000L);
+            }
         }
     }
 
     private void releaseWifiLock() {
         if (wifiLock != null && wifiLock.isHeld()) {
             wifiLock.release();
+        }
+        if (cpuWakeLock != null && cpuWakeLock.isHeld()) {
+            try { cpuWakeLock.release(); } catch (Exception ignored) {}
         }
     }
 

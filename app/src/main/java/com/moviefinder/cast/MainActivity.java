@@ -1612,7 +1612,7 @@ public final class MainActivity extends AppCompatActivity {
     private final class UiBridge {
         @JavascriptInterface
         public String getAppVersion() {
-            return "5.6.6";
+            return "5.6.7";
         }
 
         @JavascriptInterface

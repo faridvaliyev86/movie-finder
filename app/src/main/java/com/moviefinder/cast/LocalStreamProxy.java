@@ -627,7 +627,24 @@ public final class LocalStreamProxy {
             return;
         }
 
-        HttpURLConnection conn = openWithRedirects(targetUrl, method, cfg, clientHeaders, CONNECT_TIMEOUT_MS, READ_TIMEOUT_MS);
+        HttpURLConnection conn = null;
+        IOException connectErr = null;
+        for (int attempt = 0; attempt < 2; attempt++) {
+            try {
+                conn = openWithRedirects(targetUrl, method, cfg, clientHeaders, CONNECT_TIMEOUT_MS, READ_TIMEOUT_MS);
+                connectErr = null;
+                break;
+            } catch (IOException e) {
+                connectErr = e;
+                if (attempt == 0 && e.getMessage() != null && e.getMessage().contains("Blocked")) {
+                    throw e;
+                }
+                try { Thread.sleep(250L); } catch (InterruptedException ignored) { break; }
+            }
+        }
+        if (conn == null) {
+            throw connectErr != null ? connectErr : new IOException("Upstream connection failed");
+        }
         try {
             int code = conn.getResponseCode();
             String msg = conn.getResponseMessage();

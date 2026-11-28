@@ -36,6 +36,8 @@
   let reqSeq = 1;
   let querySeq = 0;
   let searchSeq = 0;
+  let canLoadMoreCatalog = false;
+  let isLoadingMoreCatalog = false;
   let toastTimer = null;
   let isSeeking = false;
   let isSlidingVol = false;
@@ -4554,7 +4556,11 @@
 
   async function runImdbQuery(append) {
     const seq = ++querySeq;
-    if (!append) queryState.page = 1;
+    isLoadingMoreCatalog = Boolean(append);
+    if (!append) {
+      queryState.page = 1;
+      canLoadMoreCatalog = false;
+    }
     syncFilterUI();
     els.loadMoreBtn.disabled = true;
     els.resultsTitle.textContent = buildHeading();
@@ -4721,11 +4727,16 @@
       }
 
       const filtered = imdb.applyFiltersAndSort(rawItems, queryState);
+      let addedCount = filtered.length;
       if (append) {
+        addedCount = 0;
         const existing = new Set(displayedItems.map(x => x.imdbId || x.title));
         for (const it of filtered) {
           const k = it.imdbId || it.title;
-          if (!existing.has(k)) displayedItems.push(it);
+          if (!existing.has(k)) {
+            displayedItems.push(it);
+            addedCount++;
+          }
         }
       } else {
         displayedItems = filtered;
@@ -4734,15 +4745,18 @@
         }
       }
 
+      const canLoadMore = !queryState.query && rawItems.length >= 20 && (!append || addedCount > 0);
+      canLoadMoreCatalog = canLoadMore;
+
       els.resultCount.textContent = formatTitleCount(displayedItems.length);
       if (displayedItems.length === 0) {
+        canLoadMoreCatalog = false;
         els.searchSummary.hidden = false;
         els.searchSummary.textContent = t('emptyFilterHint');
         renderFallbackEmpty(t('clearFiltersHint'), '');
         els.loadMoreBtn.hidden = true;
       } else {
         renderMovieCards(displayedItems);
-        const canLoadMore = !queryState.query && rawItems.length >= 20;
         els.loadMoreBtn.hidden = !canLoadMore;
         // If Hide Watched filtered out nearly everything on page 1, auto-fetch up to 2 more pages
         if (settings.hideWatched && queryState.scope !== 'watchlist' && canLoadMore && queryState.page < 3) {
@@ -4760,11 +4774,13 @@
         showToast(t('toastConnectionError'));
         return;
       }
+      canLoadMoreCatalog = false;
       els.searchSummary.hidden = false;
       els.searchSummary.textContent = t('couldNotLoadCatalog', { err: err.message });
       renderFallbackEmpty(t('checkConnectionHint'), '', null, () => runImdbQuery(false));
     } finally {
       if (seq === querySeq) {
+        isLoadingMoreCatalog = false;
         els.loadMoreBtn.disabled = false;
       }
     }
@@ -5039,7 +5055,11 @@
   function renderMovieCards(items) {
     const applyHide = settings.hideWatched && queryState.scope !== 'watchlist';
     const visible = applyHide ? items.filter(x => !isItemWatched(x)) : items;
-    els.resultCount.textContent = formatTitleCount(visible.length);
+    // Keep complete 3-column rows while more catalog pages are available (overflow items appear in next batch)
+    const toRender = (canLoadMoreCatalog && visible.length >= 3)
+      ? visible.slice(0, Math.floor(visible.length / 3) * 3)
+      : visible;
+    els.resultCount.textContent = formatTitleCount(toRender.length);
     renderFeaturedHero(visible);
     els.results.textContent = '';
     els.searchSummary.hidden = true;
@@ -5047,7 +5067,7 @@
       renderAllWatchedEmpty(items.length, els.results);
       return;
     }
-    for (const item of visible) {
+    for (const item of toRender) {
       els.results.appendChild(createPosterTile(item));
     }
   }
@@ -5574,10 +5594,28 @@
     if (queryState.scope === 'collection' && queryState.collectionKey) selectCollection(queryState.collectionKey);
     else selectScope(queryState.scope === 'series' ? 'series' : 'movies');
   });
-  els.loadMoreBtn.addEventListener('click', () => {
+  function triggerLoadMoreCatalog() {
+    if (activeTab !== 'find' || !canLoadMoreCatalog || isLoadingMoreCatalog || els.loadMoreBtn.hidden) return;
     queryState.page += 1;
     runImdbQuery(true);
-  });
+  }
+
+  els.loadMoreBtn.addEventListener('click', () => triggerLoadMoreCatalog());
+
+  if (typeof IntersectionObserver !== 'undefined' && els.loadMoreBtn) {
+    const infiniteObserver = new IntersectionObserver((entries) => {
+      if (entries.some(e => e.isIntersecting)) {
+        triggerLoadMoreCatalog();
+      }
+    }, { rootMargin: '500px 0px' });
+    infiniteObserver.observe(els.loadMoreBtn);
+  } else {
+    window.addEventListener('scroll', () => {
+      if ((window.innerHeight + window.scrollY) >= (document.documentElement.scrollHeight - 500)) {
+        triggerLoadMoreCatalog();
+      }
+    }, { passive: true });
+  }
 
   // Movie Details
   els.detailWatchlistBtn.addEventListener('click', () => {
@@ -5878,7 +5916,7 @@
   });
 
   // Init
-  const version = native && native.getAppVersion ? native.getAppVersion() : '5.6.6';
+  const version = native && native.getAppVersion ? native.getAppVersion() : '5.6.7';
   els.appVersion.textContent = 'Movie Finder v' + version;
   applyTheme(settings.theme);
   applyLanguage(settings.lang, true);

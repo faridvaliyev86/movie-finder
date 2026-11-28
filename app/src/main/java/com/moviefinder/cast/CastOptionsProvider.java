@@ -23,9 +23,10 @@ public final class CastOptionsProvider implements OptionsProvider {
             .setNotificationOptions(null)
             .build();
 
-        // Force-relaunch the receiver app into TV foreground if it was previously backgrounded on Google TV.
+        // Join existing receiver cleanly on reconnect (avoids Cast error 2252 launch collisions);
+        // explicit disconnect() already stops the receiver cleanly via endCurrentSession(true).
         LaunchOptions launchOptions = new LaunchOptions.Builder()
-            .setRelaunchIfRunning(true)
+            .setRelaunchIfRunning(false)
             .build();
 
         return new CastOptions.Builder()
