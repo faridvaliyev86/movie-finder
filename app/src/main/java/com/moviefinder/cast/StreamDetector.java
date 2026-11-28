@@ -101,8 +101,8 @@ public final class StreamDetector {
         int score = qualityScore(quality);
         if (isHls) score += 25; // Prefer HLS master/adaptive streams for Chromecast
         if (lower.contains("ultra")) {
-            if (!quality.contains("Ultra")) quality = quality.isEmpty() ? "1080p Ultra" : (quality + " Ultra");
-            score += 15;
+            if (!quality.contains("Ultra")) quality = quality.isEmpty() ? "1080p Ultra (VIP)" : (quality + " Ultra (VIP)");
+            score -= 250; // Demote HDRezka VIP promo teasers below free streams
         }
         if (quality.isEmpty()) {
             quality = isHls ? "Auto HLS" : format;

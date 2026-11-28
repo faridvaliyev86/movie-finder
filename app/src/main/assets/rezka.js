@@ -225,7 +225,7 @@
     }
   }
 
-  function qualityRank(label) {
+  function qualityRank(label, isPremium) {
     const lower = String(label || '').toLowerCase();
     let score = 100;
     if (lower.includes('2160') || lower.includes('4k')) score = 500;
@@ -235,7 +235,7 @@
     else if (lower.includes('480')) score = 120;
     else if (lower.includes('360')) score = 80;
     else if (lower.includes('240')) score = 40;
-    if (lower.includes('ultra')) score += 20;
+    if (isPremium || lower.includes('ultra')) score -= 1000;
     return score;
   }
 
@@ -248,7 +248,10 @@
       const part = parts[i].trim();
       if (!part) continue;
       const m = part.match(/^\[([^\]]+)\](.+)$/);
-      const quality = cleanLabel(m ? m[1] : 'Auto') || 'Auto';
+      const rawLabel = m ? m[1] : 'Auto';
+      const hasPaywallTag = /pjs-prem-quality|prem\.svg/i.test(rawLabel);
+      const quality = cleanLabel(rawLabel) || 'Auto';
+      const isPremium = hasPaywallTag || /\bultra\b/i.test(quality);
       const urlsPart = m ? m[2].trim() : part;
       const candidates = urlsPart.split(/\s+or\s+/i).map(s => s.trim()).filter(s => /^https?:\/\//i.test(s));
       if (candidates.length === 0) continue;
@@ -257,16 +260,20 @@
       const bestUrl = hlsUrl || mp4Url || candidates[0];
       const mimeType = bestUrl.toLowerCase().includes('.m3u8') ? 'application/x-mpegurl' : 'video/mp4';
       results.push({
-        quality: quality,
+        quality: isPremium && !/vip|prem/i.test(quality) ? (quality + ' (VIP)') : quality,
         url: bestUrl,
         hlsUrl: hlsUrl,
         mp4Url: mp4Url,
         mimeType: mimeType,
-        score: qualityRank(quality)
+        isPremium: isPremium,
+        hasPaywallTag: hasPaywallTag,
+        score: qualityRank(quality, isPremium)
       });
     }
-    results.sort((a, b) => b.score - a.score);
-    return results;
+    const unlocked = results.filter(s => !s.isPremium);
+    const filtered = unlocked.length > 0 ? results.filter(s => !s.hasPaywallTag) : results;
+    filtered.sort((a, b) => b.score - a.score);
+    return filtered;
   }
 
   function guessLangCode(label) {

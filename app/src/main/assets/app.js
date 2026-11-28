@@ -1056,7 +1056,7 @@
       const handleResumeClick = (e) => {
         if (e) e.stopPropagation();
         const ageMs = Date.now() - (Number(item.updatedAt) || 0);
-        const isStale = !item.streamUrl || ageMs > 20 * 60 * 1000;
+        const isStale = !item.streamUrl || ageMs > 20 * 60 * 1000 || /ultra/i.test(item.quality || '');
         if (isStale && item.pageUrl) {
           showToast('Refreshing stream for ' + item.title + '...');
           openMovieDetails({
@@ -3150,7 +3150,7 @@
   });
 
   // Init
-  const version = native && native.getAppVersion ? native.getAppVersion() : '3.3.0';
+  const version = native && native.getAppVersion ? native.getAppVersion() : '3.3.1';
   els.headerVersion.textContent = 'v' + version;
   els.appVersion.textContent = 'Movie Finder v' + version;
   setSliderFill(els.seekSlider);

@@ -83,19 +83,22 @@ test('formatTime formats mm:ss and h:mm:ss', () => {
   assert.equal(rezka.formatTime(3661), '1:01:01');
 });
 
-test('decodeRezkaStreams and parseStreamsString decode obfuscated HDRezka streams', () => {
-  const plain = '[720p]https://cdn.example.com/720.mp4:hls:manifest.m3u8 or https://cdn.example.com/720.mp4,[1080p Ultra]https://cdn.example.com/1080u.mp4:hls:manifest.m3u8 or https://cdn.example.com/1080u.mp4';
+test('decodeRezkaStreams and parseStreamsString decode obfuscated HDRezka streams and put free streams before VIP Ultra', () => {
+  const plain = '[720p]https://cdn.example.com/720.mp4:hls:manifest.m3u8 or https://cdn.example.com/720.mp4,[1080p]https://cdn.example.com/1080.mp4:hls:manifest.m3u8 or https://cdn.example.com/1080.mp4,[1080p Ultra]https://cdn.example.com/1080u.mp4:hls:manifest.m3u8 or https://cdn.example.com/1080u.mp4';
   const b64 = Buffer.from(plain, 'utf8').toString('base64');
   const trash = '//_//' + Buffer.from('@#!').toString('base64');
   const encoded = '#h' + b64.slice(0, 12) + trash + b64.slice(12);
 
   const streams = rezka.parseStreamsString(encoded);
-  assert.equal(streams.length, 2);
-  assert.equal(streams[0].quality, '1080p Ultra');
-  assert.equal(streams[0].hlsUrl, 'https://cdn.example.com/1080u.mp4:hls:manifest.m3u8');
-  assert.equal(streams[0].mp4Url, 'https://cdn.example.com/1080u.mp4');
+  assert.equal(streams.length, 3);
+  assert.equal(streams[0].quality, '1080p');
+  assert.equal(streams[0].isPremium, false);
+  assert.equal(streams[0].hlsUrl, 'https://cdn.example.com/1080.mp4:hls:manifest.m3u8');
+  assert.equal(streams[0].mp4Url, 'https://cdn.example.com/1080.mp4');
   assert.equal(streams[0].mimeType, 'application/x-mpegurl');
   assert.equal(streams[1].quality, '720p');
+  assert.equal(streams[2].isPremium, true);
+  assert.ok(streams[2].quality.includes('Ultra'));
 });
 
 test('parseSubtitlesString extracts subtitle labels, URLs, and language codes', () => {
@@ -105,11 +108,11 @@ test('parseSubtitlesString extracts subtitle labels, URLs, and language codes', 
   assert.deepEqual(subs[1], { label: 'English', url: 'https://cdn.example.com/en.vtt', lang: 'en' });
 });
 
-test('parseStreamsString strips HTML tags from premium quality labels', () => {
-  const raw = '[<span class="pjs-prem-quality">1080p Ultra<img src="https://static.hdrezka.ac/prem.svg" alt=""></span>]https://cdn.example.com/1080u.m3u8,[720p]https://cdn.example.com/720.m3u8';
+test('parseStreamsString filters out paywalled pjs-prem-quality VIP teasers when free streams exist', () => {
+  const raw = '[<span class="pjs-prem-quality">1080p Ultra<img src="https://static.hdrezka.ac/prem.svg" alt=""></span>]https://cdn.example.com/1080u.m3u8,[1080p]https://cdn.example.com/1080.m3u8,[720p]https://cdn.example.com/720.m3u8';
   const streams = rezka.parseStreamsString(raw);
   assert.equal(streams.length, 2);
-  assert.equal(streams[0].quality, '1080p Ultra');
+  assert.equal(streams[0].quality, '1080p');
   assert.equal(streams[1].quality, '720p');
 });
 

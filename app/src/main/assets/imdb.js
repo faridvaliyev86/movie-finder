@@ -604,16 +604,20 @@
   }
 
   function matchPreferredQuality(streams, pref) {
-    if (!Array.isArray(streams) || streams.length === 0 || !pref || pref === 'best') return 0;
+    if (!Array.isArray(streams) || streams.length === 0) return 0;
+    const firstFree = streams.findIndex(s => !s.isPremium);
+    const fallbackIdx = firstFree >= 0 ? firstFree : 0;
+    if (!pref || pref === 'best') return fallbackIdx;
     const target = Number(pref) || 0;
-    if (!target) return 0;
-    const exact = streams.findIndex(s => String(s.quality || '').includes(String(target)));
+    if (!target) return fallbackIdx;
+    const exact = streams.findIndex(s => !s.isPremium && String(s.quality || '').includes(String(target)));
     if (exact >= 0) return exact;
     for (let i = 0; i < streams.length; i++) {
+      if (streams[i].isPremium) continue;
       const m = String(streams[i].quality || '').match(/(\d{3,4})/);
       if (m && Number(m[1]) <= target) return i;
     }
-    return 0;
+    return fallbackIdx;
   }
 
   function matchPreferredSubtitle(subtitles, prefLang) {

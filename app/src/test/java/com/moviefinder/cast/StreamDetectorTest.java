@@ -27,12 +27,18 @@ public class StreamDetectorTest {
     @Test
     public void classifiesHlsAndMp4AndIgnoresSegmentsAndAds() {
         StreamDetector.DetectedStream hls = StreamDetector.classifyVideoUrl(
-            "https://cdn.example.com/movie_1080p_ultra.mp4:hls:manifest.m3u8"
+            "https://cdn.example.com/movie_1080p.mp4:hls:manifest.m3u8"
         );
         assertNotNull(hls);
         assertEquals("HLS", hls.format);
-        assertEquals("1080p Ultra", hls.quality);
+        assertEquals("1080p", hls.quality);
         assertEquals("application/x-mpegurl", hls.mimeType);
+
+        StreamDetector.DetectedStream vip = StreamDetector.classifyVideoUrl(
+            "https://cdn.example.com/movie_1080p_ultra.mp4:hls:manifest.m3u8"
+        );
+        assertNotNull(vip);
+        assertTrue(hls.score > vip.score);
 
         StreamDetector.DetectedStream mp4 = StreamDetector.classifyVideoUrl(
             "https://cdn.example.com/movie_720p.mp4?exp=999"

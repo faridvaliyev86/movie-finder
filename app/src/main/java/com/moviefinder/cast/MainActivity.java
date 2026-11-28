@@ -1270,7 +1270,7 @@ public final class MainActivity extends AppCompatActivity {
     private final class UiBridge {
         @JavascriptInterface
         public String getAppVersion() {
-            return "3.3.0";
+            return "3.3.1";
         }
 
         @JavascriptInterface
