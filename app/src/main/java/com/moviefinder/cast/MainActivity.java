@@ -5,6 +5,7 @@ import android.annotation.SuppressLint;
 import android.app.AlertDialog;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -41,7 +42,9 @@ import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.content.FileProvider;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -177,6 +180,8 @@ public final class MainActivity extends AppCompatActivity {
     private String pendingBackupPayload = "";
     private String pendingDeepLinkImdbId = "";
     private boolean uiReady = false;
+    private View rootView;
+    private String currentThemeMode = "auto";
     private WebView uiWebView;
     private WebView siteWebView;
     private LinearLayout siteContainer;
@@ -205,6 +210,7 @@ public final class MainActivity extends AppCompatActivity {
         requestNotificationPermission();
 
         FrameLayout root = new FrameLayout(this);
+        rootView = root;
         root.setBackgroundColor(Color.BLACK);
         ViewCompat.setOnApplyWindowInsetsListener(root, (view, windowInsets) -> {
             Insets bars = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars());
@@ -415,9 +421,51 @@ public final class MainActivity extends AppCompatActivity {
         }
     }
 
+    private boolean isSystemNightMode() {
+        int mask = getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
+        return mask != Configuration.UI_MODE_NIGHT_NO;
+    }
+
+    private void applyNativeTheme(String mode) {
+        String clean = "light".equals(mode) ? "light" : ("dark".equals(mode) ? "dark" : "auto");
+        currentThemeMode = clean;
+        boolean isDark = "dark".equals(clean) || ("auto".equals(clean) && isSystemNightMode());
+        int bgColor = isDark ? Color.BLACK : Color.parseColor("#F6F6F7");
+        int navColor = isDark ? Color.parseColor("#121212") : Color.WHITE;
+        if (rootView != null) rootView.setBackgroundColor(bgColor);
+        if (uiWebView != null) uiWebView.setBackgroundColor(bgColor);
+        try {
+            getWindow().setStatusBarColor(bgColor);
+            getWindow().setNavigationBarColor(navColor);
+            WindowInsetsControllerCompat controller = WindowCompat.getInsetsController(
+                getWindow(), getWindow().getDecorView()
+            );
+            if (controller != null) {
+                controller.setAppearanceLightStatusBars(!isDark);
+                controller.setAppearanceLightNavigationBars(!isDark);
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        boolean isDark = (newConfig.uiMode & Configuration.UI_MODE_NIGHT_MASK) != Configuration.UI_MODE_NIGHT_NO;
+        if ("auto".equals(currentThemeMode)) {
+            applyNativeTheme("auto");
+        }
+        if (uiReady && uiWebView != null) {
+            uiWebView.evaluateJavascript(
+                "window.__onSystemThemeChanged && window.__onSystemThemeChanged(" + isDark + ")", null
+            );
+        }
+    }
+
     @Override
     protected void onResume() {
         super.onResume();
+        if ("auto".equals(currentThemeMode)) applyNativeTheme("auto");
         if (castController != null) castController.onResume();
     }
 
@@ -1276,7 +1324,17 @@ public final class MainActivity extends AppCompatActivity {
     private final class UiBridge {
         @JavascriptInterface
         public String getAppVersion() {
-            return "4.0.1";
+            return "4.1.0";
+        }
+
+        @JavascriptInterface
+        public boolean isSystemDarkTheme() {
+            return isSystemNightMode();
+        }
+
+        @JavascriptInterface
+        public void setThemeMode(String mode) {
+            runOnUiThread(() -> applyNativeTheme(mode));
         }
 
         @JavascriptInterface

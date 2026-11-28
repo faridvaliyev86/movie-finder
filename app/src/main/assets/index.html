@@ -6,6 +6,7 @@
   <meta name="theme-color" content="#000000">
   <title>Movie Finder</title>
   <link rel="stylesheet" href="style.css">
+  <script defer src="i18n.js"></script>
   <script defer src="imdb.js"></script>
   <script defer src="rezka.js"></script>
   <script defer src="app.js"></script>
@@ -39,29 +40,27 @@
         <span class="nf-live-dot"></span>
         <span id="connectedBannerText">Connected to TV</span>
       </div>
-      <button id="bannerDisconnectBtn" class="nf-btn nf-btn--xs nf-btn--outline" type="button">Disconnect</button>
+      <button id="bannerDisconnectBtn" class="nf-btn nf-btn--xs nf-btn--outline" type="button" data-i18n="disconnect">Disconnect</button>
     </div>
 
     <!-- HOME SCREEN -->
     <section id="viewFind" class="view">
-      <!-- Single clean Netflix category pill row -->
+      <!-- Row 1: Primary Content Scope (What you're browsing) -->
       <div class="nf-pill-row home-pills" id="homeNavPills">
-        <button type="button" class="nf-pill" id="pillMovies" data-preset="top_movies">Movies</button>
-        <button type="button" class="nf-pill" id="pillSeries" data-preset="top_series">TV Shows</button>
-        <button type="button" class="nf-pill" id="watchlistPresetBtn" data-preset="watchlist">My List</button>
-        <button type="button" class="nf-pill" id="categoriesBtn">Categories ▾</button>
-        <button type="button" class="nf-pill" id="filtersToggleBtn">Filters ▾</button>
-        <button type="button" class="nf-pill" id="surpriseMeBtn">Surprise Me</button>
+        <button type="button" class="nf-pill" id="pillMovies" data-scope="movies" data-i18n="scopeMovies">Movies</button>
+        <button type="button" class="nf-pill" id="pillSeries" data-scope="series" data-i18n="scopeSeries">TV Shows</button>
+        <button type="button" class="nf-pill" id="watchlistPresetBtn" data-scope="watchlist" data-i18n="scopeMyList">My List</button>
+        <button type="button" class="nf-pill" id="collectionsBtn" data-i18n="scopeLists">Lists ▾</button>
+        <button type="button" class="nf-pill" id="surpriseMeBtn" data-i18n="surpriseShort">🎲 Surprise</button>
       </div>
 
-      <!-- Expandable Refine Filters row (hidden until toggled) -->
-      <div id="filtersRow" class="nf-pill-row home-filters-row" hidden>
-        <button type="button" class="nf-pill nf-pill--subtle" id="filterTypeBtn">Movies ▾</button>
-        <button type="button" class="nf-pill nf-pill--subtle" id="filterRatingBtn">★ 8.0+ ▾</button>
+      <!-- Row 2: Refine Bar (Filters & Sort for the current scope — no duplicate type picker) -->
+      <div id="filtersRow" class="nf-pill-row home-filters-row">
         <button type="button" class="nf-pill nf-pill--subtle" id="filterGenreBtn">All Genres ▾</button>
         <button type="button" class="nf-pill nf-pill--subtle" id="filterYearBtn">All Years ▾</button>
+        <button type="button" class="nf-pill nf-pill--subtle" id="filterRatingBtn">★ 8.0+ ▾</button>
         <button type="button" class="nf-pill nf-pill--subtle" id="filterSortBtn">IMDb Rating ▾</button>
-        <button type="button" class="nf-pill nf-pill--subtle" id="filterResetBtn" hidden>Reset</button>
+        <button type="button" class="nf-pill nf-pill--subtle" id="filterResetBtn" hidden data-i18n="reset">Reset</button>
       </div>
 
       <!-- NETFLIX PORTRAIT HERO BILLBOARD -->
@@ -77,9 +76,9 @@
           <div class="nf-hero-actions">
             <button id="featuredPlayBtn" class="nf-btn nf-btn--white" type="button">
               <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
-              <span>Play</span>
+              <span data-i18n="play">Play</span>
             </button>
-            <button id="featuredSaveBtn" class="nf-btn nf-btn--dark" type="button">+ My List</button>
+            <button id="featuredSaveBtn" class="nf-btn nf-btn--dark" type="button" data-i18n="myListAdd">+ My List</button>
           </div>
         </div>
       </section>
@@ -87,7 +86,7 @@
       <!-- CONTINUE WATCHING RAIL -->
       <section id="continueSection" class="nf-section" hidden>
         <div class="nf-section-head">
-          <h2>Continue Watching</h2>
+          <h2 data-i18n="continueWatching">Continue Watching</h2>
         </div>
         <div id="continueList" class="nf-rail" aria-label="Continue watching"></div>
       </section>
@@ -95,7 +94,7 @@
       <!-- RELEASE RADAR RAIL -->
       <section id="radarSection" class="nf-section" hidden>
         <div class="nf-section-head">
-          <h2>New Episodes</h2>
+          <h2 data-i18n="newEpisodes">New Episodes</h2>
           <span id="radarCount"></span>
         </div>
         <div id="radarList" class="nf-rail" aria-label="New episodes"></div>
@@ -109,7 +108,7 @@
         </div>
         <p id="searchSummary" class="search-summary" aria-live="polite" hidden></p>
         <div id="results" class="nf-grid-3"></div>
-        <button id="loadMoreBtn" class="nf-btn nf-btn--dark nf-btn--block load-more-btn" type="button" hidden>Load more</button>
+        <button id="loadMoreBtn" class="nf-btn nf-btn--dark nf-btn--block load-more-btn" type="button" hidden data-i18n="loadMore">Load more</button>
       </section>
     </section>
 
@@ -122,14 +121,14 @@
         <form id="searchForm" class="search-box">
           <svg class="search-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
           <label class="sr-only" for="searchInput">Search movies, series, or URL</label>
-          <input id="searchInput" type="search" placeholder="Search movies, series, or URL..." autocomplete="off" required minlength="2">
+          <input id="searchInput" type="search" placeholder="Search movies, TV shows, or URL..." data-i18n-placeholder="searchPlaceholder" autocomplete="off" required minlength="2">
           <button type="button" id="searchClearBtn" class="search-clear-btn" aria-label="Clear search" hidden>✕</button>
         </form>
       </div>
       <div id="history" class="nf-pill-row home-pills" aria-label="Recent searches" hidden></div>
       <div class="nf-section">
         <div class="nf-section-head">
-          <h2 id="searchResultsTitle">Top Searches</h2>
+          <h2 id="searchResultsTitle" data-i18n="topSearches">Top Searches</h2>
           <span id="searchResultCount"></span>
         </div>
         <p id="searchStatusMsg" class="search-summary" hidden></p>
@@ -157,7 +156,7 @@
           </div>
           <button id="detailTrailerBtn" class="detail-trailer-chip" type="button" hidden>
             <svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
-            <span>Trailer</span>
+            <span data-i18n="trailer">Trailer</span>
           </button>
         </div>
 
@@ -180,7 +179,7 @@
             </button>
             <button id="detailDownloadBtn" class="nf-btn nf-btn--dark nf-btn--block" type="button" disabled>
               <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-              <span>Download</span>
+              <span data-i18n="download">Download</span>
             </button>
           </div>
 
@@ -203,27 +202,27 @@
           <div class="nf-action-bar">
             <button id="detailWatchlistBtn" class="nf-action" type="button">
               <svg id="detailWatchlistSvg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
-              <span id="detailWatchlistLabel">My List</span>
+              <span id="detailWatchlistLabel" data-i18n="myList">My List</span>
             </button>
             <button id="detailRateBtn" class="nf-action" type="button">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
-              <span id="detailRateLabel">Rate</span>
+              <span id="detailRateLabel" data-i18n="rate">Rate</span>
             </button>
             <button id="detailShareBtn" class="nf-action" type="button">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>
-              <span>Share</span>
+              <span data-i18n="share">Share</span>
             </button>
             <button id="detailWatchedBtn" class="nf-action" type="button">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
-              <span id="detailWatchedLabel">Watched</span>
+              <span id="detailWatchedLabel" data-i18n="watched">Watched</span>
             </button>
           </div>
 
           <!-- NETFLIX RED-TOP-BAR CONTENT TABS -->
           <div class="nf-tabs" role="tablist">
-            <button id="detailTabEpisodes" class="nf-tab" type="button" role="tab" aria-selected="false" hidden>Episodes</button>
-            <button id="detailTabSimilar" class="nf-tab" type="button" role="tab" aria-selected="true">More Like This</button>
-            <button id="detailTabInfo" class="nf-tab" type="button" role="tab" aria-selected="false">Details</button>
+            <button id="detailTabEpisodes" class="nf-tab" type="button" role="tab" aria-selected="false" hidden data-i18n="tabEpisodes">Episodes</button>
+            <button id="detailTabSimilar" class="nf-tab" type="button" role="tab" aria-selected="true" data-i18n="tabSimilar">More Like This</button>
+            <button id="detailTabInfo" class="nf-tab" type="button" role="tab" aria-selected="false" data-i18n="tabDetails">Details</button>
           </div>
 
           <!-- Tab Panel: Episodes -->
@@ -244,7 +243,7 @@
           <div id="detailPanelInfo" class="detail-tab-panel" hidden>
             <div id="detailAwards" class="awards-banner" hidden></div>
             <div id="detailFacts" class="facts-grid" hidden></div>
-            <button id="movieOpenWebBtn" class="detail-web-link" type="button">Open source page in Browser ↗</button>
+            <button id="movieOpenWebBtn" class="detail-web-link" type="button" data-i18n="openSourceBrowser">Open source page in Browser ↗</button>
           </div>
         </div>
       </div>
@@ -253,7 +252,7 @@
     <!-- OFFLINE DOWNLOADS SCREEN -->
     <section id="viewDownloads" class="view" hidden>
       <div class="nf-section-head">
-        <h2>Downloads</h2>
+        <h2 data-i18n="downloadsTitle">Downloads</h2>
         <span id="downloadsSummary">0 saved</span>
       </div>
       <div id="downloadsList" class="downloads-list"></div>
@@ -264,8 +263,8 @@
       <div id="remoteNextBanner" class="remote-next-banner" hidden>
         <span id="remoteNextText">Next episode in 8s</span>
         <div class="remote-next-btns">
-          <button id="remoteNextPlayBtn" class="nf-btn nf-btn--xs nf-btn--white" type="button">Play Now</button>
-          <button id="remoteNextCancelBtn" class="nf-btn nf-btn--xs nf-btn--outline" type="button">Cancel</button>
+          <button id="remoteNextPlayBtn" class="nf-btn nf-btn--xs nf-btn--white" type="button" data-i18n="playNow">Play Now</button>
+          <button id="remoteNextCancelBtn" class="nf-btn nf-btn--xs nf-btn--outline" type="button" data-i18n="cancel">Cancel</button>
         </div>
       </div>
 
@@ -321,22 +320,22 @@
           </div>
 
           <div id="remoteEpisodeRow" class="episode-bar" hidden>
-            <button id="btnPrevEpisode" class="nf-btn nf-btn--sm nf-btn--dark" type="button">⏮ Prev</button>
+            <button id="btnPrevEpisode" class="nf-btn nf-btn--sm nf-btn--dark" type="button" data-i18n="prevEp">⏮ Prev</button>
             <button id="btnRemoteEpisodePicker" class="nf-btn nf-btn--sm nf-btn--outline" type="button">S1 · E1 ▾</button>
-            <button id="btnNextEpisode" class="nf-btn nf-btn--sm nf-btn--dark" type="button">Next ⏭</button>
+            <button id="btnNextEpisode" class="nf-btn nf-btn--sm nf-btn--dark" type="button" data-i18n="nextEp">Next ⏭</button>
           </div>
 
           <div id="remoteOptionsRow" class="options-pill-row" hidden>
             <button id="remoteQualityBtn" class="opt-pill" type="button" hidden>
-              <span class="opt-label">HD</span>
+              <span class="opt-label" data-i18n="qualityLbl">Quality</span>
               <span id="remoteQualityVal">1080p</span>
             </button>
             <button id="remoteAudioBtn" class="opt-pill" type="button" hidden>
-              <span class="opt-label">Audio</span>
+              <span class="opt-label" data-i18n="audioLbl">Audio</span>
               <span id="remoteAudioVal">Default</span>
             </button>
             <button id="remoteSubBtn" class="opt-pill" type="button" hidden>
-              <span class="opt-label">CC</span>
+              <span class="opt-label" data-i18n="subLbl">CC</span>
               <span id="remoteSubVal">Off</span>
             </button>
           </div>
@@ -350,8 +349,8 @@
           </div>
 
           <div class="remote-footer-actions">
-            <button id="btnStopCast" class="nf-btn nf-btn--sm nf-btn--dark" type="button">Stop</button>
-            <button id="btnOpenMovieFromRemote" class="nf-btn nf-btn--sm nf-btn--dark" type="button">Details</button>
+            <button id="btnStopCast" class="nf-btn nf-btn--sm nf-btn--dark" type="button" data-i18n="stop">Stop</button>
+            <button id="btnOpenMovieFromRemote" class="nf-btn nf-btn--sm nf-btn--dark" type="button" data-i18n="detailsBtn">Details</button>
           </div>
         </div>
       </div>
@@ -377,27 +376,27 @@
       <span class="nav-icon-wrap">
         <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5.5v-6.5h-5V21H4a1 1 0 0 1-1-1z"/></svg>
       </span>
-      <span>Home</span>
+      <span data-i18n="navHome">Home</span>
     </button>
     <button id="tabDownloads" class="nf-nav-item" type="button" aria-selected="false">
       <span class="nav-icon-wrap">
         <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
         <span id="downloadsActiveDot" class="nf-live-dot nav-dot" hidden></span>
       </span>
-      <span>Downloads</span>
+      <span data-i18n="navDownloads">Downloads</span>
     </button>
     <button id="tabRemote" class="nf-nav-item" type="button" aria-selected="false">
       <span class="nav-icon-wrap">
         <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="2" width="12" height="20" rx="3"/><circle cx="12" cy="9" r="2.2"/><path d="M10 16h4"/></svg>
         <span id="remoteLiveDot" class="nf-live-dot nav-dot" hidden></span>
       </span>
-      <span>Remote</span>
+      <span data-i18n="navRemote">Remote</span>
     </button>
     <button id="tabWeb" class="nf-nav-item" type="button" aria-selected="false">
       <span class="nav-icon-wrap">
         <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>
       </span>
-      <span>Browser</span>
+      <span data-i18n="navBrowser">Browser</span>
     </button>
   </nav>
 
@@ -417,68 +416,82 @@
   <dialog id="settingsDialog">
     <form method="dialog" class="settings-card">
       <div class="nf-section-head">
-        <h2>Settings</h2>
+        <h2 data-i18n="settingsTitle">Settings</h2>
         <button class="nf-icon-btn nf-icon-btn--sm" value="cancel" aria-label="Close settings">✕</button>
       </div>
 
-      <h3>Smart defaults</h3>
-      <label for="prefAudioSelect">Preferred audio track</label>
-      <select id="prefAudioSelect" class="settings-select">
-        <option value="default">Site default</option>
-        <option value="original">Original (English)</option>
-        <option value="russian">Russian dub</option>
+      <h3 data-i18n="settingsAppearance">Appearance & language</h3>
+      <label for="themeModeSelect" data-i18n="settingsTheme">Theme</label>
+      <select id="themeModeSelect" class="settings-select">
+        <option value="auto" data-i18n="themeAuto">Auto (Follow device)</option>
+        <option value="dark" data-i18n="themeDark">Dark (Night)</option>
+        <option value="light" data-i18n="themeLight">Light (Day)</option>
       </select>
 
-      <label for="prefQualitySelect">Preferred resolution</label>
+      <label for="appLangSelect" data-i18n="settingsLang">App language</label>
+      <select id="appLangSelect" class="settings-select">
+        <option value="en">English</option>
+        <option value="ru">Русский</option>
+      </select>
+
+      <h3 data-i18n="settingsSmartDefaults">Smart defaults</h3>
+      <label for="prefAudioSelect" data-i18n="settingsPrefAudio">Preferred audio track</label>
+      <select id="prefAudioSelect" class="settings-select">
+        <option value="default" data-i18n="audioDefault">Site default</option>
+        <option value="original" data-i18n="audioOriginal">Original (English)</option>
+        <option value="russian" data-i18n="audioRussian">Russian dub</option>
+      </select>
+
+      <label for="prefQualitySelect" data-i18n="settingsPrefQuality">Preferred resolution</label>
       <select id="prefQualitySelect" class="settings-select">
-        <option value="best">Best available (1080p)</option>
+        <option value="best" data-i18n="qualityBest">Best available (1080p)</option>
         <option value="1080">1080p</option>
         <option value="720">720p</option>
         <option value="480">480p</option>
       </select>
 
-      <label for="prefSubSelect">Auto-subtitles</label>
+      <label for="prefSubSelect" data-i18n="settingsPrefSub">Auto-subtitles</label>
       <select id="prefSubSelect" class="settings-select">
-        <option value="off">Off</option>
-        <option value="en">English (auto-fetch online if missing)</option>
+        <option value="off" data-i18n="subOff">Off</option>
+        <option value="en" data-i18n="subEn">English (auto-fetch online if missing)</option>
         <option value="ru">Русский</option>
         <option value="tr">Türkçe</option>
         <option value="az">Azərbaycanca</option>
       </select>
 
-      <h3>Rezka mirror & failover</h3>
-      <label for="mirrorInput">Primary rezka.ag mirror URL</label>
+      <h3 data-i18n="settingsMirrorSection">Rezka mirror & failover</h3>
+      <label for="mirrorInput" data-i18n="settingsPrimaryMirror">Primary rezka.ag mirror URL</label>
       <input id="mirrorInput" type="url" placeholder="https://rezka.ag" spellcheck="false">
-      <label for="backupMirrorsInput">Backup mirrors (comma-separated)</label>
+      <label for="backupMirrorsInput" data-i18n="settingsBackupMirrors">Backup mirrors (comma-separated)</label>
       <input id="backupMirrorsInput" type="text" placeholder="https://hdrezka.ag, https://hdrezka.me" spellcheck="false">
-      <p class="hint">Tried automatically if the primary mirror is unreachable.</p>
+      <p class="hint" data-i18n="settingsMirrorHint">Tried automatically if the primary mirror is unreachable.</p>
 
-      <h3>Playback</h3>
+      <h3 data-i18n="settingsPlayback">Playback</h3>
       <label class="nf-switch-row">
         <input id="autoNextCheck" type="checkbox">
-        <span>Auto-play next episode (series)</span>
+        <span data-i18n="settingsAutoNext">Auto-play next episode (series)</span>
       </label>
 
-      <h3>Library backup & restore</h3>
+      <h3 data-i18n="settingsBackupSection">Library backup & restore</h3>
       <div class="inline-row">
-        <button id="exportBackupBtn" type="button" class="nf-btn nf-btn--sm nf-btn--dark" style="flex:1">Export JSON</button>
-        <button id="importBackupBtn" type="button" class="nf-btn nf-btn--sm nf-btn--dark" style="flex:1">Import JSON</button>
+        <button id="exportBackupBtn" type="button" class="nf-btn nf-btn--sm nf-btn--dark" style="flex:1" data-i18n="exportJson">Export JSON</button>
+        <button id="importBackupBtn" type="button" class="nf-btn nf-btn--sm nf-btn--dark" style="flex:1" data-i18n="importJson">Import JSON</button>
       </div>
-      <p class="hint">Saves My List, Watched history, Ratings, Continue Watching, and Settings.</p>
+      <p class="hint" data-i18n="settingsBackupHint">Saves My List, Watched history, Ratings, Continue Watching, and Settings.</p>
 
-      <h3>Chromecast streaming</h3>
+      <h3 data-i18n="settingsCastSection">Chromecast streaming</h3>
       <label class="nf-switch-row">
         <input id="useProxyCheck" type="checkbox">
-        <span>Route streams through local phone proxy</span>
+        <span data-i18n="settingsUseProxy">Route streams through local phone proxy</span>
       </label>
 
-      <h3>Open custom site</h3>
+      <h3 data-i18n="settingsCustomSite">Open custom site</h3>
       <div class="inline-row">
         <input id="customSiteInput" type="url" placeholder="https://..." spellcheck="false">
-        <button id="openCustomSiteBtn" type="button" class="nf-btn nf-btn--sm nf-btn--dark">Open</button>
+        <button id="openCustomSiteBtn" type="button" class="nf-btn nf-btn--sm nf-btn--dark" data-i18n="openBtn">Open</button>
       </div>
 
-      <button id="saveSettings" class="nf-btn nf-btn--white nf-btn--block" value="save">Save</button>
+      <button id="saveSettings" class="nf-btn nf-btn--white nf-btn--block" value="save" data-i18n="saveBtn">Save</button>
       <p id="appVersion" class="version-label"></p>
     </form>
   </dialog>

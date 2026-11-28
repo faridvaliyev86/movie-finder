@@ -1,29 +1,44 @@
 /* ==========================================================================
    Movie Finder — Netflix-Inspired Design Tokens (Single Source of Truth)
-   Never hardcode colors, radii, spacing, or font sizes in screen styles.
+   Supports Dark (Night / OLED) and Light (Day) themes automatically or manually.
    ========================================================================== */
 
 :root {
-  /* Palette — True OLED Black + Netflix Surface Scale */
+  /* Palette — Dark (Default OLED Night) */
   --nf-bg: #000000;
   --nf-surface: #141414;
   --nf-surface-2: #222222;
   --nf-surface-3: #2f2f2f;
-  --nf-surface-glass: rgba(18, 18, 18, 0.88);
+  --nf-sheet-bg: #181818;
+  --nf-topbar-bg: rgba(0, 0, 0, 0.86);
+  --nf-nav-bg: #121212;
+  --nf-mini-bg: #1a1a1a;
   --nf-overlay: rgba(0, 0, 0, 0.78);
+  --nf-remote-overlay: linear-gradient(180deg, rgba(20, 20, 20, 0.45) 0%, rgba(12, 12, 12, 0.92) 100%);
 
   /* Brand & Semantic Accents */
   --nf-red: #e50914;
   --nf-red-dark: #b20710;
   --nf-white: #ffffff;
   --nf-ink-on-white: #000000;
+  --nf-btn-primary-bg: #ffffff;
+  --nf-btn-primary-ink: #000000;
   --nf-green: #46d369;
   --nf-gold: #f5c518;
+  --nf-gold-bg: rgba(245, 197, 24, 0.18);
+  --nf-awards-ink: #f3e2a9;
   --nf-sky: #60a5fa;
   --nf-danger: #f87171;
+  --nf-toast-bg: #ffffff;
+  --nf-toast-ink: #000000;
+  --nf-skel-a: #141414;
+  --nf-skel-b: #232323;
+  --nf-slider-track: rgba(255, 255, 255, 0.24);
+  --nf-progress-track: rgba(255, 255, 255, 0.22);
 
   /* Text Hierarchy */
   --nf-text: #ffffff;
+  --nf-text-body: #e5e5e5;
   --nf-text-2: #b3b3b3;
   --nf-text-3: #737373;
 
@@ -71,11 +86,86 @@
   --z-sheet: 45;
   --z-toast: 60;
 
+  color-scheme: dark;
   font-family: var(--font-sans);
   color: var(--nf-text);
   background: var(--nf-bg);
   font-synthesis: none;
   -webkit-font-smoothing: antialiased;
+}
+
+/* Light (Day) Theme — Explicit or System Auto */
+:root[data-theme="light"] {
+  color-scheme: light;
+  --nf-bg: #f6f6f7;
+  --nf-surface: #ffffff;
+  --nf-surface-2: #ececef;
+  --nf-surface-3: #dfdfe4;
+  --nf-sheet-bg: #ffffff;
+  --nf-topbar-bg: rgba(246, 246, 247, 0.92);
+  --nf-nav-bg: #ffffff;
+  --nf-mini-bg: #ffffff;
+  --nf-overlay: rgba(0, 0, 0, 0.48);
+  --nf-remote-overlay: linear-gradient(180deg, rgba(255, 255, 255, 0.86) 0%, rgba(255, 255, 255, 0.96) 100%);
+
+  --nf-btn-primary-bg: #111111;
+  --nf-btn-primary-ink: #ffffff;
+  --nf-green: #16a34a;
+  --nf-gold: #a16207;
+  --nf-gold-bg: rgba(234, 179, 8, 0.2);
+  --nf-awards-ink: #854d0e;
+  --nf-danger: #dc2626;
+  --nf-toast-bg: #18181b;
+  --nf-toast-ink: #ffffff;
+  --nf-skel-a: #e7e7eb;
+  --nf-skel-b: #f3f3f6;
+  --nf-slider-track: rgba(0, 0, 0, 0.16);
+  --nf-progress-track: rgba(0, 0, 0, 0.14);
+
+  --nf-text: #111111;
+  --nf-text-body: #27272a;
+  --nf-text-2: #52525b;
+  --nf-text-3: #71717a;
+
+  --nf-border: rgba(0, 0, 0, 0.10);
+  --nf-border-strong: rgba(0, 0, 0, 0.22);
+  --nf-divider: rgba(0, 0, 0, 0.08);
+}
+
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]):not([data-theme="light"]) {
+    color-scheme: light;
+    --nf-bg: #f6f6f7;
+    --nf-surface: #ffffff;
+    --nf-surface-2: #ececef;
+    --nf-surface-3: #dfdfe4;
+    --nf-sheet-bg: #ffffff;
+    --nf-topbar-bg: rgba(246, 246, 247, 0.92);
+    --nf-nav-bg: #ffffff;
+    --nf-mini-bg: #ffffff;
+    --nf-overlay: rgba(0, 0, 0, 0.48);
+    --nf-remote-overlay: linear-gradient(180deg, rgba(255, 255, 255, 0.86) 0%, rgba(255, 255, 255, 0.96) 100%);
+    --nf-btn-primary-bg: #111111;
+    --nf-btn-primary-ink: #ffffff;
+    --nf-green: #16a34a;
+    --nf-gold: #a16207;
+    --nf-gold-bg: rgba(234, 179, 8, 0.2);
+    --nf-awards-ink: #854d0e;
+    --nf-danger: #dc2626;
+    --nf-toast-bg: #18181b;
+    --nf-toast-ink: #ffffff;
+    --nf-skel-a: #e7e7eb;
+    --nf-skel-b: #f3f3f6;
+    --nf-slider-track: rgba(0, 0, 0, 0.16);
+    --nf-progress-track: rgba(0, 0, 0, 0.14);
+    --nf-text: #111111;
+    --nf-text-body: #27272a;
+    --nf-text-2: #52525b;
+    --nf-text-3: #71717a;
+    --nf-border: rgba(0, 0, 0, 0.10);
+    --nf-border-strong: rgba(0, 0, 0, 0.22);
+    --nf-divider: rgba(0, 0, 0, 0.08);
+  }
 }
 
 * {
@@ -95,6 +185,7 @@ html, body {
   overflow-x: hidden;
   background: var(--nf-bg);
   color: var(--nf-text);
+  transition: background-color 0.2s ease, color 0.2s ease;
 }
 
 button, input, select {

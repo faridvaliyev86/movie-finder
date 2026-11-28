@@ -22,7 +22,8 @@
   gap: var(--sp-2);
   height: 54px;
   padding: 0 var(--sp-4);
-  background: rgba(0, 0, 0, 0.86);
+  background: var(--nf-topbar-bg);
+  border-bottom: 1px solid var(--nf-divider);
   backdrop-filter: blur(18px);
   -webkit-backdrop-filter: blur(18px);
 }
@@ -40,7 +41,7 @@
   letter-spacing: -0.06em;
   color: var(--nf-red);
   line-height: 1;
-  text-shadow: 0 2px 12px rgba(229, 9, 20, 0.45);
+  text-shadow: 0 2px 12px rgba(229, 9, 20, 0.35);
   user-select: none;
 }
 
@@ -48,7 +49,7 @@
   font-size: 18px;
   font-weight: 800;
   letter-spacing: -0.025em;
-  color: var(--nf-white);
+  color: var(--nf-text);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -118,11 +119,10 @@
    HOME SCREEN — Single Pill Row + Portrait Netflix Hero + Rails + 3-Col Grid
    ========================================================================== */
 .home-pills {
-  margin-bottom: var(--sp-4);
+  margin-bottom: var(--sp-2);
 }
 
 .home-filters-row {
-  margin-top: -8px;
   margin-bottom: var(--sp-4);
 }
 
@@ -180,6 +180,7 @@
   font-weight: 900;
   line-height: 1.08;
   letter-spacing: -0.03em;
+  color: var(--nf-white);
   text-shadow: 0 2px 16px rgba(0, 0, 0, 0.9);
 }
 
@@ -191,7 +192,12 @@
   gap: 6px;
   font-size: var(--fs-meta);
   font-weight: 600;
-  color: var(--nf-text-2);
+  color: rgba(255, 255, 255, 0.86);
+}
+
+.nf-hero-meta .nf-badge--imdb {
+  background: rgba(245, 197, 24, 0.22);
+  color: #f5c518;
 }
 
 .nf-hero-actions {
@@ -199,6 +205,17 @@
   grid-template-columns: 1fr 1fr;
   gap: 10px;
   margin-top: 2px;
+}
+
+/* Hero sits over dark poster scrim, so keep white/dark contrast in both Day and Night modes */
+.nf-hero .nf-btn--white {
+  background: #ffffff;
+  color: #000000;
+}
+
+.nf-hero .nf-btn--dark {
+  background: rgba(34, 34, 34, 0.88);
+  color: #ffffff;
 }
 
 /* Continue Watching Rail (Netflix-style card with bottom bar + red progress) */
@@ -420,7 +437,7 @@
   border: 0;
   outline: 0;
   background: transparent;
-  color: var(--nf-white);
+  color: var(--nf-text);
   font-size: 15px;
 }
 
@@ -558,7 +575,7 @@
 
 .detail-desc {
   margin: 2px 0 0;
-  color: #e5e5e5;
+  color: var(--nf-text-body);
   font-size: var(--fs-body);
   line-height: 1.48;
   display: -webkit-box;
@@ -695,7 +712,7 @@
 .ep-head-info strong {
   font-size: var(--fs-body);
   font-weight: 700;
-  color: var(--nf-white);
+  color: var(--nf-text);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -723,7 +740,7 @@
   border-radius: var(--r-xs);
   background: var(--nf-surface);
   border-left: 3px solid var(--nf-gold);
-  color: #f3e2a9;
+  color: var(--nf-awards-ink);
   font-size: var(--fs-meta);
   font-weight: 600;
   line-height: 1.4;
@@ -758,7 +775,7 @@
 .fact-val {
   font-size: var(--fs-sub);
   font-weight: 600;
-  color: var(--nf-white);
+  color: var(--nf-text);
 }
 
 .person-chip-wrap {
@@ -771,7 +788,7 @@
 .person-chip {
   border: 1px solid var(--nf-border);
   background: var(--nf-surface-2);
-  color: var(--nf-white);
+  color: var(--nf-text);
   border-radius: var(--r-xs);
   padding: 5px 9px;
   font-size: var(--fs-meta);
@@ -801,6 +818,8 @@
   padding: 10px;
   border-radius: var(--r-sm);
   background: var(--nf-surface);
+  border: 1px solid var(--nf-divider);
+  cursor: pointer;
 }
 
 .dl-poster, .dl-poster-fallback {
@@ -888,7 +907,7 @@
   height: 64px;
   border-radius: var(--r-pill);
   background: var(--nf-surface-2);
-  color: var(--nf-white);
+  color: var(--nf-text);
   display: grid;
   place-items: center;
   margin-bottom: 4px;
@@ -897,7 +916,7 @@
 .remote-empty h3 {
   margin: 0;
   font-size: var(--fs-section);
-  color: var(--nf-white);
+  color: var(--nf-text);
 }
 
 .remote-empty p {
@@ -931,7 +950,7 @@
   padding: var(--sp-5) var(--sp-4);
   display: grid;
   gap: var(--sp-5);
-  background: linear-gradient(180deg, rgba(20, 20, 20, 0.45) 0%, rgba(12, 12, 12, 0.92) 100%);
+  background: var(--nf-remote-overlay);
 }
 
 .remote-art-row {
@@ -1015,7 +1034,7 @@
   border-radius: var(--r-pill);
   border: 0;
   background: transparent;
-  color: var(--nf-white);
+  color: var(--nf-text);
   display: grid;
   place-items: center;
 }
@@ -1025,8 +1044,8 @@
   height: 64px;
   border-radius: var(--r-pill);
   border: 0;
-  background: var(--nf-white);
-  color: var(--nf-ink-on-white);
+  background: var(--nf-btn-primary-bg);
+  color: var(--nf-btn-primary-ink);
   display: grid;
   place-items: center;
 }
@@ -1070,7 +1089,7 @@
   width: 100%;
   font-size: var(--fs-meta);
   font-weight: 700;
-  color: var(--nf-white);
+  color: var(--nf-text);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1108,7 +1127,7 @@
   right: 0;
   margin: 0 auto;
   width: min(100%, 640px);
-  background: #1a1a1a;
+  background: var(--nf-mini-bg);
   border-top: 1px solid var(--nf-border);
   padding: 8px 12px 10px;
   display: flex;
@@ -1156,7 +1175,7 @@
   border-radius: var(--r-pill);
   border: 0;
   background: transparent;
-  color: var(--nf-white);
+  color: var(--nf-text);
   font-size: 18px;
   display: grid;
   place-items: center;
@@ -1169,7 +1188,7 @@
   right: 0;
   bottom: 0;
   height: 2.5px;
-  background: rgba(255, 255, 255, 0.14);
+  background: var(--nf-progress-track);
 }
 
 .mini-progress-fill {
@@ -1179,7 +1198,7 @@
   transition: width 0.35s linear;
 }
 
-/* Exact Netflix Flat Dark Bottom Tab Bar */
+/* Exact Netflix Flat Bottom Tab Bar (Day & Night) */
 .nf-bottom-nav {
   position: fixed;
   bottom: 0;
@@ -1189,7 +1208,7 @@
   display: grid;
   grid-template-columns: repeat(4, 1fr);
   height: 62px;
-  background: #121212;
+  background: var(--nf-nav-bg);
   border-top: 1px solid var(--nf-divider);
   padding: 4px 4px 6px;
 }
@@ -1208,7 +1227,7 @@
 }
 
 .nf-nav-item[aria-selected="true"] {
-  color: var(--nf-white);
+  color: var(--nf-text);
 }
 
 .nav-icon-wrap {
@@ -1229,8 +1248,8 @@ dialog {
   border: 0;
   padding: 0;
   border-radius: var(--r-md);
-  background: #181818;
-  color: var(--nf-white);
+  background: var(--nf-sheet-bg);
+  color: var(--nf-text);
   width: min(calc(100% - 24px), 460px);
   max-height: 88vh;
   overflow-y: auto;
@@ -1266,9 +1285,9 @@ dialog::backdrop {
 .settings-card input[type="text"],
 .settings-select {
   width: 100%;
-  background: var(--nf-bg);
+  background: var(--nf-surface-2);
   border: 1px solid var(--nf-border);
-  color: var(--nf-white);
+  color: var(--nf-text);
   border-radius: var(--r-xs);
   padding: 10px 12px;
   font-size: var(--fs-sub);

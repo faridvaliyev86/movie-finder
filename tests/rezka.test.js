@@ -2,6 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const rezka = require('../app/src/main/assets/rezka.js');
 const imdb = require('../app/src/main/assets/imdb.js');
+const i18n = require('../app/src/main/assets/i18n.js');
 
 test('normalizeMirror handles bare hosts and trailing paths', () => {
   assert.equal(rezka.normalizeMirror(''), 'https://rezka.ag');
@@ -293,4 +294,18 @@ test('RezkaCatalog.applyDurationProbe drops 1-minute VIP stub qualities and dete
   assert.equal(allStub.allStubs, true);
   assert.equal(allStub.streams.length, 3);
   assert.equal(allStub.streams[0].isStub, true);
+});
+
+test('AppI18n switches cleanly between English and Russian with interpolation and genre translation', () => {
+  i18n.setLang('en');
+  assert.equal(i18n.t('scopeMovies'), 'Movies');
+  assert.equal(i18n.t('connectedTo', { device: 'Living Room TV' }), 'Connected to Living Room TV');
+  assert.equal(i18n.translateGenre('Sci-Fi'), 'Sci-Fi');
+
+  i18n.setLang('ru');
+  assert.equal(i18n.t('scopeMovies'), 'Фильмы');
+  assert.equal(i18n.t('connectedTo', { device: 'Living Room TV' }), 'Подключено: Living Room TV');
+  assert.equal(i18n.translateGenre('Sci-Fi'), 'Фантастика');
+  assert.equal(i18n.translateSort('rating'), 'Рейтинг IMDb');
+  i18n.setLang('en');
 });

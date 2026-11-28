@@ -36,7 +36,9 @@ Netflix-inspired mobile UI architecture. Every screen and new feature composes t
 - **States & overlays**: `.nf-skeleton`, `.nf-empty`, `.nf-section` + `.nf-section-head`, `.nf-live-dot`, `.nf-sheet-backdrop` + `.nf-sheet` + `.nf-sheet-option`, `.nf-switch-row`, `.nf-toast`.
 
 ## Screen Patterns (`screens.css`)
-- **Home**: Minimal sticky top bar (`M` logo, Cast, Search, Settings) -> single pill row (`Movies`, `TV Shows`, `My List`, `Categories ▾`, `Filters ▾`, `Surprise Me`) -> portrait 3:4 Hero Billboard (`Play` + `+ My List`) -> `Continue Watching` rail -> `New Episodes` rail -> 3-column `.nf-grid-3` catalog.
+- **Home**: Minimal sticky top bar (`M` logo, Cast, Search, Settings) -> Row 1 Scope (`Movies`, `TV Shows`, `My List`, curated `Lists ▾`, `🎲 Surprise`) -> Row 2 Refine (`Genre ▾`, `Year ▾`, `★ 8.0+ ▾`, `Sort ▾`, `Reset`, hidden on `My List`) -> portrait 3:4 Hero Billboard (`Play` + `+ My List`) -> `Continue Watching` rail -> `New Episodes` rail -> 3-column `.nf-grid-3` catalog.
+- **Themes**: Dark (OLED Night, default) and Light (Day, `#f6f6f7` / `#ffffff` surfaces, high-contrast `#111111` primary Play button), controlled via `data-theme="dark"|"light"` and synced automatically with Android system dark mode when set to `Auto`.
+- **Localization**: Full English (`en`) and Russian (`ru`) UI strings live in `i18n.js` and switch live via `data-i18n` + `AppI18n.t()`.
 - **Search**: Dedicated screen triggered by the top-right magnifying glass, with back button, full-width dark search bar, recent search pills, and 3-column poster grid.
 - **Movie / Series Details** (top bar hidden): 16:9 widescreen backdrop (overlay Back, Cast, Trailer chip) -> Title + inline metadata (`IMDb ★`, year, runtime, `HD`, `CC`) -> full-width white `Play` + dark `Download` -> 1-line compact stream options strip (Quality / Audio / CC / Season / Episode) -> collapsible synopsis + inline Starring/Director -> 4-icon `.nf-action-bar` (`My List`, `Rate`, `Share`, `Watched`) -> red-bar `.nf-tabs` (`Episodes` | `More Like This` | `Details`).
 - **Downloads & TV Remote**: Reuse `.nf-btn`, `.nf-progress`, `.nf-slider`, `.nf-badge`, `.nf-empty`, and `.nf-sheet`.
