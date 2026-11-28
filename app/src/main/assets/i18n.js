@@ -19,7 +19,7 @@
       scopeSeries: 'TV Shows',
       scopeMyList: 'My List',
       scopeMyListCount: 'My List ({n})',
-      scopeLists: 'Lists ▾',
+      scopeLists: 'Collections ▾',
       surpriseShort: '🎲 Surprise',
       reset: 'Reset',
       play: 'Play',
@@ -109,7 +109,7 @@
       subLbl: 'CC',
       off: 'Off',
       choose: 'Choose',
-      sheetCuratedLists: 'Curated Lists',
+      sheetCuratedLists: 'Collections',
       sheetGenre: 'Genre',
       sheetYear: 'Year',
       sheetMinRating: 'Minimum IMDb Rating',
@@ -320,7 +320,19 @@
       noTitlesMatched: 'No titles matched.',
       searchFailedMsg: 'Search failed: {err}',
       tryingTranslator: 'Trying {name}...',
-      skippedStubTrying: 'Skipped 1m VIP preview - trying {name}...'
+      skippedStubTrying: 'Skipped 1m VIP preview - trying {name}...',
+      // v5.3.0: Short filter labels, Hide Watched, Taste Recommendations
+      filterGenreShort: 'Genre',
+      filterYearShort: 'Year',
+      filterRatingShort: 'Rating',
+      hideWatchedBtn: 'Hide watched',
+      settingsHideWatched: 'Hide watched titles by default',
+      col_forYou: '✨ Picked for You',
+      col_forYou_short: 'For You',
+      forYouTitle: '✨ Picked for You',
+      forYouSubtitleSeeds: 'Because you loved {titles}',
+      forYouSubtitleGenres: 'Matches your taste · {genres}',
+      forYouEmpty: 'Rate a few movies or add titles to My List so we can learn your taste.'
     },
     ru: {
       appTitle: 'Movie Finder',
@@ -335,7 +347,7 @@
       scopeSeries: 'Сериалы',
       scopeMyList: 'Мой список',
       scopeMyListCount: 'Мой список ({n})',
-      scopeLists: 'Подборки ▾',
+      scopeLists: 'Коллекции ▾',
       surpriseShort: '🎲 Случайный',
       reset: 'Сброс',
       play: 'Смотреть',
@@ -425,7 +437,7 @@
       subLbl: 'Субтитры',
       off: 'Выкл',
       choose: 'Выбор',
-      sheetCuratedLists: 'Подборки',
+      sheetCuratedLists: 'Коллекции',
       sheetGenre: 'Жанр',
       sheetYear: 'Год',
       sheetMinRating: 'Мин. рейтинг IMDb',
@@ -632,7 +644,18 @@
       noTitlesMatched: 'Ничего не найдено.',
       searchFailedMsg: 'Ошибка поиска: {err}',
       tryingTranslator: 'Пробуем {name}...',
-      skippedStubTrying: 'Пропущено VIP-превью 1 мин - пробуем {name}...'
+      skippedStubTrying: 'Пропущено VIP-превью 1 мин - пробуем {name}...',
+      filterGenreShort: 'Жанр',
+      filterYearShort: 'Год',
+      filterRatingShort: 'Рейтинг',
+      hideWatchedBtn: 'Скрыть просм.',
+      settingsHideWatched: 'Скрывать просмотренные по умолчанию',
+      col_forYou: '✨ Подобрано для вас',
+      col_forYou_short: 'Для вас',
+      forYouTitle: '✨ Подобрано для вас',
+      forYouSubtitleSeeds: 'Потому что вам понравились: {titles}',
+      forYouSubtitleGenres: 'По вашему вкусу · {genres}',
+      forYouEmpty: 'Оцените несколько фильмов или добавьте их в «Мой список», чтобы мы узнали ваш вкус.'
     }
   };
 

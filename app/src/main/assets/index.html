@@ -54,16 +54,16 @@
         <button type="button" class="home-scope-tab" id="pillMovies" data-scope="movies" data-i18n="scopeMovies">Movies</button>
         <button type="button" class="home-scope-tab" id="pillSeries" data-scope="series" data-i18n="scopeSeries">TV Shows</button>
         <button type="button" class="home-scope-tab" id="watchlistPresetBtn" data-scope="watchlist" data-i18n="scopeMyList">My List</button>
-        <button type="button" class="home-scope-tab" id="collectionsBtn" data-i18n="scopeLists">Lists ▾</button>
+        <button type="button" class="home-scope-tab" id="collectionsBtn" data-i18n="scopeLists">Collections ▾</button>
       </div>
 
-      <!-- Row 2: Lightweight Compact Filter Dropdowns (visually subordinate to Row 1) -->
+      <!-- Row 2: Lightweight Compact Filter Dropdowns (Reset placed first so it never clips off-screen) -->
       <div id="filtersRow" class="home-refine-bar">
-        <button type="button" class="refine-chip" id="filterGenreBtn">All Genres ▾</button>
-        <button type="button" class="refine-chip" id="filterYearBtn">All Years ▾</button>
-        <button type="button" class="refine-chip" id="filterRatingBtn">★ 8.0+ ▾</button>
-        <button type="button" class="refine-chip" id="filterSortBtn">IMDb Rating ▾</button>
-        <button type="button" class="refine-chip refine-chip--reset" id="filterResetBtn" hidden data-i18n="reset">Reset</button>
+        <button type="button" class="refine-chip refine-chip--reset" id="filterResetBtn" hidden>✕ <span data-i18n="reset">Reset</span></button>
+        <button type="button" class="refine-chip" id="filterGenreBtn">Genre ▾</button>
+        <button type="button" class="refine-chip" id="filterYearBtn">Year ▾</button>
+        <button type="button" class="refine-chip" id="filterRatingBtn">Rating ▾</button>
+        <button type="button" class="refine-chip" id="filterSortBtn">Popular ▾</button>
       </div>
 
       <!-- My List Filters & Custom Lists Row (shown only on My List) -->
@@ -97,6 +97,16 @@
         <div id="continueList" class="nf-rail" aria-label="Continue watching"></div>
       </section>
 
+      <!-- PICKED FOR YOU (ON-DEVICE TASTE RECOMMENDATIONS RAIL) -->
+      <section id="forYouSection" class="nf-section" hidden>
+        <div class="nf-section-head">
+          <h2 data-i18n="forYouTitle">✨ Picked for You</h2>
+          <button id="forYouSeeAllBtn" type="button" class="nf-see-all" data-i18n="seeAll">See all →</button>
+        </div>
+        <p id="forYouSubtitle" class="for-you-sub" hidden></p>
+        <div id="forYouList" class="nf-rail" aria-label="Picked for you"></div>
+      </section>
+
       <!-- RELEASE RADAR RAIL -->
       <section id="radarSection" class="nf-section" hidden>
         <div class="nf-section-head">
@@ -112,8 +122,11 @@
       <!-- MAIN 3-COLUMN NETFLIX POSTER GRID -->
       <section class="nf-section">
         <div class="nf-section-head">
-          <h2 id="resultsTitle">Top Movies</h2>
-          <span id="resultCount"></span>
+          <h2 id="resultsTitle">Popular Movies</h2>
+          <div class="nf-section-head-right">
+            <span id="resultCount"></span>
+            <button id="hideWatchedBtn" type="button" class="hide-watched-btn" aria-pressed="false" data-i18n="hideWatchedBtn">Hide watched</button>
+          </div>
         </div>
         <p id="searchSummary" class="search-summary" aria-live="polite" hidden></p>
         <div id="results" class="nf-grid-3"></div>
@@ -138,7 +151,10 @@
       <div class="nf-section">
         <div class="nf-section-head">
           <h2 id="searchResultsTitle" data-i18n="topSearches">Top Searches</h2>
-          <span id="searchResultCount"></span>
+          <div class="nf-section-head-right">
+            <span id="searchResultCount"></span>
+            <button id="searchHideWatchedBtn" type="button" class="hide-watched-btn" aria-pressed="false" data-i18n="hideWatchedBtn">Hide watched</button>
+          </div>
         </div>
         <p id="searchStatusMsg" class="search-summary" hidden></p>
         <div id="searchResults" class="nf-grid-3"></div>
@@ -520,6 +536,10 @@
       <label class="nf-switch-row">
         <input id="autoCleanDlCheck" type="checkbox">
         <span data-i18n="settingsAutoCleanDl">Auto-delete watched offline downloads</span>
+      </label>
+      <label class="nf-switch-row">
+        <input id="hideWatchedCheck" type="checkbox">
+        <span data-i18n="settingsHideWatched">Hide watched titles by default</span>
       </label>
 
       <h3 data-i18n="settingsBackupSection">Library backup & restore</h3>

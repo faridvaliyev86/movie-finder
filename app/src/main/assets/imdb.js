@@ -644,6 +644,161 @@
     });
   }
 
+  function buildTasteProfile(ratingsMap, watchedMap, watchlist, watchHistory, extraLookupItems) {
+    const genreWeights = {};
+    const decadeWeights = {};
+    const lovedSeeds = [];
+    const lookup = new Map();
+
+    const indexItem = (it) => {
+      if (!it) return;
+      if (it.imdbId && /^tt\d+$/i.test(it.imdbId)) {
+        const k = it.imdbId.toLowerCase();
+        const prev = lookup.get(k);
+        if (!prev || (!prev.genres?.length && it.genres?.length)) lookup.set(k, it);
+      }
+      if (it.key && !lookup.has(it.key)) lookup.set(it.key, it);
+      if (it.url && !lookup.has(it.url)) lookup.set(it.url, it);
+    };
+
+    for (const colKey of Object.keys(CURATED_COLLECTIONS)) {
+      for (const it of CURATED_COLLECTIONS[colKey]) indexItem(it);
+    }
+    if (Array.isArray(extraLookupItems)) extraLookupItems.forEach(indexItem);
+    if (Array.isArray(watchlist)) watchlist.forEach(indexItem);
+    if (Array.isArray(watchHistory)) watchHistory.forEach(indexItem);
+
+    const addGenreWeight = (genres, weight) => {
+      if (!Array.isArray(genres)) return;
+      for (const g of genres) {
+        const clean = String(g || '').trim();
+        if (!clean) continue;
+        genreWeights[clean] = (genreWeights[clean] || 0) + weight;
+      }
+    };
+
+    let ratedCount = 0;
+    const ratedKeys = new Set();
+    if (ratingsMap && typeof ratingsMap === 'object') {
+      for (const key of Object.keys(ratingsMap)) {
+        const r = ratingsMap[key];
+        if (!r || !r.score) continue;
+        const score = Number(r.score) || 0;
+        if (score <= 0) continue;
+        ratedCount++;
+        ratedKeys.add(key);
+
+        const meta = lookup.get(key) || {};
+        const genres = (Array.isArray(r.genres) && r.genres.length) ? r.genres : (meta.genres || []);
+        const year = Number(r.year || meta.year) || 0;
+        const title = r.title || meta.title || '';
+        const imdbId = r.imdbId || meta.imdbId || (/^tt\d+$/i.test(key) ? key : '');
+        const ytsId = Number(r.ytsId || meta.ytsId) || 0;
+        const type = r.type || meta.type || 'movie';
+
+        let w = 0;
+        if (score >= 9) w = 4.0;
+        else if (score >= 7) w = 2.0;
+        else if (score >= 5) w = 0.25;
+        else w = -2.5;
+
+        addGenreWeight(genres, w);
+        if (score >= 7 && year >= 1950) {
+          const dec = Math.floor(year / 10) * 10;
+          decadeWeights[dec] = (decadeWeights[dec] || 0) + (score >= 9 ? 2 : 1);
+        }
+        if (score >= 8 && (imdbId || title)) {
+          lovedSeeds.push({
+            key,
+            imdbId,
+            ytsId,
+            title,
+            score,
+            type,
+            updatedAt: Number(r.updatedAt) || 0
+          });
+        }
+      }
+    }
+
+    if (Array.isArray(watchlist)) {
+      for (const item of watchlist) {
+        const k = item && (item.imdbId ? item.imdbId.toLowerCase() : (item.key || item.url || ''));
+        if (k && ratedKeys.has(k)) continue;
+        addGenreWeight(item && item.genres, 0.7);
+      }
+    }
+
+    if (Array.isArray(watchHistory)) {
+      for (const item of watchHistory.slice(0, 25)) {
+        const k = item && (item.imdbId ? item.imdbId.toLowerCase() : (item.mediaKey || item.pageUrl || ''));
+        if (k && ratedKeys.has(k)) continue;
+        const meta = k ? lookup.get(k) : null;
+        addGenreWeight((item && item.genres) || (meta && meta.genres), 0.4);
+      }
+    }
+
+    lovedSeeds.sort((a, b) => (b.score - a.score) || (b.updatedAt - a.updatedAt));
+    const topGenres = Object.keys(genreWeights)
+      .filter(g => genreWeights[g] > 0)
+      .sort((a, b) => genreWeights[b] - genreWeights[a])
+      .slice(0, 4);
+
+    const hasSignal = ratedCount > 0 || topGenres.length > 0;
+    return {
+      hasSignal,
+      ratedCount,
+      topGenres,
+      lovedSeeds: lovedSeeds.slice(0, 6),
+      genreWeights,
+      decadeWeights
+    };
+  }
+
+  function scoreRecommendations(candidates, profile, excludeKeysSet) {
+    if (!Array.isArray(candidates) || !profile || !profile.hasSignal) return [];
+    const seen = new Set();
+    const scored = [];
+    const exclude = excludeKeysSet instanceof Set ? excludeKeysSet : new Set();
+
+    for (const raw of candidates) {
+      if (!raw || !raw.title) continue;
+      const imdbKey = raw.imdbId && /^tt\d+$/i.test(raw.imdbId) ? raw.imdbId.toLowerCase() : '';
+      const dedupeKey = imdbKey || (String(raw.title).toLowerCase() + ':' + (raw.year || ''));
+      if (seen.has(dedupeKey)) continue;
+      if ((imdbKey && exclude.has(imdbKey)) || (raw.url && exclude.has(raw.url)) || exclude.has(dedupeKey)) continue;
+      seen.add(dedupeKey);
+
+      let score = (Number(raw.rating) || 0) * 0.45;
+      if (raw._fromSeed) {
+        score += raw._fromSeed.score >= 9 ? 6.5 : 5.0;
+      }
+      const matchedGenres = [];
+      if (Array.isArray(raw.genres)) {
+        for (const g of raw.genres) {
+          const gw = profile.genreWeights[g] || 0;
+          score += gw;
+          if (gw > 0) matchedGenres.push(g);
+        }
+      }
+      const yr = Number(raw.year) || 0;
+      if (yr >= 1950) {
+        const dec = Math.floor(yr / 10) * 10;
+        if ((profile.decadeWeights[dec] || 0) > 0) score += 1.2;
+      }
+
+      if (score < 1.0) continue;
+      const copy = Object.assign({}, raw, {
+        _recScore: score,
+        _recGenres: matchedGenres.slice(0, 2)
+      });
+      scored.push(copy);
+    }
+
+    scored.sort((a, b) => (b._recScore - a._recScore) || ((b.rating || 0) - (a.rating || 0)));
+    return scored;
+  }
+
   return {
     TYPES,
     SORTS,
@@ -675,6 +830,8 @@
     getRecentEpisodes,
     matchPreferredAudio,
     matchPreferredQuality,
-    matchPreferredSubtitle
+    matchPreferredSubtitle,
+    buildTasteProfile,
+    scoreRecommendations
   };
 });

@@ -354,3 +354,27 @@ test('LibraryStore syncs native SharedPreferences progress into Continue Watchin
   assert.equal(hist[0].positionSec, 2400);
   assert.deepEqual(res.completedKeys, ['k2']);
 });
+
+test('ImdbEngine builds taste profile from ratings and ranks unwatched recommendations', () => {
+  const ratings = {
+    tt1375666: { score: 10, title: 'Inception', imdbId: 'tt1375666', year: 2010, genres: ['Action', 'Sci-Fi', 'Thriller'] },
+    tt0468569: { score: 2, title: 'Bad RomCom', imdbId: 'tt0468569', year: 2015, genres: ['Romance', 'Comedy'] }
+  };
+  const profile = imdb.buildTasteProfile(ratings, {}, [], [], []);
+  assert.equal(profile.hasSignal, true);
+  assert.equal(profile.lovedSeeds.length, 1);
+  assert.equal(profile.lovedSeeds[0].imdbId, 'tt1375666');
+  assert.ok(profile.topGenres.includes('Sci-Fi'));
+  assert.ok((profile.genreWeights['Romance'] || 0) < 0);
+
+  const candidates = [
+    { imdbId: 'tt1375666', title: 'Inception', year: 2010, rating: 8.8, genres: ['Action', 'Sci-Fi'] },
+    { imdbId: 'tt0816692', title: 'Interstellar', year: 2014, rating: 8.7, genres: ['Adventure', 'Sci-Fi'], _fromSeed: { title: 'Inception', score: 10 } },
+    { imdbId: 'tt9999999', title: 'Generic RomCom', year: 2016, rating: 6.2, genres: ['Romance', 'Comedy'] },
+    { imdbId: 'tt0133093', title: 'The Matrix', year: 1999, rating: 8.7, genres: ['Action', 'Sci-Fi'] }
+  ];
+  const recs = imdb.scoreRecommendations(candidates, profile, new Set(['tt1375666']));
+  assert.equal(recs.length, 2); // Inception excluded, Generic RomCom filtered out by negative score
+  assert.equal(recs[0].imdbId, 'tt0816692'); // Direct seed neighbor + Sci-Fi wins
+  assert.equal(recs[1].imdbId, 'tt0133093');
+});

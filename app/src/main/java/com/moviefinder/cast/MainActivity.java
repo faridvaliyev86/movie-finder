@@ -1377,7 +1377,7 @@ public final class MainActivity extends AppCompatActivity {
     private final class UiBridge {
         @JavascriptInterface
         public String getAppVersion() {
-            return "5.2.2";
+            return "5.3.0";
         }
 
         @JavascriptInterface

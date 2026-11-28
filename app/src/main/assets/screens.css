@@ -204,9 +204,44 @@
 }
 
 .refine-chip--reset {
-  border-color: transparent;
+  border-color: rgba(229, 9, 20, 0.45);
+  background: rgba(229, 9, 20, 0.12);
   color: var(--nf-red);
   font-weight: 700;
+}
+
+.nf-section-head-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+}
+
+.hide-watched-btn {
+  padding: 4px 9px;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--nf-border);
+  background: transparent;
+  color: var(--nf-text-2);
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.hide-watched-btn[aria-pressed="true"] {
+  background: var(--nf-btn-primary-bg);
+  border-color: var(--nf-btn-primary-bg);
+  color: var(--nf-btn-primary-ink);
+  font-weight: 700;
+}
+
+.for-you-sub {
+  margin: -6px 0 10px;
+  font-size: 12px;
+  color: var(--nf-text-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .home-filters-row {

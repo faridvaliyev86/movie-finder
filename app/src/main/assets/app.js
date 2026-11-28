@@ -115,12 +115,17 @@
     filterResetBtn: document.getElementById('filterResetBtn'),
     continueSection: document.getElementById('continueSection'),
     continueList: document.getElementById('continueList'),
+    forYouSection: document.getElementById('forYouSection'),
+    forYouSeeAllBtn: document.getElementById('forYouSeeAllBtn'),
+    forYouSubtitle: document.getElementById('forYouSubtitle'),
+    forYouList: document.getElementById('forYouList'),
     radarSection: document.getElementById('radarSection'),
     radarCount: document.getElementById('radarCount'),
     radarList: document.getElementById('radarList'),
     homeRailsContainer: document.getElementById('homeRailsContainer'),
     resultsTitle: document.getElementById('resultsTitle'),
     resultCount: document.getElementById('resultCount'),
+    hideWatchedBtn: document.getElementById('hideWatchedBtn'),
     searchSummary: document.getElementById('searchSummary'),
     results: document.getElementById('results'),
     loadMoreBtn: document.getElementById('loadMoreBtn'),
@@ -133,6 +138,7 @@
     history: document.getElementById('history'),
     searchResultsTitle: document.getElementById('searchResultsTitle'),
     searchResultCount: document.getElementById('searchResultCount'),
+    searchHideWatchedBtn: document.getElementById('searchHideWatchedBtn'),
     searchStatusMsg: document.getElementById('searchStatusMsg'),
     searchResults: document.getElementById('searchResults'),
 
@@ -247,6 +253,7 @@
     backupMirrorsInput: document.getElementById('backupMirrorsInput'),
     autoNextCheck: document.getElementById('autoNextCheck'),
     autoCleanDlCheck: document.getElementById('autoCleanDlCheck'),
+    hideWatchedCheck: document.getElementById('hideWatchedCheck'),
     useProxyCheck: document.getElementById('useProxyCheck'),
     exportBackupBtn: document.getElementById('exportBackupBtn'),
     importBackupBtn: document.getElementById('importBackupBtn'),
@@ -273,6 +280,7 @@
         useProxy: saved.useProxy !== false,
         autoNext: saved.autoNext !== false,
         autoCleanDownloads: Boolean(saved.autoCleanDownloads),
+        hideWatched: Boolean(saved.hideWatched),
         prefAudio: saved.prefAudio || 'default',
         prefQuality: saved.prefQuality || 'best',
         prefSub: saved.prefSub || 'off',
@@ -286,6 +294,7 @@
         useProxy: true,
         autoNext: true,
         autoCleanDownloads: false,
+        hideWatched: false,
         prefAudio: 'default',
         prefQuality: 'best',
         prefSub: 'off',
@@ -379,6 +388,7 @@
       useProxy: next.useProxy !== false,
       autoNext: next.autoNext !== false,
       autoCleanDownloads: Boolean(next.autoCleanDownloads),
+      hideWatched: Boolean(next.hideWatched),
       prefAudio: next.prefAudio || 'default',
       prefQuality: next.prefQuality || 'best',
       prefSub: next.prefSub || 'off',
@@ -404,15 +414,28 @@
     return entry && entry.score ? entry : null;
   }
 
-  function savePersonalRating(key, score, note) {
+  function savePersonalRating(key, score, note, metaItem) {
     if (!key) return;
     const map = loadRatingsMap();
     if (!score || score <= 0) {
       delete map[key];
     } else {
-      map[key] = { score: Number(score), note: String(note || '').trim(), updatedAt: Date.now() };
+      const prev = map[key] || {};
+      const m = metaItem || {};
+      map[key] = {
+        score: Number(score),
+        note: String(note || '').trim(),
+        title: m.title || prev.title || '',
+        imdbId: m.imdbId || prev.imdbId || '',
+        ytsId: Number(m.ytsId || prev.ytsId) || 0,
+        year: Number(m.year || prev.year) || 0,
+        genres: (Array.isArray(m.genres) && m.genres.length) ? m.genres.slice(0, 4) : (prev.genres || []),
+        type: m.type || (m.isSeries ? 'series' : (prev.type || 'movie')),
+        updatedAt: Date.now()
+      };
     }
     localStorage.setItem(RATINGS_KEY, JSON.stringify(map));
+    loadPersonalizedRecommendations();
   }
 
   let activeInputSubmit = null;
@@ -471,7 +494,7 @@
       btn.textContent = String(s);
       btn.addEventListener('click', () => {
         els.sheetBackdrop.hidden = true;
-        savePersonalRating(key, s, existing ? existing.note : '');
+        savePersonalRating(key, s, existing ? existing.note : '', currentMovie);
         setKeyWatched(key, true);
         showToast(t('toastRated', { s }));
         renderMovieHeader();
@@ -495,7 +518,7 @@
         t('notePromptPlaceholder'),
         existing ? existing.note : '',
         (nextNote) => {
-          savePersonalRating(key, existing ? existing.score : 8, nextNote);
+          savePersonalRating(key, existing ? existing.score : 8, nextNote, currentMovie);
           showToast(t('toastNoteSaved'));
           renderMovieHeader();
           if (displayedItems.length > 0) renderMovieCards(displayedItems);
@@ -2151,17 +2174,24 @@
     }
   }
 
+  function renderSearchGrid(items) {
+    lastSearchItems = Array.isArray(items) ? items : [];
+    const visible = settings.hideWatched
+      ? lastSearchItems.filter(x => !isKeyWatched(getTitleKey(x)))
+      : lastSearchItems;
+    els.searchResultCount.textContent = visible.length
+      ? t(visible.length === 1 ? 'titleSingular' : 'titlePlural', { n: visible.length })
+      : '';
+    els.searchResults.textContent = '';
+    for (const item of visible) {
+      els.searchResults.appendChild(createPosterTile(item));
+    }
+  }
+
   function renderSearchTopSuggestions() {
     els.searchResultsTitle.textContent = t('topSearches');
     els.searchStatusMsg.hidden = true;
-    const picks = displayedItems.slice(0, 18);
-    els.searchResultCount.textContent = picks.length
-      ? t(picks.length === 1 ? 'titleSingular' : 'titlePlural', { n: picks.length })
-      : '';
-    els.searchResults.textContent = '';
-    for (const item of picks) {
-      els.searchResults.appendChild(createPosterTile(item));
-    }
+    renderSearchGrid(displayedItems.slice(0, 18));
   }
 
   function switchTab(tab) {
@@ -3591,18 +3621,22 @@
 
   const queryState = {
     scope: 'movies', // 'movies' | 'series' | 'watchlist' | 'collection'
-    collectionKey: '', // '' | 'oscar' | 'miniseries' | 'world' | 'classics' | 'recent' | 'bottom'
-    collection: '', // '' | 'watchlist' | 'oscar' | 'miniseries' | 'world' | 'bottom'
+    collectionKey: '', // '' | 'forYou' | 'oscar' | 'miniseries' | 'world' | 'classics' | 'recent' | 'bottom'
+    collection: '', // '' | 'watchlist' | 'forYou' | 'oscar' | 'miniseries' | 'world' | 'bottom'
     query: '',
     type: 'movie',
-    sort: 'rating',
-    minRating: '8.0',
+    sort: 'popular',
+    minRating: '',
     genre: '',
     year: '',
     page: 1
   };
   let displayedItems = [];
   let featuredItem = null;
+  let forYouItems = [];
+  let lastForYouProfile = null;
+  let lastSearchItems = [];
+  let forYouSeq = 0;
 
   function setSliderFill(slider) {
     if (!slider) return;
@@ -3645,8 +3679,9 @@
     els.featuredHero.hidden = false;
   }
 
-  // Curated Lists ONLY — never duplicates Movies, TV Shows, or My List
+  // Collections — personalized "Picked for You" + curated IMDb collections
   const COLLECTION_CONFIGS = {
+    forYou: { i18nKey: 'col_forYou', shortKey: 'col_forYou_short', collection: 'forYou', type: '', sort: 'popular', minRating: '', genre: '', year: '' },
     oscar: { i18nKey: 'col_oscar', shortKey: 'col_oscar_short', collection: 'oscar', type: 'movie', sort: 'rating', minRating: '', genre: '', year: '' },
     miniseries: { i18nKey: 'col_miniseries', shortKey: 'col_miniseries_short', collection: 'miniseries', type: 'series', sort: 'rating', minRating: '', genre: '', year: '' },
     world: { i18nKey: 'col_world', shortKey: 'col_world_short', collection: 'world', type: 'movie', sort: 'rating', minRating: '', genre: '', year: '' },
@@ -3669,14 +3704,14 @@
     } else if (scope === 'series') {
       queryState.collection = '';
       queryState.type = 'series';
-      queryState.minRating = '8.0';
-      queryState.sort = 'rating';
+      queryState.minRating = '';
+      queryState.sort = 'popular';
     } else {
       queryState.scope = 'movies';
       queryState.collection = '';
       queryState.type = 'movie';
-      queryState.minRating = '8.0';
-      queryState.sort = 'rating';
+      queryState.minRating = '';
+      queryState.sort = 'popular';
     }
     runImdbQuery(false);
   }
@@ -3696,12 +3731,51 @@
     runImdbQuery(false);
   }
 
+  function isDefaultHomeView() {
+    return queryState.scope === 'movies'
+      && !queryState.query
+      && !queryState.genre
+      && !queryState.year
+      && !queryState.minRating
+      && queryState.sort === 'popular';
+  }
+
+  function syncHideWatchedButtons() {
+    const active = Boolean(settings.hideWatched);
+    if (els.hideWatchedBtn) {
+      els.hideWatchedBtn.hidden = queryState.scope === 'watchlist';
+      els.hideWatchedBtn.setAttribute('aria-pressed', String(active));
+    }
+    if (els.searchHideWatchedBtn) {
+      els.searchHideWatchedBtn.setAttribute('aria-pressed', String(active));
+    }
+  }
+
+  function toggleHideWatched() {
+    saveSettings(Object.assign({}, settings, { hideWatched: !settings.hideWatched }));
+    syncHideWatchedButtons();
+    if (displayedItems.length > 0 && queryState.scope !== 'watchlist') {
+      renderMovieCards(displayedItems);
+    }
+    renderHomeRails();
+    renderForYouRail();
+    if (activeTab === 'search' && lastSearchItems.length > 0) {
+      renderSearchGrid(lastSearchItems);
+    }
+  }
+
   function syncFilterUI() {
-    const gLabel = i18n ? i18n.translateGenre(queryState.genre) : (queryState.genre || 'All Genres');
+    const gLabel = queryState.genre
+      ? (i18n ? i18n.translateGenre(queryState.genre) : queryState.genre)
+      : t('filterGenreShort');
     const yObj = imdb.YEARS.find(x => x.value === queryState.year) || imdb.YEARS[0];
-    const yLabel = i18n ? i18n.translateYear(queryState.year, yObj.label) : yObj.label;
+    const yLabel = queryState.year
+      ? (i18n ? i18n.translateYear(queryState.year, yObj.label) : yObj.label)
+      : t('filterYearShort');
     const rObj = imdb.RATINGS.find(x => x.value === queryState.minRating) || imdb.RATINGS[0];
-    const rLabel = i18n ? i18n.translateRating(queryState.minRating, rObj.label) : rObj.label;
+    const rLabel = queryState.minRating
+      ? (i18n ? i18n.translateRating(queryState.minRating, rObj.label) : rObj.label)
+      : t('filterRatingShort');
     const sObj = imdb.SORTS.find(x => x.value === queryState.sort) || imdb.SORTS[0];
     const sLabel = i18n ? i18n.translateSort(queryState.sort, sObj.label) : sObj.label;
 
@@ -3712,13 +3786,13 @@
 
     const defaultRating = queryState.scope === 'collection'
       ? (COLLECTION_CONFIGS[queryState.collectionKey]?.minRating || '')
-      : '8.0';
+      : '';
     const defaultYear = queryState.scope === 'collection'
       ? (COLLECTION_CONFIGS[queryState.collectionKey]?.year || '')
       : '';
     const defaultSort = queryState.scope === 'collection'
-      ? (COLLECTION_CONFIGS[queryState.collectionKey]?.sort || 'rating')
-      : 'rating';
+      ? (COLLECTION_CONFIGS[queryState.collectionKey]?.sort || 'popular')
+      : 'popular';
 
     els.filterGenreBtn.classList.toggle('is-active', Boolean(queryState.genre));
     els.filterYearBtn.classList.toggle('is-active', Boolean(queryState.year));
@@ -3744,19 +3818,112 @@
 
     // Hide Refine row on My List so My List stays clean
     els.filtersRow.hidden = queryState.scope === 'watchlist';
+    syncHideWatchedButtons();
     renderMyListFiltersRow();
+    renderForYouRail();
     renderHomeRails();
+  }
+
+  async function loadPersonalizedRecommendations() {
+    const seq = ++forYouSeq;
+    const ratingsMap = loadRatingsMap();
+    const watchedMap = loadWatchedMap();
+    const watchlist = loadWatchlist();
+    const watchHistory = loadWatchHistory();
+    const profile = imdb.buildTasteProfile(ratingsMap, watchedMap, watchlist, watchHistory, displayedItems);
+    lastForYouProfile = profile;
+    if (!profile.hasSignal) {
+      forYouItems = [];
+      renderForYouRail();
+      return [];
+    }
+
+    const candidates = [];
+    const excludeKeys = new Set();
+    for (const k of Object.keys(watchedMap || {})) excludeKeys.add(k.toLowerCase());
+    for (const k of Object.keys(ratingsMap || {})) excludeKeys.add(k.toLowerCase());
+
+    // 1. Fetch YTS direct-neighbor suggestions for top 3 loved seeds (rated >= 8)
+    const seedTasks = profile.lovedSeeds.slice(0, 3).map(async (seed) => {
+      let ytsId = seed.ytsId;
+      if (!ytsId && seed.imdbId && seed.type !== 'series') {
+        const lookup = await fetchJsonSafe(imdb.buildYtsLookupByImdbUrl(seed.imdbId));
+        const first = lookup && lookup.data && Array.isArray(lookup.data.movies) ? lookup.data.movies[0] : null;
+        if (first && first.id) ytsId = Number(first.id) || 0;
+      }
+      if (!ytsId) return;
+      const sugg = await fetchJsonSafe(imdb.buildYtsSuggestionsUrl(ytsId));
+      if (sugg && sugg.data && Array.isArray(sugg.data.movies)) {
+        for (const m of sugg.data.movies) {
+          const norm = imdb.normalizeYtsMovie(m);
+          norm._fromSeed = { title: seed.title, score: seed.score };
+          candidates.push(norm);
+        }
+      }
+    });
+
+    // 2. Fetch top popular/rated movies & series in the user's top 2 preferred genres
+    const genreTasks = profile.topGenres.slice(0, 2).map(async (genre) => {
+      const ytsUrl = imdb.buildYtsUrl({ type: 'movie', genre, sort: 'rating', minRating: '7.0', page: 1 });
+      const cineUrls = imdb.buildCinemetaUrls({ type: 'series', genre, sort: 'rating', page: 1 });
+      const [ytsData, cineData] = await Promise.all([
+        fetchJsonSafe(ytsUrl),
+        fetchJsonSafe(cineUrls[0])
+      ]);
+      if (ytsData && ytsData.data && Array.isArray(ytsData.data.movies)) {
+        for (const m of ytsData.data.movies) candidates.push(imdb.normalizeYtsMovie(m));
+      }
+      if (cineData && Array.isArray(cineData.metas)) {
+        for (const m of cineData.metas.slice(0, 25)) candidates.push(imdb.normalizeCinemetaItem(m, 'series'));
+      }
+    });
+
+    await Promise.all([...seedTasks, ...genreTasks]);
+    if (seq !== forYouSeq) return forYouItems;
+
+    // 3. Also mix in curated masterpieces so recommendations are always rich
+    for (const colKey of ['oscar', 'world', 'miniseries']) {
+      for (const it of (imdb.CURATED_COLLECTIONS[colKey] || [])) candidates.push(it);
+    }
+
+    forYouItems = imdb.scoreRecommendations(candidates, profile, excludeKeys).slice(0, 48);
+    renderForYouRail();
+    return forYouItems;
+  }
+
+  function renderForYouRail() {
+    if (!els.forYouSection || !els.forYouList) return;
+    const show = isDefaultHomeView() && forYouItems.length > 0;
+    els.forYouSection.hidden = !show;
+    if (!show) return;
+
+    if (els.forYouSubtitle && lastForYouProfile) {
+      const seedTitles = (lastForYouProfile.lovedSeeds || []).map(s => s.title).filter(Boolean).slice(0, 2);
+      const genreNames = (lastForYouProfile.topGenres || []).slice(0, 3).map(g => i18n ? i18n.translateGenre(g, g) : g);
+      if (seedTitles.length > 0) {
+        els.forYouSubtitle.textContent = t('forYouSubtitleSeeds', { titles: seedTitles.join(' & ') });
+        els.forYouSubtitle.hidden = false;
+      } else if (genreNames.length > 0) {
+        els.forYouSubtitle.textContent = t('forYouSubtitleGenres', { genres: genreNames.join(', ') });
+        els.forYouSubtitle.hidden = false;
+      } else {
+        els.forYouSubtitle.hidden = true;
+      }
+    }
+
+    const visible = settings.hideWatched
+      ? forYouItems.filter(x => !isKeyWatched(getTitleKey(x)))
+      : forYouItems;
+    els.forYouList.textContent = '';
+    for (const item of visible.slice(0, 14)) {
+      els.forYouList.appendChild(createPosterTile(item, 'rail-poster'));
+    }
+    if (visible.length === 0) els.forYouSection.hidden = true;
   }
 
   function renderHomeRails() {
     if (!els.homeRailsContainer) return;
-    const isDefaultHome = queryState.scope === 'movies'
-      && !queryState.query
-      && !queryState.genre
-      && !queryState.year
-      && queryState.minRating === '8.0'
-      && queryState.sort === 'rating';
-    if (!isDefaultHome) {
+    if (!isDefaultHomeView()) {
       els.homeRailsContainer.hidden = true;
       return;
     }
@@ -3767,7 +3934,8 @@
     ];
     els.homeRailsContainer.textContent = '';
     for (const r of rails) {
-      const items = (imdb.CURATED_COLLECTIONS && imdb.CURATED_COLLECTIONS[r.key]) || [];
+      const raw = (imdb.CURATED_COLLECTIONS && imdb.CURATED_COLLECTIONS[r.key]) || [];
+      const items = settings.hideWatched ? raw.filter(x => !isKeyWatched(getTitleKey(x))) : raw;
       if (!items.length) continue;
       const section = document.createElement('section');
       section.className = 'nf-section';
@@ -3900,6 +4068,26 @@
           els.searchSummary.hidden = false;
           els.searchSummary.textContent = emptyMsg;
           renderFallbackEmpty(emptyMsg, '');
+        } else {
+          renderMovieCards(displayedItems);
+        }
+        els.loadMoreBtn.hidden = true;
+        return;
+      }
+
+      // Personalized "Picked for You" collection
+      if (!queryState.query && queryState.collection === 'forYou') {
+        const recs = forYouItems.length > 0 ? forYouItems : await loadPersonalizedRecommendations();
+        if (seq !== querySeq) return;
+        const filtered = (queryState.genre || queryState.year || queryState.minRating || queryState.sort !== 'popular')
+          ? imdb.applyFiltersAndSort(recs, queryState)
+          : recs;
+        displayedItems = filtered;
+        if (displayedItems.length === 0) {
+          els.resultCount.textContent = t('titlePlural', { n: 0 });
+          els.searchSummary.hidden = false;
+          els.searchSummary.textContent = recs.length === 0 ? t('forYouEmpty') : t('noMatchesInList');
+          renderFallbackEmpty(recs.length === 0 ? t('forYouEmpty') : t('clearFiltersHint'), '');
         } else {
           renderMovieCards(displayedItems);
         }
@@ -4078,16 +4266,14 @@
       }
 
       if (seq !== searchSeq) return;
-      els.searchResultCount.textContent = t(items.length === 1 ? 'titleSingular' : 'titlePlural', { n: items.length });
       if (items.length === 0) {
+        lastSearchItems = [];
+        els.searchResultCount.textContent = t('titlePlural', { n: 0 });
         els.searchStatusMsg.hidden = false;
         els.searchStatusMsg.textContent = t('noMatchesFor', { q: query });
         renderFallbackEmpty(t('tryAnotherSpelling'), catalog.buildSearchUrl(settings.mirror, query), els.searchResults);
       } else {
-        els.searchResults.textContent = '';
-        for (const item of items) {
-          els.searchResults.appendChild(createPosterTile(item));
-        }
+        renderSearchGrid(items);
       }
     } catch (err) {
       if (seq !== searchSeq) return;
@@ -4260,10 +4446,13 @@
   }
 
   function renderMovieCards(items) {
-    renderFeaturedHero(items);
+    const applyHide = settings.hideWatched && queryState.scope !== 'watchlist';
+    const visible = applyHide ? items.filter(x => !isKeyWatched(getTitleKey(x))) : items;
+    els.resultCount.textContent = t(visible.length === 1 ? 'titleSingular' : 'titlePlural', { n: visible.length });
+    renderFeaturedHero(visible);
     els.results.textContent = '';
     els.searchSummary.hidden = true;
-    for (const item of items) {
+    for (const item of visible) {
       els.results.appendChild(createPosterTile(item));
     }
   }
@@ -4715,6 +4904,14 @@
   });
   els.collectionsBtn.addEventListener('click', () => openCollectionsSheet());
   els.surpriseMeBtn.addEventListener('click', () => openSurpriseMe());
+  if (els.hideWatchedBtn) els.hideWatchedBtn.addEventListener('click', toggleHideWatched);
+  if (els.searchHideWatchedBtn) els.searchHideWatchedBtn.addEventListener('click', toggleHideWatched);
+  if (els.forYouSeeAllBtn) {
+    els.forYouSeeAllBtn.addEventListener('click', () => {
+      selectCollection('forYou');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    });
+  }
 
   els.filterRatingBtn.addEventListener('click', () => {
     const opts = imdb.RATINGS.map(r => ({ value: r.value, label: i18n ? i18n.translateRating(r.value, r.label) : r.label }));
@@ -4890,8 +5087,13 @@
       backupMirrors: els.backupMirrorsInput.value,
       autoNext: els.autoNextCheck.checked,
       autoCleanDownloads: Boolean(els.autoCleanDlCheck && els.autoCleanDlCheck.checked),
+      hideWatched: Boolean(els.hideWatchedCheck && els.hideWatchedCheck.checked),
       useProxy: els.useProxyCheck.checked
     });
+    syncHideWatchedButtons();
+    if (displayedItems.length > 0 && queryState.scope !== 'watchlist') renderMovieCards(displayedItems);
+    renderHomeRails();
+    renderForYouRail();
   }
 
   els.settingsButton.addEventListener('click', () => {
@@ -4904,6 +5106,7 @@
     els.backupMirrorsInput.value = settings.backupMirrors;
     els.autoNextCheck.checked = settings.autoNext;
     if (els.autoCleanDlCheck) els.autoCleanDlCheck.checked = Boolean(settings.autoCleanDownloads);
+    if (els.hideWatchedCheck) els.hideWatchedCheck.checked = Boolean(settings.hideWatched);
     els.useProxyCheck.checked = settings.useProxy;
     els.settingsDialog.showModal();
   });
@@ -4915,6 +5118,7 @@
     els.prefSubSelect,
     els.autoNextCheck,
     els.autoCleanDlCheck,
+    els.hideWatchedCheck,
     els.useProxyCheck,
     els.mirrorInput,
     els.backupMirrorsInput
@@ -4941,7 +5145,7 @@
   });
 
   // Init
-  const version = native && native.getAppVersion ? native.getAppVersion() : '5.2.2';
+  const version = native && native.getAppVersion ? native.getAppVersion() : '5.3.0';
   els.appVersion.textContent = 'Movie Finder v' + version;
   applyTheme(settings.theme);
   applyLanguage(settings.lang, true);
@@ -4957,6 +5161,7 @@
   renderHistory();
   renderContinueList();
   loadReleaseRadar();
-  // Launch straight into IMDb Top Movies with full HD posters & clean 2-row filters
+  loadPersonalizedRecommendations();
+  // Launch straight into Popular Movies with full HD posters & clean scope tabs
   runImdbQuery(false);
 })();
