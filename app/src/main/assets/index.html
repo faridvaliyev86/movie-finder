@@ -57,6 +57,7 @@
         <div class="chip-scroll" id="imdbPresets" aria-label="IMDb lists">
           <button type="button" class="chip chip-accent" data-preset="top_movies">★ Top Movies</button>
           <button type="button" class="chip chip-accent" data-preset="top_series">★ Top Series</button>
+          <button type="button" class="chip chip-watchlist" data-preset="watchlist" id="watchlistPresetBtn">♥ My List</button>
           <button type="button" class="chip" data-preset="pop_movies">Popular Movies</button>
           <button type="button" class="chip" data-preset="pop_series">Popular Series</button>
           <button type="button" class="chip" data-preset="best_recent">Best of 2025–26</button>
@@ -115,6 +116,12 @@
             </div>
           </div>
 
+          <div class="detail-sec-row">
+            <button id="detailWatchlistBtn" class="sec-action-btn" type="button">+ My List</button>
+            <button id="detailTrailerBtn" class="sec-action-btn" type="button" hidden>▶ Trailer</button>
+            <button id="detailWatchedBtn" class="sec-action-btn" type="button">✓ Mark Watched</button>
+          </div>
+
           <p id="detailDesc" class="detail-desc" hidden></p>
           <div id="detailAwards" class="awards-banner" hidden></div>
           <div id="detailFacts" class="facts-grid" hidden></div>
@@ -156,6 +163,12 @@
               </button>
             </div>
           </div>
+
+          <section id="similarSection" class="similar-section" hidden>
+            <h3 class="similar-heading">More Like This</h3>
+            <div id="similarList" class="similar-carousel"></div>
+          </section>
+
           <button id="movieOpenWebBtn" class="link-btn detail-web-link" type="button">Open on website ↗</button>
         </div>
       </div>
@@ -163,6 +176,14 @@
 
     <!-- REMOTE / PLAYBACK VIEW -->
     <section id="viewRemote" class="view" hidden>
+      <div id="remoteNextBanner" class="remote-next-banner" hidden>
+        <span id="remoteNextText">Next episode in 8s</span>
+        <div class="remote-next-btns">
+          <button id="remoteNextPlayBtn" class="banner-play-btn" type="button">Play Now</button>
+          <button id="remoteNextCancelBtn" class="banner-disconnect-btn" type="button">Cancel</button>
+        </div>
+      </div>
+
       <div id="remoteEmptyState" class="empty remote-empty">
         <div class="remote-empty-icon" aria-hidden="true">
           <svg viewBox="0 0 24 24" width="36" height="36" fill="currentColor"><path d="M21 3H3c-1.1 0-2 .9-2 2v3h2V5h18v14h-7v2h7c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zM1 18v3h3c0-1.66-1.34-3-3-3zm0-4v2c2.76 0 5 2.24 5 5h2c0-3.87-3.13-7-7-7zm0-4v2c4.97 0 9 4.03 9 9h2c0-6.08-4.93-11-11-11z"/></svg>
@@ -311,6 +332,13 @@
       <label for="mirrorInput">Preferred rezka.ag mirror URL</label>
       <input id="mirrorInput" type="url" placeholder="https://rezka.ag" spellcheck="false">
       <p class="hint">Change this if rezka.ag switches domain.</p>
+
+      <h3>Playback</h3>
+      <label class="check">
+        <input id="autoNextCheck" type="checkbox">
+        Auto-play next episode (series)
+      </label>
+      <p class="hint">Starts an 8-second countdown when a series episode finishes on phone or TV.</p>
 
       <h3>Chromecast streaming</h3>
       <label class="check">

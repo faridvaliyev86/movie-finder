@@ -8,29 +8,117 @@ import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.net.wifi.WifiManager;
+import android.os.Handler;
 import android.os.IBinder;
+import android.os.Looper;
+import android.support.v4.media.MediaMetadataCompat;
+import android.support.v4.media.session.MediaSessionCompat;
+import android.support.v4.media.session.PlaybackStateCompat;
 
 import androidx.annotation.Nullable;
 import androidx.core.app.NotificationCompat;
+import androidx.media.VolumeProviderCompat;
+
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
 
 /**
- * Keeps the local HTTP stream proxy alive while casting with the screen locked.
+ * Foreground mediaPlayback service that:
+ * 1) Keeps the local Wi-Fi HTTP stream proxy alive while casting with the screen locked.
+ * 2) Exposes a lock-screen / notification TV Remote (MediaSession) with Play/Pause, -10s/+10s,
+ *    Next Episode, Stop, live seek bar, poster art, and hardware volume button TV control.
  */
 public final class StreamProxyService extends Service {
     public static final String ACTION_START = "com.moviefinder.cast.START_PROXY";
     public static final String ACTION_STOP = "com.moviefinder.cast.STOP_PROXY";
+    public static final String ACTION_UPDATE = "com.moviefinder.cast.UPDATE_REMOTE";
+    public static final String ACTION_TOGGLE = "com.moviefinder.cast.REMOTE_TOGGLE";
+    public static final String ACTION_REW10 = "com.moviefinder.cast.REMOTE_REW10";
+    public static final String ACTION_FWD10 = "com.moviefinder.cast.REMOTE_FWD10";
+    public static final String ACTION_NEXT = "com.moviefinder.cast.REMOTE_NEXT";
+    public static final String ACTION_STOP_PLAY = "com.moviefinder.cast.REMOTE_STOP_PLAY";
+
     public static final String EXTRA_TITLE = "title";
+    public static final String EXTRA_DEVICE = "device";
+    public static final String EXTRA_POSTER = "poster";
+    public static final String EXTRA_PLAYING = "playing";
+    public static final String EXTRA_POS_MS = "posMs";
+    public static final String EXTRA_DUR_MS = "durMs";
+    public static final String EXTRA_VOLUME = "volume";
+    public static final String EXTRA_HAS_NEXT = "hasNext";
+
     private static final String CHANNEL_ID = "movie_finder_cast_proxy";
     private static final int NOTIFICATION_ID = 4201;
 
+    public interface RemoteActionHandler {
+        void onTogglePlayPause();
+        void onSeekBy(double deltaSec);
+        void onSeekTo(double sec);
+        void onStop();
+        void onNextEpisode();
+        void onAdjustVolume(double delta);
+        void onSetVolume(double level);
+    }
+
+    private static volatile RemoteActionHandler actionHandler;
+    private static volatile StreamProxyService activeService;
+
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private WifiManager.WifiLock wifiLock;
+    private MediaSessionCompat mediaSession;
+    private VolumeProviderCompat volumeProvider;
+
+    private String currentTitle = "";
+    private String currentDevice = "TV";
+    private String currentPosterUrl = "";
+    private Bitmap currentPosterBitmap = null;
+    private boolean currentPlaying = false;
+    private long currentPosMs = 0L;
+    private long currentDurMs = 0L;
+    private double currentVolume = 0.5;
+    private boolean currentHasNext = false;
+    private long lastNotifUpdateMs = 0L;
+
+    public static void setRemoteActionHandler(RemoteActionHandler handler) {
+        actionHandler = handler;
+    }
 
     public static void start(Context context, String title) {
         Intent intent = new Intent(context, StreamProxyService.class);
         intent.setAction(ACTION_START);
         intent.putExtra(EXTRA_TITLE, title == null ? "" : title);
         context.startForegroundService(intent);
+    }
+
+    public static void updateRemoteState(
+        Context context, String title, String deviceName, String posterUrl,
+        boolean playing, long posMs, long durMs, double volume, boolean hasNext
+    ) {
+        StreamProxyService svc = activeService;
+        if (svc != null) {
+            svc.applyStateUpdate(title, deviceName, posterUrl, playing, posMs, durMs, volume, hasNext);
+            return;
+        }
+        if (title != null && !title.isEmpty()) {
+            Intent intent = new Intent(context, StreamProxyService.class);
+            intent.setAction(ACTION_UPDATE);
+            intent.putExtra(EXTRA_TITLE, title);
+            intent.putExtra(EXTRA_DEVICE, deviceName == null ? "TV" : deviceName);
+            intent.putExtra(EXTRA_POSTER, posterUrl == null ? "" : posterUrl);
+            intent.putExtra(EXTRA_PLAYING, playing);
+            intent.putExtra(EXTRA_POS_MS, posMs);
+            intent.putExtra(EXTRA_DUR_MS, durMs);
+            intent.putExtra(EXTRA_VOLUME, volume);
+            intent.putExtra(EXTRA_HAS_NEXT, hasNext);
+            try {
+                context.startForegroundService(intent);
+            } catch (Exception ignored) {
+            }
+        }
     }
 
     public static void stop(Context context) {
@@ -40,16 +128,56 @@ public final class StreamProxyService extends Service {
     }
 
     @Override
+    public void onCreate() {
+        super.onCreate();
+        activeService = this;
+        ensureChannel();
+        initMediaSession();
+    }
+
+    @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        String action = intent != null ? intent.getAction() : ACTION_START;
+        String action = intent != null && intent.getAction() != null ? intent.getAction() : ACTION_START;
+
         if (ACTION_STOP.equals(action)) {
             stopSelf();
             return START_NOT_STICKY;
         }
-        String title = intent != null ? intent.getStringExtra(EXTRA_TITLE) : "";
-        ensureChannel();
-        Notification notification = buildNotification(title);
-        startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
+
+        RemoteActionHandler h = actionHandler;
+        if (ACTION_TOGGLE.equals(action)) {
+            if (h != null) h.onTogglePlayPause();
+            return START_STICKY;
+        } else if (ACTION_REW10.equals(action)) {
+            if (h != null) h.onSeekBy(-10.0);
+            return START_STICKY;
+        } else if (ACTION_FWD10.equals(action)) {
+            if (h != null) h.onSeekBy(10.0);
+            return START_STICKY;
+        } else if (ACTION_NEXT.equals(action)) {
+            if (h != null) h.onNextEpisode();
+            return START_STICKY;
+        } else if (ACTION_STOP_PLAY.equals(action)) {
+            if (h != null) h.onStop();
+            return START_STICKY;
+        }
+
+        if (intent != null) {
+            String t = intent.getStringExtra(EXTRA_TITLE);
+            if (t != null && !t.isEmpty()) currentTitle = t;
+            if (ACTION_UPDATE.equals(action)) {
+                currentDevice = safeOr(intent.getStringExtra(EXTRA_DEVICE), "TV");
+                currentPlaying = intent.getBooleanExtra(EXTRA_PLAYING, true);
+                currentPosMs = intent.getLongExtra(EXTRA_POS_MS, 0L);
+                currentDurMs = intent.getLongExtra(EXTRA_DUR_MS, 0L);
+                currentVolume = intent.getDoubleExtra(EXTRA_VOLUME, 0.5);
+                currentHasNext = intent.getBooleanExtra(EXTRA_HAS_NEXT, false);
+                maybeFetchPoster(intent.getStringExtra(EXTRA_POSTER));
+            }
+        }
+
+        updateSessionMetadataAndState();
+        startForeground(NOTIFICATION_ID, buildNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
         try {
             LocalStreamProxy.getInstance().start();
         } catch (Exception ignored) {
@@ -58,8 +186,177 @@ public final class StreamProxyService extends Service {
         return START_STICKY;
     }
 
+    private void applyStateUpdate(
+        String title, String deviceName, String posterUrl,
+        boolean playing, long posMs, long durMs, double volume, boolean hasNext
+    ) {
+        mainHandler.post(() -> {
+            boolean importantChanged = !safeOr(title, "").equals(currentTitle)
+                || playing != currentPlaying
+                || hasNext != currentHasNext
+                || !safeOr(deviceName, "TV").equals(currentDevice);
+
+            if (title != null && !title.isEmpty()) currentTitle = title;
+            currentDevice = safeOr(deviceName, "TV");
+            currentPlaying = playing;
+            currentPosMs = Math.max(0L, posMs);
+            currentDurMs = Math.max(0L, durMs);
+            currentVolume = Math.max(0.0, Math.min(1.0, volume));
+            currentHasNext = hasNext;
+            maybeFetchPoster(posterUrl);
+
+            updateSessionMetadataAndState();
+            long now = System.currentTimeMillis();
+            if (importantChanged || now - lastNotifUpdateMs > 2500L) {
+                lastNotifUpdateMs = now;
+                NotificationManager nm = getSystemService(NotificationManager.class);
+                if (nm != null) {
+                    nm.notify(NOTIFICATION_ID, buildNotification());
+                }
+            }
+        });
+    }
+
+    private void initMediaSession() {
+        mediaSession = new MediaSessionCompat(this, "MovieFinderTvRemote");
+        mediaSession.setCallback(new MediaSessionCompat.Callback() {
+            @Override
+            public void onPlay() {
+                RemoteActionHandler h = actionHandler;
+                if (h != null && !currentPlaying) h.onTogglePlayPause();
+            }
+
+            @Override
+            public void onPause() {
+                RemoteActionHandler h = actionHandler;
+                if (h != null && currentPlaying) h.onTogglePlayPause();
+            }
+
+            @Override
+            public void onSeekTo(long pos) {
+                RemoteActionHandler h = actionHandler;
+                if (h != null) h.onSeekTo(pos / 1000.0);
+            }
+
+            @Override
+            public void onRewind() {
+                RemoteActionHandler h = actionHandler;
+                if (h != null) h.onSeekBy(-10.0);
+            }
+
+            @Override
+            public void onFastForward() {
+                RemoteActionHandler h = actionHandler;
+                if (h != null) h.onSeekBy(10.0);
+            }
+
+            @Override
+            public void onSkipToNext() {
+                RemoteActionHandler h = actionHandler;
+                if (h != null) h.onNextEpisode();
+            }
+
+            @Override
+            public void onStop() {
+                RemoteActionHandler h = actionHandler;
+                if (h != null) h.onStop();
+            }
+        });
+
+        volumeProvider = new VolumeProviderCompat(VolumeProviderCompat.VOLUME_CONTROL_ABSOLUTE, 100, 50) {
+            @Override
+            public void onSetVolumeTo(int volume) {
+                setCurrentVolume(volume);
+                RemoteActionHandler h = actionHandler;
+                if (h != null) h.onSetVolume(volume / 100.0);
+            }
+
+            @Override
+            public void onAdjustVolume(int direction) {
+                if (direction == 0) return;
+                double delta = direction > 0 ? 0.06 : -0.06;
+                int next = Math.max(0, Math.min(100, (int) Math.round((currentVolume + delta) * 100.0)));
+                setCurrentVolume(next);
+                RemoteActionHandler h = actionHandler;
+                if (h != null) h.onAdjustVolume(delta);
+            }
+        };
+        mediaSession.setPlaybackToRemote(volumeProvider);
+        mediaSession.setActive(true);
+    }
+
+    private void updateSessionMetadataAndState() {
+        if (mediaSession == null) return;
+        MediaMetadataCompat.Builder meta = new MediaMetadataCompat.Builder()
+            .putString(MediaMetadataCompat.METADATA_KEY_TITLE, currentTitle.isEmpty() ? "Movie Finder" : currentTitle)
+            .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, "Playing on " + currentDevice)
+            .putLong(MediaMetadataCompat.METADATA_KEY_DURATION, currentDurMs);
+        if (currentPosterBitmap != null) {
+            meta.putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, currentPosterBitmap);
+        }
+        mediaSession.setMetadata(meta.build());
+
+        long actions = PlaybackStateCompat.ACTION_PLAY
+            | PlaybackStateCompat.ACTION_PAUSE
+            | PlaybackStateCompat.ACTION_PLAY_PAUSE
+            | PlaybackStateCompat.ACTION_STOP
+            | PlaybackStateCompat.ACTION_SEEK_TO
+            | PlaybackStateCompat.ACTION_REWIND
+            | PlaybackStateCompat.ACTION_FAST_FORWARD;
+        if (currentHasNext) {
+            actions |= PlaybackStateCompat.ACTION_SKIP_TO_NEXT;
+        }
+        int pbState = currentPlaying ? PlaybackStateCompat.STATE_PLAYING : PlaybackStateCompat.STATE_PAUSED;
+        PlaybackStateCompat state = new PlaybackStateCompat.Builder()
+            .setActions(actions)
+            .setState(pbState, currentPosMs, currentPlaying ? 1.0f : 0.0f)
+            .build();
+        mediaSession.setPlaybackState(state);
+        if (volumeProvider != null) {
+            volumeProvider.setCurrentVolume((int) Math.round(currentVolume * 100.0));
+        }
+    }
+
+    private void maybeFetchPoster(String url) {
+        if (url == null || url.isEmpty() || !url.startsWith("http") || url.equals(currentPosterUrl)) return;
+        currentPosterUrl = url;
+        new Thread(() -> {
+            HttpURLConnection conn = null;
+            try {
+                conn = (HttpURLConnection) new URL(url).openConnection();
+                conn.setConnectTimeout(6000);
+                conn.setReadTimeout(8000);
+                conn.setInstanceFollowRedirects(true);
+                if (conn.getResponseCode() == 200) {
+                    InputStream in = conn.getInputStream();
+                    Bitmap bmp = BitmapFactory.decodeStream(in);
+                    in.close();
+                    if (bmp != null) {
+                        mainHandler.post(() -> {
+                            if (url.equals(currentPosterUrl)) {
+                                currentPosterBitmap = bmp;
+                                updateSessionMetadataAndState();
+                                NotificationManager nm = getSystemService(NotificationManager.class);
+                                if (nm != null) nm.notify(NOTIFICATION_ID, buildNotification());
+                            }
+                        });
+                    }
+                }
+            } catch (Exception ignored) {
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
+        }).start();
+    }
+
     @Override
     public void onDestroy() {
+        activeService = null;
+        if (mediaSession != null) {
+            mediaSession.setActive(false);
+            mediaSession.release();
+            mediaSession = null;
+        }
         releaseWifiLock();
         LocalStreamProxy.getInstance().stop();
         super.onDestroy();
@@ -90,32 +387,69 @@ public final class StreamProxyService extends Service {
     private void ensureChannel() {
         NotificationChannel channel = new NotificationChannel(
             CHANNEL_ID,
-            "Cast Stream Relay",
+            "TV Remote & Cast Relay",
             NotificationManager.IMPORTANCE_LOW
         );
-        channel.setDescription("Keeps video streaming to your TV while the screen is off.");
+        channel.setDescription("Lock-screen TV playback controls and local stream relay.");
         NotificationManager nm = getSystemService(NotificationManager.class);
         if (nm != null) {
             nm.createNotificationChannel(channel);
         }
     }
 
-    private Notification buildNotification(String title) {
+    private PendingIntent serviceAction(String action, int reqCode) {
+        Intent i = new Intent(this, StreamProxyService.class);
+        i.setAction(action);
+        return PendingIntent.getService(this, reqCode, i, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+    }
+
+    private Notification buildNotification() {
         Intent openIntent = new Intent(this, MainActivity.class);
         openIntent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         PendingIntent contentIntent = PendingIntent.getActivity(
             this, 0, openIntent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
         );
-        String subtitle = (title == null || title.isEmpty())
-            ? "Streaming video to TV"
-            : "Streaming: " + title;
-        return new NotificationCompat.Builder(this, CHANNEL_ID)
+
+        String titleText = currentTitle.isEmpty() ? "Movie Finder" : currentTitle;
+        String subText = "Casting to " + currentDevice;
+
+        NotificationCompat.Builder b = new NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_media_play)
-            .setContentTitle("Movie Finder")
-            .setContentText(subtitle)
+            .setContentTitle(titleText)
+            .setContentText(subText)
             .setContentIntent(contentIntent)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setOngoing(true)
             .setSilent(true)
-            .build();
+            .addAction(android.R.drawable.ic_media_rew, "-10s", serviceAction(ACTION_REW10, 1))
+            .addAction(
+                currentPlaying ? android.R.drawable.ic_media_pause : android.R.drawable.ic_media_play,
+                currentPlaying ? "Pause" : "Play",
+                serviceAction(ACTION_TOGGLE, 2)
+            )
+            .addAction(android.R.drawable.ic_media_ff, "+10s", serviceAction(ACTION_FWD10, 3));
+
+        if (currentHasNext) {
+            b.addAction(android.R.drawable.ic_media_next, "Next", serviceAction(ACTION_NEXT, 4));
+        } else {
+            b.addAction(android.R.drawable.ic_menu_close_clear_cancel, "Stop", serviceAction(ACTION_STOP_PLAY, 5));
+        }
+
+        if (currentPosterBitmap != null) {
+            b.setLargeIcon(currentPosterBitmap);
+        }
+
+        if (mediaSession != null) {
+            androidx.media.app.NotificationCompat.MediaStyle style =
+                new androidx.media.app.NotificationCompat.MediaStyle()
+                    .setMediaSession(mediaSession.getSessionToken())
+                    .setShowActionsInCompactView(0, 1, 2);
+            b.setStyle(style);
+        }
+        return b.build();
+    }
+
+    private static String safeOr(String v, String fallback) {
+        return (v == null || v.isEmpty()) ? fallback : v;
     }
 }

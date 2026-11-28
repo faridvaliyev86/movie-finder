@@ -56,13 +56,25 @@ public final class CastController {
         public final String cookie;
         public final String subtitlesJson;
         public final int activeSubtitleIndex;
+        public final int subtitleOffsetMs;
         public final double resumeSec;
         public final boolean useProxy;
+        public final boolean hasNext;
 
         public PendingCastRequest(
             String url, String title, String subtitle, String posterUrl,
             String contentType, String referer, String userAgent, String cookie,
             String subtitlesJson, int activeSubtitleIndex, double resumeSec, boolean useProxy
+        ) {
+            this(url, title, subtitle, posterUrl, contentType, referer, userAgent, cookie,
+                subtitlesJson, activeSubtitleIndex, 0, resumeSec, useProxy, false);
+        }
+
+        public PendingCastRequest(
+            String url, String title, String subtitle, String posterUrl,
+            String contentType, String referer, String userAgent, String cookie,
+            String subtitlesJson, int activeSubtitleIndex, int subtitleOffsetMs,
+            double resumeSec, boolean useProxy, boolean hasNext
         ) {
             this.url = url;
             this.title = title;
@@ -74,8 +86,10 @@ public final class CastController {
             this.cookie = cookie;
             this.subtitlesJson = subtitlesJson;
             this.activeSubtitleIndex = activeSubtitleIndex;
+            this.subtitleOffsetMs = subtitleOffsetMs;
             this.resumeSec = resumeSec;
             this.useProxy = useProxy;
+            this.hasNext = hasNext;
         }
     }
 
@@ -92,6 +106,7 @@ public final class CastController {
     private String lastSubtitle = "";
     private String lastPosterUrl = "";
     private String lastStreamUrl = "";
+    private boolean lastHasNext = false;
     private boolean polling;
 
     private final Runnable pollTask = new Runnable() {
@@ -289,8 +304,10 @@ public final class CastController {
                             String lang = sub.optString("lang", "en");
                             String castSubUrl = subUrl;
                             if (req.useProxy) {
+                                boolean externalSub = subUrl.contains("strem.io");
                                 LocalStreamProxy.StreamConfig subCfg = new LocalStreamProxy.StreamConfig(
-                                    subUrl, req.referer, req.userAgent, req.cookie, "text/vtt"
+                                    subUrl, externalSub ? "" : req.referer, req.userAgent,
+                                    externalSub ? "" : req.cookie, "text/vtt", req.subtitleOffsetMs
                                 );
                                 castSubUrl = LocalStreamProxy.getInstance().registerStream(subCfg, ".vtt");
                             }
@@ -339,6 +356,7 @@ public final class CastController {
                 lastSubtitle = req.subtitle == null ? "" : req.subtitle;
                 lastPosterUrl = req.posterUrl == null ? "" : req.posterUrl;
                 lastStreamUrl = req.url;
+                lastHasNext = req.hasNext;
 
                 activity.runOnUiThread(() -> {
                     RemoteMediaClient client = getRemoteMediaClient();
@@ -533,11 +551,19 @@ public final class CastController {
                 obj.put("tracks", tracksJson);
 
                 long activeTrack = -1;
+                String idleReason = "";
                 MediaStatus status = client.getMediaStatus();
-                if (status != null && status.getActiveTrackIds() != null && status.getActiveTrackIds().length > 0) {
-                    activeTrack = status.getActiveTrackIds()[0];
+                if (status != null) {
+                    if (status.getActiveTrackIds() != null && status.getActiveTrackIds().length > 0) {
+                        activeTrack = status.getActiveTrackIds()[0];
+                    }
+                    if (state == MediaStatus.PLAYER_STATE_IDLE && status.getIdleReason() == MediaStatus.IDLE_REASON_FINISHED) {
+                        idleReason = "FINISHED";
+                    }
                 }
                 obj.put("activeTrackId", activeTrack);
+                obj.put("idleReason", idleReason);
+                obj.put("hasNext", lastHasNext);
             } else {
                 obj.put("playerState", "IDLE");
                 obj.put("positionSec", 0);
@@ -548,6 +574,8 @@ public final class CastController {
                 obj.put("streamUrl", "");
                 obj.put("tracks", new JSONArray());
                 obj.put("activeTrackId", -1);
+                obj.put("idleReason", "");
+                obj.put("hasNext", false);
             }
         } catch (Exception ignored) {
         }

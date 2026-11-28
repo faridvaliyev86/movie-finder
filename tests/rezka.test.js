@@ -162,3 +162,70 @@ test('ImdbEngine.formatMoney formats budget and box office cleanly', () => {
   assert.equal(imdb.formatMoney(2923706026), '$2.92B');
   assert.equal(imdb.formatMoney(0), '');
 });
+
+test('ImdbEngine OpenSubtitles URL builder and parser prioritize key languages', () => {
+  assert.equal(
+    imdb.buildOpenSubtitlesUrl('movie', 'tt0111161'),
+    'https://opensubtitles-v3.strem.io/subtitles/movie/tt0111161.json'
+  );
+  assert.equal(
+    imdb.buildOpenSubtitlesUrl('series', 'tt0903747', '2', '5'),
+    'https://opensubtitles-v3.strem.io/subtitles/series/tt0903747:2:5.json'
+  );
+  const subs = imdb.parseOpenSubtitlesResponse({
+    subtitles: [
+      { lang: 'spa', url: 'https://subs5.strem.io/es1' },
+      { lang: 'eng', url: 'https://subs5.strem.io/en1' },
+      { lang: 'rus', url: 'https://subs5.strem.io/ru1' },
+      { lang: 'tur', url: 'https://subs5.strem.io/tr1' },
+      { lang: 'aze', url: 'https://subs5.strem.io/az1' }
+    ]
+  });
+  assert.equal(subs.length, 5);
+  assert.equal(subs[0].label, 'English (Online #1)');
+  assert.equal(subs[1].label, 'Русский (Online #1)');
+  assert.equal(subs[2].label, 'Türkçe (Online #1)');
+  assert.equal(subs[3].label, 'Azərbaycanca (Online #1)');
+  assert.equal(subs[4].label, 'Español (Online #1)');
+});
+
+test('ImdbEngine extracts person nmId and parses Wikidata filmography with HD posters', () => {
+  const nm = imdb.extractPersonNmId({
+    d: [
+      { id: 'tt0816692', l: 'Interstellar' },
+      { id: 'nm0634240', l: 'Christopher Nolan' }
+    ]
+  }, 'Christopher Nolan');
+  assert.equal(nm, 'nm0634240');
+  assert.ok(imdb.buildWikidataFilmographyUrl(nm).includes('nm0634240'));
+
+  const films = imdb.parseWikidataFilmography({
+    results: {
+      bindings: [
+        { imdb: { value: 'tt15398776' }, title: { value: 'Oppenheimer' }, yr: { value: '2023' }, pop: { value: '120' }, isTv: { value: '0' } },
+        { imdb: { value: 'tt0903747' }, title: { value: 'Breaking Bad' }, yr: { value: '2008' }, pop: { value: '110' }, isTv: { value: '1' } }
+      ]
+    }
+  });
+  assert.equal(films.length, 2);
+  assert.equal(films[0].posterUrl, 'https://images.metahub.space/poster/medium/tt15398776/img');
+  assert.equal(films[0].type, 'movie');
+  assert.equal(films[1].type, 'series');
+});
+
+test('ImdbEngine.normalizeYtsMovie captures ytsId, trailerId, and suggestions URL', () => {
+  const m = imdb.normalizeYtsMovie({
+    id: 3709,
+    imdb_code: 'tt0111161',
+    title: 'The Shawshank Redemption',
+    year: 1994,
+    rating: 9.3,
+    yt_trailer_code: 'PLl99DlL6b4'
+  });
+  assert.equal(m.ytsId, 3709);
+  assert.equal(m.trailerId, 'PLl99DlL6b4');
+  assert.equal(
+    imdb.buildYtsSuggestionsUrl(m.ytsId),
+    'https://movies-api.accel.li/api/v2/movie_suggestions.json?movie_id=3709'
+  );
+});

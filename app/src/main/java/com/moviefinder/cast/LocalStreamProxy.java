@@ -40,6 +40,9 @@ public final class LocalStreamProxy {
     private static final String TAG = "LocalStreamProxy";
     private static final Pattern HLS_URI_ATTR = Pattern.compile("URI=\"([^\"]+)\"");
     private static final Pattern SRT_TIME = Pattern.compile("(\\d{2}:\\d{2}:\\d{2}),(\\d{3})");
+    private static final Pattern VTT_CUE_TIME = Pattern.compile(
+        "(?:(\\d+):)?(\\d{2}):(\\d{2})\\.(\\d{3})(\\s*-->\\s*)(?:(\\d+):)?(\\d{2}):(\\d{2})\\.(\\d{3})"
+    );
     private static final int CONNECT_TIMEOUT_MS = 15_000;
     private static final int READ_TIMEOUT_MS = 30_000;
 
@@ -50,8 +53,13 @@ public final class LocalStreamProxy {
         public final String userAgent;
         public final String cookie;
         public final String contentType;
+        public final int subtitleOffsetMs;
 
         public StreamConfig(String targetUrl, String referer, String userAgent, String cookie, String contentType) {
+            this(targetUrl, referer, userAgent, cookie, contentType, 0);
+        }
+
+        public StreamConfig(String targetUrl, String referer, String userAgent, String cookie, String contentType, int subtitleOffsetMs) {
             this.targetUrl = targetUrl;
             this.referer = referer == null ? "" : referer;
             this.origin = extractOrigin(this.referer);
@@ -60,6 +68,7 @@ public final class LocalStreamProxy {
                 : userAgent;
             this.cookie = cookie == null ? "" : cookie;
             this.contentType = contentType == null ? "" : contentType;
+            this.subtitleOffsetMs = subtitleOffsetMs;
         }
     }
 
@@ -244,10 +253,13 @@ public final class LocalStreamProxy {
             }
 
             boolean isHls = isHlsPlaylist(targetUrl, contentType);
-            boolean isSrt = targetUrl.toLowerCase(Locale.ROOT).contains(".srt");
-            boolean isVtt = targetUrl.toLowerCase(Locale.ROOT).contains(".vtt") || contentType.contains("vtt");
+            boolean isSub = cfg.contentType.toLowerCase(Locale.ROOT).contains("vtt")
+                || targetUrl.toLowerCase(Locale.ROOT).contains(".srt")
+                || targetUrl.toLowerCase(Locale.ROOT).contains(".vtt")
+                || contentType.toLowerCase(Locale.ROOT).contains("vtt")
+                || contentType.toLowerCase(Locale.ROOT).contains("subrip");
 
-            if ("GET".equals(method) && code >= 200 && code < 300 && (isHls || isSrt)) {
+            if ("GET".equals(method) && code >= 200 && code < 300 && (isHls || isSub)) {
                 byte[] bodyBytes = readAllBytes(conn.getInputStream(), 8 * 1024 * 1024);
                 String text = new String(bodyBytes, StandardCharsets.UTF_8);
                 String rewritten;
@@ -257,6 +269,9 @@ public final class LocalStreamProxy {
                     outMime = "application/vnd.apple.mpegurl";
                 } else {
                     rewritten = convertSrtToVtt(text);
+                    if (cfg.subtitleOffsetMs != 0) {
+                        rewritten = shiftVttTimestamps(rewritten, cfg.subtitleOffsetMs);
+                    }
                     outMime = "text/vtt; charset=utf-8";
                 }
                 byte[] outBytes = rewritten.getBytes(StandardCharsets.UTF_8);
@@ -273,7 +288,7 @@ public final class LocalStreamProxy {
                 return;
             }
 
-            if (isVtt) {
+            if (isSub) {
                 contentType = "text/vtt; charset=utf-8";
             }
 
@@ -395,6 +410,34 @@ public final class LocalStreamProxy {
             return clean;
         }
         return "WEBVTT\n\n" + SRT_TIME.matcher(clean).replaceAll("$1.$2");
+    }
+
+    static String shiftVttTimestamps(String vtt, int offsetMs) {
+        if (offsetMs == 0 || vtt == null) return vtt;
+        Matcher m = VTT_CUE_TIME.matcher(vtt);
+        StringBuffer sb = new StringBuffer();
+        while (m.find()) {
+            long start = Math.max(0L, parseVttMs(m.group(1), m.group(2), m.group(3), m.group(4)) + offsetMs);
+            long end = Math.max(start + 100L, parseVttMs(m.group(6), m.group(7), m.group(8), m.group(9)) + offsetMs);
+            String repl = formatVttMs(start) + m.group(5) + formatVttMs(end);
+            m.appendReplacement(sb, Matcher.quoteReplacement(repl));
+        }
+        m.appendTail(sb);
+        return sb.toString();
+    }
+
+    private static long parseVttMs(String h, String m, String s, String ms) {
+        long hrs = (h == null || h.isEmpty()) ? 0L : Long.parseLong(h);
+        return ((hrs * 3600L) + (Long.parseLong(m) * 60L) + Long.parseLong(s)) * 1000L + Long.parseLong(ms);
+    }
+
+    private static String formatVttMs(long totalMs) {
+        long ms = totalMs % 1000L;
+        long totalSec = totalMs / 1000L;
+        long s = totalSec % 60L;
+        long m = (totalSec / 60L) % 60L;
+        long h = totalSec / 3600L;
+        return String.format(Locale.US, "%02d:%02d:%02d.%03d", h, m, s, ms);
     }
 
     private static String resolveUrl(String baseUrl, String rel) {

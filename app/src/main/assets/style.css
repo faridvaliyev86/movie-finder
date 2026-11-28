@@ -204,6 +204,11 @@ button:active { transform: scale(0.97); }
   white-space: nowrap;
 }
 .chip-accent { border-color: rgba(242, 193, 90, 0.35); color: var(--accent); }
+.chip-watchlist { border-color: rgba(255, 107, 125, 0.42); color: #ff8a99; }
+.chip-watchlist[aria-pressed="true"] {
+  background: linear-gradient(135deg, #ff7d8e, #e04d63);
+  color: #fff;
+}
 .clear-chip { background: transparent; border-style: dashed; color: var(--muted); }
 .chip[aria-pressed="true"] {
   background: linear-gradient(135deg, #f8d47c, #dfa339);
@@ -461,8 +466,29 @@ button:active { transform: scale(0.97); }
   pointer-events: none;
 }
 .poster-badges {
-  position: absolute; top: 8px; left: 8px; right: 8px;
-  display: flex; justify-content: space-between; gap: 4px;
+  position: absolute; top: 8px; left: 8px; right: 44px;
+  display: flex; flex-wrap: wrap; align-items: center; gap: 4px;
+}
+.poster-save-btn {
+  position: absolute; top: 7px; right: 7px; z-index: 2;
+  width: 30px; height: 30px; border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(6, 9, 17, 0.72);
+  backdrop-filter: blur(6px);
+  color: #d7e2ee;
+  font-size: 13px; line-height: 1;
+  display: grid; place-items: center; padding: 0;
+}
+.poster-save-btn.saved {
+  background: rgba(255, 107, 125, 0.9);
+  border-color: transparent;
+  color: #fff;
+}
+.watched-tag {
+  padding: 3px 6px; border-radius: 6px;
+  background: rgba(74, 222, 128, 0.9);
+  color: #082315;
+  font-size: 10px; font-weight: 900;
 }
 .kind-tag {
   padding: 3px 7px; border-radius: 6px;
@@ -583,6 +609,132 @@ button:active { transform: scale(0.97); }
   font-size: 11px;
   font-weight: 800;
 }
+.detail-sec-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.sec-action-btn {
+  flex: 1 1 92px;
+  border: 1px solid var(--border-strong);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text);
+  border-radius: 10px;
+  padding: 9px 10px;
+  font-size: 12px;
+  font-weight: 700;
+  text-align: center;
+  white-space: nowrap;
+}
+.sec-action-btn.active {
+  border-color: rgba(242, 193, 90, 0.55);
+  background: rgba(242, 193, 90, 0.15);
+  color: var(--accent);
+}
+.sec-action-btn.saved {
+  border-color: rgba(255, 107, 125, 0.55);
+  background: rgba(255, 107, 125, 0.16);
+  color: #ff99a7;
+}
+.person-chip-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 2px;
+}
+.person-chip {
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.05);
+  color: #e6eef8;
+  border-radius: 8px;
+  padding: 4px 8px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.person-chip:active {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.similar-section {
+  display: grid;
+  gap: 10px;
+  margin-top: 4px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+.similar-heading {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: -.01em;
+  color: var(--text);
+}
+.similar-carousel {
+  display: flex;
+  gap: 10px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding-bottom: 4px;
+}
+.similar-carousel::-webkit-scrollbar { display: none; }
+.similar-card {
+  flex: 0 0 108px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  cursor: pointer;
+}
+.similar-poster {
+  width: 108px;
+  height: 158px;
+  border-radius: 10px;
+  object-fit: cover;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  display: block;
+}
+.similar-title {
+  margin: 0;
+  font-size: 11.5px;
+  font-weight: 700;
+  line-height: 1.25;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+.similar-meta {
+  margin: 0;
+  font-size: 10.5px;
+  color: var(--muted);
+}
+.remote-next-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+  padding: 10px 12px;
+  border-radius: 13px;
+  background: rgba(242, 193, 90, 0.14);
+  border: 1px solid rgba(242, 193, 90, 0.42);
+  color: #fae09e;
+  font-size: 12.5px;
+  font-weight: 700;
+}
+.remote-next-btns { display: flex; gap: 6px; flex: 0 0 auto; }
+.banner-play-btn {
+  border: 0;
+  background: var(--accent);
+  color: var(--accent-dark);
+  border-radius: 8px;
+  padding: 6px 11px;
+  font-size: 11.5px;
+  font-weight: 800;
+}
+
 .detail-desc {
   margin: 0; color: #c1cedd; font-size: 13px; line-height: 1.55;
   display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden;

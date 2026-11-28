@@ -5,8 +5,10 @@
     root.ImdbEngine = factory();
   }
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
-  const YTS_API = 'https://yts.lt/api/v2/list_movies.json';
+  const YTS_API = 'https://movies-api.accel.li/api/v2/list_movies.json';
+  const YTS_SUGGESTIONS_API = 'https://movies-api.accel.li/api/v2/movie_suggestions.json';
   const CINEMETA_BASE = 'https://v3-cinemeta.strem.io/catalog';
+  const OPENSUBS_BASE = 'https://opensubtitles-v3.strem.io/subtitles';
 
   const TYPES = [
     { value: 'movie', label: 'Movies' },
@@ -230,6 +232,8 @@
     const year = Number(m.year) || 0;
     return {
       imdbId: imdbId,
+      ytsId: Number(m.id) || 0,
+      trailerId: m.yt_trailer_code ? String(m.yt_trailer_code).trim() : '',
       title: m.title_english || m.title || '',
       year: year,
       yearText: year ? String(year) : '',
@@ -417,6 +421,134 @@
     return 'https://query.wikidata.org/sparql?format=json&query=' + encodeURIComponent(sparql);
   }
 
+  function buildYtsSuggestionsUrl(ytsId) {
+    const id = Number(ytsId);
+    if (!id || id <= 0) return '';
+    return YTS_SUGGESTIONS_API + '?movie_id=' + id;
+  }
+
+  function buildYtsLookupByImdbUrl(imdbId) {
+    if (!imdbId || !/^tt\d+$/i.test(imdbId)) return '';
+    return YTS_API + '?query_term=' + encodeURIComponent(imdbId) + '&limit=1';
+  }
+
+  function buildOpenSubtitlesUrl(type, imdbId, season, episode) {
+    if (!imdbId || !/^tt\d+$/i.test(imdbId)) return '';
+    if (type === 'series' && season && episode) {
+      return OPENSUBS_BASE + '/series/' + imdbId + ':' + encodeURIComponent(String(season)) + ':' + encodeURIComponent(String(episode)) + '.json';
+    }
+    return OPENSUBS_BASE + '/movie/' + imdbId + '.json';
+  }
+
+  const SUB_LANG_NAMES = {
+    eng: 'English', en: 'English',
+    rus: 'Русский', ru: 'Русский',
+    tur: 'Türkçe', tr: 'Türkçe',
+    aze: 'Azərbaycanca', az: 'Azərbaycanca',
+    spa: 'Español', es: 'Español',
+    fre: 'Français', fra: 'Français', fr: 'Français',
+    ger: 'Deutsch', deu: 'Deutsch', de: 'Deutsch',
+    ita: 'Italiano', it: 'Italiano',
+    por: 'Português', pob: 'Português (BR)', pt: 'Português',
+    ara: 'العربية', ar: 'العربية',
+    ukr: 'Українська', uk: 'Українська',
+    jpn: '日本語', kor: '한국어', zho: '中文', chi: '中文'
+  };
+
+  const SUB_LANG_PRIORITY = { eng: 1, en: 1, rus: 2, ru: 2, tur: 3, tr: 3, aze: 4, az: 4 };
+
+  function parseOpenSubtitlesResponse(json) {
+    if (!json || !Array.isArray(json.subtitles)) return [];
+    const grouped = new Map();
+    for (const s of json.subtitles) {
+      if (!s || !s.url) continue;
+      const code = String(s.lang || 'eng').toLowerCase();
+      const list = grouped.get(code) || [];
+      if (list.length >= 4) continue;
+      list.push(s);
+      grouped.set(code, list);
+    }
+    const entries = Array.from(grouped.entries()).sort((a, b) => {
+      const pa = SUB_LANG_PRIORITY[a[0]] || 50;
+      const pb = SUB_LANG_PRIORITY[b[0]] || 50;
+      if (pa !== pb) return pa - pb;
+      return a[0].localeCompare(b[0]);
+    });
+    const out = [];
+    for (const [code, list] of entries) {
+      const nice = SUB_LANG_NAMES[code] || code.toUpperCase();
+      for (let i = 0; i < list.length; i++) {
+        out.push({
+          label: nice + ' (Online #' + (i + 1) + ')',
+          url: String(list[i].url),
+          lang: code.slice(0, 2),
+          online: true
+        });
+      }
+    }
+    return out;
+  }
+
+  function buildImdbPersonSuggestUrl(name) {
+    const clean = String(name || '').trim();
+    if (!clean) return '';
+    return 'https://v3.sg.media-imdb.com/suggestion/x/' + encodeURIComponent(clean) + '.json';
+  }
+
+  function extractPersonNmId(suggestJson, name) {
+    if (!suggestJson || !Array.isArray(suggestJson.d)) return '';
+    const lower = String(name || '').trim().toLowerCase();
+    const exact = suggestJson.d.find(x => x && /^nm\d+$/i.test(String(x.id || '')) && String(x.l || '').toLowerCase() === lower);
+    if (exact) return exact.id;
+    const any = suggestJson.d.find(x => x && /^nm\d+$/i.test(String(x.id || '')));
+    return any ? any.id : '';
+  }
+
+  function buildWikidataFilmographyUrl(nmId) {
+    if (!nmId || !/^nm\d+$/i.test(nmId)) return '';
+    const sparql = 'SELECT ?imdb ?title (YEAR(MIN(?d)) AS ?yr) (SAMPLE(?sl) AS ?pop) (MAX(?tv) AS ?isTv) WHERE { '
+      + '?p wdt:P345 "' + nmId + '" . '
+      + '?item wdt:P57|wdt:P161|wdt:P58 ?p . '
+      + '?item wdt:P345 ?imdb . FILTER(STRSTARTS(?imdb,"tt")) . '
+      + '?item rdfs:label ?title . FILTER(LANG(?title)="en") . '
+      + 'OPTIONAL { ?item wdt:P577 ?d } . '
+      + 'OPTIONAL { ?item wikibase:sitelinks ?sl } . '
+      + 'BIND(IF(EXISTS { ?item wdt:P31 wd:Q5398426 }, 1, 0) AS ?tv) '
+      + '} GROUP BY ?imdb ?title ORDER BY DESC(?pop) DESC(?yr) LIMIT 30';
+    return 'https://query.wikidata.org/sparql?format=json&query=' + encodeURIComponent(sparql);
+  }
+
+  function parseWikidataFilmography(json) {
+    if (!json || !json.results || !Array.isArray(json.results.bindings)) return [];
+    const seen = new Set();
+    const out = [];
+    for (const row of json.results.bindings) {
+      const imdbId = row.imdb && row.imdb.value ? String(row.imdb.value) : '';
+      const title = row.title && row.title.value ? String(row.title.value) : '';
+      if (!imdbId || !title || seen.has(imdbId)) continue;
+      seen.add(imdbId);
+      const yr = row.yr && row.yr.value ? Number(row.yr.value) : 0;
+      const isTv = row.isTv && String(row.isTv.value) === '1';
+      out.push({
+        imdbId: imdbId,
+        title: title,
+        year: yr,
+        yearText: yr > 0 ? String(yr) : '',
+        rating: 0,
+        ratingText: '',
+        genres: [],
+        type: isTv ? 'series' : 'movie',
+        kind: isTv ? 'Series' : 'Movie',
+        posterUrl: hdPosterUrl(imdbId, ''),
+        fallbackPoster: '',
+        backdropUrl: hdBackdropUrl(imdbId, ''),
+        description: '',
+        popularity: row.pop && row.pop.value ? Number(row.pop.value) : 0
+      });
+    }
+    return out;
+  }
+
   return {
     TYPES,
     SORTS,
@@ -435,6 +567,14 @@
     pickBestRezkaMatch,
     formatMoney,
     buildMetaUrl,
-    buildWikidataFinanceUrl
+    buildWikidataFinanceUrl,
+    buildYtsSuggestionsUrl,
+    buildYtsLookupByImdbUrl,
+    buildOpenSubtitlesUrl,
+    parseOpenSubtitlesResponse,
+    buildImdbPersonSuggestUrl,
+    extractPersonNmId,
+    buildWikidataFilmographyUrl,
+    parseWikidataFilmography
   };
 });

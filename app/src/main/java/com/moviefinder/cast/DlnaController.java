@@ -74,6 +74,8 @@ public final class DlnaController {
     private volatile String lastSubtitle = "";
     private volatile String lastPosterUrl = "";
     private volatile String lastStreamUrl = "";
+    private volatile boolean lastHasNext = false;
+    private volatile String lastIdleReason = "";
 
     private final Runnable pollTask = new Runnable() {
         @Override
@@ -227,8 +229,10 @@ public final class DlnaController {
                         if (sub != null && !sub.optString("url", "").isEmpty()) {
                             String rawSub = sub.optString("url");
                             if (req.useProxy) {
+                                boolean externalSub = rawSub.contains("strem.io");
                                 LocalStreamProxy.StreamConfig subCfg = new LocalStreamProxy.StreamConfig(
-                                    rawSub, req.referer, req.userAgent, req.cookie, "text/vtt"
+                                    rawSub, externalSub ? "" : req.referer, req.userAgent,
+                                    externalSub ? "" : req.cookie, "text/vtt", req.subtitleOffsetMs
                                 );
                                 subtitleUrl = LocalStreamProxy.getInstance().registerStream(subCfg, ".vtt");
                             } else {
@@ -242,6 +246,8 @@ public final class DlnaController {
                 lastSubtitle = req.subtitle == null ? "" : req.subtitle;
                 lastPosterUrl = req.posterUrl == null ? "" : req.posterUrl;
                 lastStreamUrl = req.url;
+                lastHasNext = req.hasNext;
+                lastIdleReason = "";
                 playerState = "LOADING";
                 emitState();
 
@@ -379,6 +385,8 @@ public final class DlnaController {
             obj.put("streamUrl", hasMedia ? lastStreamUrl : "");
             obj.put("tracks", new JSONArray());
             obj.put("activeTrackId", -1);
+            obj.put("idleReason", lastIdleReason);
+            obj.put("hasNext", lastHasNext);
         } catch (Exception ignored) {}
         return obj;
     }
@@ -387,12 +395,22 @@ public final class DlnaController {
         DlnaDevice dev = activeDevice;
         if (dev == null) return;
         try {
+            String prevState = playerState;
             String tResp = soapCall(dev.avTransportControlUrl, AV_TRANSPORT_TYPE, "GetTransportInfo", "<InstanceID>0</InstanceID>");
             String st = extractXmlTag(tResp, "CurrentTransportState");
-            if ("PLAYING".equalsIgnoreCase(st)) playerState = "PLAYING";
-            else if ("PAUSED_PLAYBACK".equalsIgnoreCase(st)) playerState = "PAUSED";
-            else if ("TRANSITIONING".equalsIgnoreCase(st)) playerState = "BUFFERING";
-            else if ("STOPPED".equalsIgnoreCase(st) || "NO_MEDIA_PRESENT".equalsIgnoreCase(st)) playerState = "IDLE";
+            if ("PLAYING".equalsIgnoreCase(st)) {
+                playerState = "PLAYING";
+                lastIdleReason = "";
+            } else if ("PAUSED_PLAYBACK".equalsIgnoreCase(st)) {
+                playerState = "PAUSED";
+            } else if ("TRANSITIONING".equalsIgnoreCase(st)) {
+                playerState = "BUFFERING";
+            } else if ("STOPPED".equalsIgnoreCase(st) || "NO_MEDIA_PRESENT".equalsIgnoreCase(st)) {
+                if ("PLAYING".equals(prevState) && durationSec > 60 && positionSec >= durationSec - 15) {
+                    lastIdleReason = "FINISHED";
+                }
+                playerState = "IDLE";
+            }
 
             if (!"IDLE".equals(playerState)) {
                 String pResp = soapCall(dev.avTransportControlUrl, AV_TRANSPORT_TYPE, "GetPositionInfo", "<InstanceID>0</InstanceID>");

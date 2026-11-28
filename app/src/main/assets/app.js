@@ -6,6 +6,8 @@
   const SETTINGS_KEY = 'mf_settings_v1';
   const HISTORY_KEY = 'mf_search_history_v1';
   const CONTINUE_KEY = 'mf_continue_v1';
+  const WATCHLIST_KEY = 'mf_watchlist_v1';
+  const WATCHED_KEY = 'mf_watched_v1';
 
   const pendingRequests = new Map();
   let reqSeq = 1;
@@ -14,6 +16,9 @@
   let isSlidingVol = false;
   let activeTab = 'find';
   let lastSavedPosTick = 0;
+  let tvAutoNextTimer = null;
+  let tvAutoNextSec = 0;
+  let lastTvAutoNextKey = '';
 
   let lastCastState = {
     connected: false,
@@ -54,6 +59,7 @@
     searchButton: document.getElementById('searchButton'),
     history: document.getElementById('history'),
     imdbPresets: document.getElementById('imdbPresets'),
+    watchlistPresetBtn: document.getElementById('watchlistPresetBtn'),
     filterTypeBtn: document.getElementById('filterTypeBtn'),
     filterRatingBtn: document.getElementById('filterRatingBtn'),
     filterGenreBtn: document.getElementById('filterGenreBtn'),
@@ -77,6 +83,9 @@
     detailTitle: document.getElementById('detailTitle'),
     detailOrigTitle: document.getElementById('detailOrigTitle'),
     detailMeta: document.getElementById('detailMeta'),
+    detailWatchlistBtn: document.getElementById('detailWatchlistBtn'),
+    detailTrailerBtn: document.getElementById('detailTrailerBtn'),
+    detailWatchedBtn: document.getElementById('detailWatchedBtn'),
     detailDesc: document.getElementById('detailDesc'),
     detailAwards: document.getElementById('detailAwards'),
     detailFacts: document.getElementById('detailFacts'),
@@ -92,8 +101,14 @@
     subPickerVal: document.getElementById('subPickerVal'),
     qualityChips: document.getElementById('qualityChips'),
     detailPlayBtn: document.getElementById('detailPlayBtn'),
+    similarSection: document.getElementById('similarSection'),
+    similarList: document.getElementById('similarList'),
 
     // Remote
+    remoteNextBanner: document.getElementById('remoteNextBanner'),
+    remoteNextText: document.getElementById('remoteNextText'),
+    remoteNextPlayBtn: document.getElementById('remoteNextPlayBtn'),
+    remoteNextCancelBtn: document.getElementById('remoteNextCancelBtn'),
     remoteEmptyState: document.getElementById('remoteEmptyState'),
     remoteEmptyTitle: document.getElementById('remoteEmptyTitle'),
     remoteEmptySub: document.getElementById('remoteEmptySub'),
@@ -141,6 +156,7 @@
     sheetList: document.getElementById('sheetList'),
     settingsDialog: document.getElementById('settingsDialog'),
     mirrorInput: document.getElementById('mirrorInput'),
+    autoNextCheck: document.getElementById('autoNextCheck'),
     useProxyCheck: document.getElementById('useProxyCheck'),
     customSiteInput: document.getElementById('customSiteInput'),
     openCustomSiteBtn: document.getElementById('openCustomSiteBtn'),
@@ -153,10 +169,11 @@
       const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}');
       return {
         mirror: catalog.normalizeMirror(saved.mirror || catalog.DEFAULT_MIRROR),
-        useProxy: saved.useProxy !== false
+        useProxy: saved.useProxy !== false,
+        autoNext: saved.autoNext !== false
       };
     } catch (_) {
-      return { mirror: catalog.DEFAULT_MIRROR, useProxy: true };
+      return { mirror: catalog.DEFAULT_MIRROR, useProxy: true, autoNext: true };
     }
   }
 
@@ -165,10 +182,110 @@
   function saveSettings(next) {
     settings = {
       mirror: catalog.normalizeMirror(next.mirror),
-      useProxy: next.useProxy !== false
+      useProxy: next.useProxy !== false,
+      autoNext: next.autoNext !== false
     };
     localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
     if (native && native.setUseProxy) native.setUseProxy(settings.useProxy);
+  }
+
+  // ---- WATCHLIST & WATCHED TRACKING ----
+
+  function getTitleKey(item) {
+    if (!item) return '';
+    if (item.imdbId && /^tt\d+$/i.test(item.imdbId)) return item.imdbId.toLowerCase();
+    if (item.url) return item.url;
+    return (String(item.title || '').toLowerCase() + ':' + (item.year || '')).trim();
+  }
+
+  function getEpisodeWatchedKey(movie, season, episode) {
+    const base = getTitleKey(movie);
+    if (!base) return '';
+    if (movie && movie.isSeries && season && episode) {
+      return base + '#S' + season + 'E' + episode;
+    }
+    return base;
+  }
+
+  function loadWatchlist() {
+    try { return JSON.parse(localStorage.getItem(WATCHLIST_KEY) || '[]'); }
+    catch (_) { return []; }
+  }
+
+  function saveWatchlist(list) {
+    localStorage.setItem(WATCHLIST_KEY, JSON.stringify(list.slice(0, 120)));
+    updateWatchlistChipLabel();
+  }
+
+  function isInWatchlist(item) {
+    const k = getTitleKey(item);
+    if (!k) return false;
+    return loadWatchlist().some(x => x.key === k || (item.imdbId && x.imdbId === item.imdbId));
+  }
+
+  function toggleWatchlist(item) {
+    const k = getTitleKey(item);
+    if (!k) return false;
+    const list = loadWatchlist();
+    const idx = list.findIndex(x => x.key === k || (item.imdbId && x.imdbId === item.imdbId));
+    if (idx >= 0) {
+      list.splice(idx, 1);
+      saveWatchlist(list);
+      showToast('Removed from My List');
+      return false;
+    }
+    list.unshift({
+      key: k,
+      imdbId: item.imdbId || '',
+      url: item.url || '',
+      title: item.title || 'Movie',
+      year: item.year || 0,
+      yearText: item.yearText || (item.year ? String(item.year) : ''),
+      rating: item.rating || 0,
+      ratingText: item.ratingText || (item.rating > 0 ? Number(item.rating).toFixed(1) : ''),
+      genres: Array.isArray(item.genres) ? item.genres : [],
+      type: item.type || (item.isSeries ? 'series' : 'movie'),
+      kind: (item.type === 'series' || item.isSeries || item.kind === 'Series') ? 'Series' : 'Movie',
+      posterUrl: item.posterUrl || '',
+      fallbackPoster: item.fallbackPoster || '',
+      backdropUrl: item.backdropUrl || item.posterUrl || '',
+      description: item.description || '',
+      meta: item.meta || '',
+      savedAt: Date.now()
+    });
+    saveWatchlist(list);
+    showToast('Saved to My List');
+    return true;
+  }
+
+  function updateWatchlistChipLabel() {
+    if (!els.watchlistPresetBtn) return;
+    const count = loadWatchlist().length;
+    els.watchlistPresetBtn.textContent = count > 0 ? ('♥ My List (' + count + ')') : '♥ My List';
+  }
+
+  function loadWatchedMap() {
+    try { return JSON.parse(localStorage.getItem(WATCHED_KEY) || '{}'); }
+    catch (_) { return {}; }
+  }
+
+  function isKeyWatched(key) {
+    if (!key) return false;
+    return Boolean(loadWatchedMap()[key]);
+  }
+
+  function setKeyWatched(key, watched) {
+    if (!key) return;
+    const map = loadWatchedMap();
+    if (watched) map[key] = Date.now();
+    else delete map[key];
+    localStorage.setItem(WATCHED_KEY, JSON.stringify(map));
+  }
+
+  function formatSubOffset(ms) {
+    if (!ms) return '0.0s';
+    const sec = ms / 1000;
+    return (sec > 0 ? '+' : '') + sec.toFixed(1) + 's';
   }
 
   function createSvgPathIcon(pathD, size) {
@@ -257,6 +374,42 @@
     else p.reject(new Error(payload || 'Request failed'));
   };
 
+  function cancelTvAutoNext() {
+    clearInterval(tvAutoNextTimer);
+    tvAutoNextTimer = null;
+    tvAutoNextSec = 0;
+    if (els.remoteNextBanner) els.remoteNextBanner.hidden = true;
+  }
+
+  function hasNextEpisode() {
+    if (!currentMovie || !currentMovie.isSeries) return false;
+    const eps = getEpisodesForSeason(currentMovie.selectedSeason);
+    const curIdx = eps.findIndex(e => String(e.episode) === String(currentMovie.selectedEpisode));
+    return curIdx >= 0 && curIdx + 1 < eps.length;
+  }
+
+  function startTvAutoNextCountdown(epKey) {
+    if (tvAutoNextTimer || lastTvAutoNextKey === epKey) return;
+    lastTvAutoNextKey = epKey;
+    tvAutoNextSec = 8;
+    els.remoteNextText.textContent = 'Next episode in ' + tvAutoNextSec + 's';
+    els.remoteNextBanner.hidden = false;
+    tvAutoNextTimer = setInterval(() => {
+      tvAutoNextSec -= 1;
+      if (tvAutoNextSec <= 0) {
+        cancelTvAutoNext();
+        stepEpisode(1, 'tv');
+      } else {
+        els.remoteNextText.textContent = 'Next episode in ' + tvAutoNextSec + 's';
+      }
+    }, 1000);
+  }
+
+  window.__remoteNextEpisode = () => {
+    cancelTvAutoNext();
+    if (currentMovie && currentMovie.isSeries) stepEpisode(1, 'tv');
+  };
+
   window.__onCastState = (state) => {
     if (!state || typeof state !== 'object') return;
     lastCastState = state;
@@ -268,6 +421,20 @@
         const mKey = getCurrentMediaKey() || state.streamUrl;
         if (native && native.saveProgress) native.saveProgress(mKey, state.positionSec, state.durationSec);
         updateContinuePosition(state.streamUrl, mKey, state.positionSec, state.durationSec);
+      }
+      if (state.durationSec > 60 && state.positionSec >= state.durationSec * 0.90 && currentMovie) {
+        setKeyWatched(getEpisodeWatchedKey(currentMovie, currentMovie.selectedSeason, currentMovie.selectedEpisode), true);
+      }
+    }
+    if (state.connected && state.playerState === 'PLAYING') {
+      cancelTvAutoNext();
+    }
+    if (state.connected && state.idleReason === 'FINISHED' && currentMovie) {
+      const epKey = getEpisodeWatchedKey(currentMovie, currentMovie.selectedSeason, currentMovie.selectedEpisode);
+      setKeyWatched(epKey, true);
+      renderMovieHeader();
+      if (settings.autoNext && currentMovie.isSeries && hasNextEpisode()) {
+        startTvAutoNextCountdown(epKey);
       }
     }
   };
@@ -295,15 +462,33 @@
     return false;
   };
 
-  // Called when PhonePlayerActivity triggers Cast to TV or Prev/Next episode
+  // Called when PhonePlayerActivity triggers Cast to TV, Prev/Next episode, or returns state
   window.__phonePlayerAction = (action, payloadJson) => {
     try {
       const payload = JSON.parse(payloadJson || '{}');
       if (payload.positionSec > 3 && payload.mediaKey) {
         updateContinuePosition('', payload.mediaKey, payload.positionSec, payload.durationSec || 0);
       }
-      if (currentMovie && typeof payload.subtitleIndex === 'number' && payload.subtitleIndex >= -1) {
-        currentMovie.selectedSubtitleIndex = payload.subtitleIndex;
+      if (payload.completed && currentMovie) {
+        setKeyWatched(getEpisodeWatchedKey(currentMovie, currentMovie.selectedSeason, currentMovie.selectedEpisode), true);
+        renderMovieHeader();
+        if (displayedItems.length > 0 && activeTab === 'find') renderMovieCards(displayedItems);
+      }
+      if (currentMovie) {
+        if (payload.addedSubJson) {
+          try {
+            const added = JSON.parse(payload.addedSubJson);
+            if (added && added.url && !currentMovie.subtitles.some(s => s.url === added.url)) {
+              currentMovie.subtitles.push(added);
+            }
+          } catch (_) {}
+        }
+        if (typeof payload.subtitleIndex === 'number' && payload.subtitleIndex >= -1) {
+          currentMovie.selectedSubtitleIndex = payload.subtitleIndex;
+        }
+        if (typeof payload.subtitleOffsetMs === 'number') {
+          currentMovie.subtitleOffsetMs = payload.subtitleOffsetMs;
+        }
         renderMovieControls();
       }
       if (action === 'castFromPhone') {
@@ -598,15 +783,25 @@
     currentMovie = {
       id: item.id || '',
       imdbId: item.imdbId || '',
+      ytsId: item.ytsId || 0,
+      trailerId: item.trailerId || '',
       url: item.url || '',
       title: item.title || 'Loading...',
       origTitle: '',
+      year: item.year || 0,
+      yearText: item.yearText || (item.year ? String(item.year) : ''),
+      ratingNum: item.rating || 0,
+      ratingText: item.ratingText || '',
+      genres: Array.isArray(item.genres) ? item.genres.slice() : [],
       posterUrl: item.posterUrl || '',
       backdropUrl: item.backdropUrl || item.posterUrl || '',
       meta: item.meta || [item.yearText, Array.isArray(item.genres) ? item.genres.slice(0, 3).join(', ') : ''].filter(Boolean).join(' · '),
       rating: item.ratingText ? ('IMDb ★ ' + item.ratingText) : '',
       description: item.description || '',
       awards: '',
+      directors: [],
+      writers: [],
+      castList: [],
       director: '',
       writer: '',
       cast: '',
@@ -624,9 +819,12 @@
       streams: [],
       selectedQualityIndex: 0,
       subtitles: [],
-      selectedSubtitleIndex: -1
+      selectedSubtitleIndex: -1,
+      subtitleOffsetMs: 0
     };
 
+    els.similarSection.hidden = true;
+    els.similarList.textContent = '';
     renderMovieHeader();
     els.detailDesc.classList.remove('expanded');
     els.detailControls.hidden = true;
@@ -636,9 +834,10 @@
     switchTab('movie');
     window.scrollTo(0, 0);
 
-    // Fetch rich IMDb metadata (director, writer, cast, awards, runtime, country) + Wikidata (budget, box office) in parallel
+    // Fetch rich IMDb metadata (director, writer, cast, awards, trailer, runtime, country) + Wikidata (budget, box office) + More Like This
     if (currentMovie.imdbId) {
       enrichMovieMetadata(currentMovie);
+      loadSimilarTitles(currentMovie);
     }
 
     // If opened from IMDb (no rezka.ag URL yet), resolve on rezka.ag automatically
@@ -717,7 +916,7 @@
     if (!imdbId) return;
     const type = movieRef.isSeries ? 'series' : 'movie';
 
-    // 1. Cinemeta full meta (director, writer, cast, awards, runtime, country, full plot)
+    // 1. Cinemeta full meta (director, writer, cast, awards, trailers, runtime, country, full plot)
     const metaUrl = imdb.buildMetaUrl(type, imdbId);
     if (metaUrl) {
       fetchJsonSafe(metaUrl).then((res) => {
@@ -725,12 +924,33 @@
         const m = res.meta;
         if (m.description) movieRef.description = m.description;
         if (m.awards) movieRef.awards = String(m.awards).trim();
-        if (Array.isArray(m.director) && m.director.length) movieRef.director = m.director.join(', ');
-        if (Array.isArray(m.writer) && m.writer.length) movieRef.writer = m.writer.slice(0, 3).join(', ');
-        if (Array.isArray(m.cast) && m.cast.length) movieRef.cast = m.cast.slice(0, 6).join(', ');
+        if (Array.isArray(m.director) && m.director.length) {
+          movieRef.directors = m.director.slice(0, 3);
+          movieRef.director = movieRef.directors.join(', ');
+        }
+        if (Array.isArray(m.writer) && m.writer.length) {
+          movieRef.writers = m.writer.slice(0, 3);
+          movieRef.writer = movieRef.writers.join(', ');
+        }
+        if (Array.isArray(m.cast) && m.cast.length) {
+          movieRef.castList = m.cast.slice(0, 6);
+          movieRef.cast = movieRef.castList.join(', ');
+        }
+        if (Array.isArray(m.trailers) && m.trailers.length && !movieRef.trailerId) {
+          const t = m.trailers.find(x => x && x.source);
+          if (t) movieRef.trailerId = String(t.source).trim();
+        }
+        if (Array.isArray(m.genres) && m.genres.length && movieRef.genres.length === 0) {
+          movieRef.genres = m.genres.slice();
+          loadSimilarTitles(movieRef);
+        }
         if (m.country) movieRef.country = String(m.country);
         if (m.runtime) movieRef.runtime = String(m.runtime);
-        if (m.imdbRating && !movieRef.rating) movieRef.rating = 'IMDb ★ ' + m.imdbRating;
+        if (m.imdbRating && !movieRef.rating) {
+          movieRef.rating = 'IMDb ★ ' + m.imdbRating;
+          movieRef.ratingText = String(m.imdbRating);
+          movieRef.ratingNum = parseFloat(m.imdbRating) || 0;
+        }
         if (m.background && !movieRef.backdropUrl) movieRef.backdropUrl = m.background;
         const metaParts = [m.releaseInfo || m.year, m.runtime, Array.isArray(m.genres) ? m.genres.slice(0, 3).join(', ') : ''].filter(Boolean);
         if (metaParts.length) movieRef.meta = metaParts.join(' · ');
@@ -748,6 +968,128 @@
         if (row.boxOffice && row.boxOffice.value) movieRef.revenue = imdb.formatMoney(row.boxOffice.value);
         renderMovieHeader();
       }).catch(() => {});
+    }
+  }
+
+  async function loadSimilarTitles(movieRef) {
+    if (!movieRef || movieRef._similarLoaded) return;
+    const similar = [];
+    const seen = new Set([movieRef.imdbId || '']);
+
+    // For movies: try YTS movie_suggestions first (look up ytsId by imdbId if needed)
+    if (!movieRef.isSeries && movieRef.imdbId) {
+      let ytsId = movieRef.ytsId;
+      if (!ytsId) {
+        const lookup = await fetchJsonSafe(imdb.buildYtsLookupByImdbUrl(movieRef.imdbId));
+        const first = lookup && lookup.data && Array.isArray(lookup.data.movies) ? lookup.data.movies[0] : null;
+        if (first) {
+          ytsId = Number(first.id) || 0;
+          movieRef.ytsId = ytsId;
+          if (!movieRef.trailerId && first.yt_trailer_code) {
+            movieRef.trailerId = String(first.yt_trailer_code).trim();
+            if (currentMovie === movieRef) renderMovieHeader();
+          }
+        }
+      }
+      if (ytsId) {
+        const sugg = await fetchJsonSafe(imdb.buildYtsSuggestionsUrl(ytsId));
+        if (sugg && sugg.data && Array.isArray(sugg.data.movies)) {
+          for (const m of sugg.data.movies) {
+            const norm = imdb.normalizeYtsMovie(m);
+            if (norm.imdbId && !seen.has(norm.imdbId)) {
+              seen.add(norm.imdbId);
+              similar.push(norm);
+            }
+          }
+        }
+      }
+    }
+
+    // Supplement or fallback using primary genre from Cinemeta
+    if (similar.length < 8 && Array.isArray(movieRef.genres) && movieRef.genres.length > 0) {
+      const type = movieRef.isSeries ? 'series' : 'movie';
+      const urls = imdb.buildCinemetaUrls({ type, genre: movieRef.genres[0], sort: 'rating', page: 1 });
+      const res = await fetchJsonSafe(urls[0]);
+      if (res && Array.isArray(res.metas)) {
+        for (const m of res.metas) {
+          const norm = imdb.normalizeCinemetaItem(m, type);
+          if (norm.imdbId && !seen.has(norm.imdbId)) {
+            seen.add(norm.imdbId);
+            similar.push(norm);
+            if (similar.length >= 12) break;
+          }
+        }
+      }
+    }
+
+    if (currentMovie !== movieRef || similar.length === 0) return;
+    movieRef._similarLoaded = true;
+    els.similarList.textContent = '';
+    for (const sim of similar.slice(0, 12)) {
+      const card = document.createElement('div');
+      card.className = 'similar-card';
+      const img = document.createElement('img');
+      img.className = 'similar-poster';
+      img.src = sim.posterUrl;
+      img.alt = '';
+      img.loading = 'lazy';
+      if (sim.fallbackPoster && sim.fallbackPoster !== sim.posterUrl) {
+        img.onerror = () => { img.onerror = null; img.src = sim.fallbackPoster; };
+      }
+      card.appendChild(img);
+      const t = document.createElement('p');
+      t.className = 'similar-title';
+      t.textContent = sim.title;
+      card.appendChild(t);
+      const metaText = [sim.yearText, sim.ratingText ? ('★ ' + sim.ratingText) : ''].filter(Boolean).join(' · ');
+      if (metaText) {
+        const mp = document.createElement('p');
+        mp.className = 'similar-meta';
+        mp.textContent = metaText;
+        card.appendChild(mp);
+      }
+      card.addEventListener('click', () => openMovieDetails(sim));
+      els.similarList.appendChild(card);
+    }
+    els.similarSection.hidden = false;
+  }
+
+  async function openPersonFilmography(personName) {
+    const clean = String(personName || '').trim();
+    if (!clean) return;
+    switchTab('find');
+    window.scrollTo(0, 0);
+    queryState.preset = '';
+    queryState.collection = '';
+    queryState.query = '';
+    els.searchInput.value = '';
+    syncFilterUI();
+    els.resultsTitle.textContent = 'Filmography · ' + clean;
+    els.resultCount.textContent = '';
+    els.searchSummary.hidden = false;
+    els.searchSummary.textContent = 'Loading movies & series for ' + clean + '...';
+    els.results.textContent = '';
+    els.loadMoreBtn.hidden = true;
+
+    try {
+      const suggest = await fetchJsonSafe(imdb.buildImdbPersonSuggestUrl(clean));
+      const nmId = imdb.extractPersonNmId(suggest, clean);
+      let items = [];
+      if (nmId) {
+        const wd = await fetchJsonSafe(imdb.buildWikidataFilmographyUrl(nmId));
+        items = imdb.parseWikidataFilmography(wd);
+      }
+      displayedItems = items;
+      els.resultCount.textContent = items.length + (items.length === 1 ? ' title' : ' titles');
+      if (items.length === 0) {
+        els.searchSummary.textContent = 'Could not load filmography for ' + clean + '.';
+        renderFallbackEmpty('Try searching the title directly in the search bar.', '');
+      } else {
+        renderMovieCards(items);
+      }
+    } catch (err) {
+      els.searchSummary.textContent = 'Filmography lookup failed: ' + err.message;
+      renderFallbackEmpty('Check your connection and try again.', '');
     }
   }
 
@@ -863,16 +1205,36 @@
       els.detailAwards.hidden = true;
     }
 
-    // Rich facts grid (Director, Writer, Cast, Country, Budget, Box Office)
+    // Watchlist, Trailer & Watched buttons
+    const saved = isInWatchlist(currentMovie);
+    els.detailWatchlistBtn.textContent = saved ? '♥ In My List' : '+ My List';
+    els.detailWatchlistBtn.classList.toggle('saved', saved);
+
+    els.detailTrailerBtn.hidden = !currentMovie.trailerId;
+
+    const wKey = getEpisodeWatchedKey(currentMovie, currentMovie.selectedSeason, currentMovie.selectedEpisode);
+    const watched = isKeyWatched(wKey);
+    els.detailWatchedBtn.textContent = watched ? '✓ Watched' : '✓ Mark Watched';
+    els.detailWatchedBtn.classList.toggle('active', watched);
+
+    // Rich facts grid (clickable Director/Writer/Cast chips + Country, Budget, Box Office)
     const facts = [];
-    if (currentMovie.director) facts.push({ label: 'Director', value: currentMovie.director, wide: false });
+    if (currentMovie.directors && currentMovie.directors.length) {
+      facts.push({ label: 'Director', people: currentMovie.directors, wide: false });
+    } else if (currentMovie.director) {
+      facts.push({ label: 'Director', value: currentMovie.director, wide: false });
+    }
     if (currentMovie.country) facts.push({ label: 'Country', value: currentMovie.country, wide: false });
     if (currentMovie.budget) facts.push({ label: 'Budget', value: currentMovie.budget, wide: false });
     if (currentMovie.revenue) facts.push({ label: 'Box Office', value: currentMovie.revenue, wide: false });
-    if (currentMovie.writer && currentMovie.writer !== currentMovie.director) {
-      facts.push({ label: 'Writer', value: currentMovie.writer, wide: true });
+    if (currentMovie.writers && currentMovie.writers.length && currentMovie.writer !== currentMovie.director) {
+      facts.push({ label: 'Writer', people: currentMovie.writers, wide: true });
     }
-    if (currentMovie.cast) facts.push({ label: 'Cast', value: currentMovie.cast, wide: true });
+    if (currentMovie.castList && currentMovie.castList.length) {
+      facts.push({ label: 'Cast', people: currentMovie.castList, wide: true });
+    } else if (currentMovie.cast) {
+      facts.push({ label: 'Cast', value: currentMovie.cast, wide: true });
+    }
 
     els.detailFacts.textContent = '';
     els.detailFacts.hidden = facts.length === 0;
@@ -882,11 +1244,25 @@
       const lbl = document.createElement('span');
       lbl.className = 'fact-label';
       lbl.textContent = f.label;
-      const val = document.createElement('span');
-      val.className = 'fact-val';
-      val.textContent = f.value;
       cell.appendChild(lbl);
-      cell.appendChild(val);
+      if (Array.isArray(f.people)) {
+        const wrap = document.createElement('div');
+        wrap.className = 'person-chip-wrap';
+        for (const name of f.people) {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'person-chip';
+          btn.textContent = name;
+          btn.addEventListener('click', () => openPersonFilmography(name));
+          wrap.appendChild(btn);
+        }
+        cell.appendChild(wrap);
+      } else {
+        const val = document.createElement('span');
+        val.className = 'fact-val';
+        val.textContent = f.value;
+        cell.appendChild(val);
+      }
       els.detailFacts.appendChild(cell);
     }
     if (currentMovie.posterUrl) {
@@ -928,12 +1304,13 @@
       els.episodePickerBtn.hidden = true;
     }
 
-    // Subtitles picker pill
-    if (currentMovie.subtitles.length > 0) {
+    // Subtitles picker pill (always available when streams exist or imdbId can search OpenSubtitles)
+    if (currentMovie.subtitles.length > 0 || currentMovie.imdbId || currentMovie.streams.length > 0) {
       els.subPickerBtn.hidden = false;
       const sub = currentMovie.selectedSubtitleIndex >= 0
         ? currentMovie.subtitles[currentMovie.selectedSubtitleIndex] : null;
-      els.subPickerVal.textContent = sub ? sub.label : 'Off';
+      const off = currentMovie.subtitleOffsetMs ? (' · ' + formatSubOffset(currentMovie.subtitleOffsetMs)) : '';
+      els.subPickerVal.textContent = sub ? (sub.label + off) : 'Off (or Find Online)';
     } else {
       els.subPickerBtn.hidden = true;
     }
@@ -1010,7 +1387,19 @@
       translatorId: currentMovie.selectedTranslatorId || ''
     });
 
-    if (native && native.castWithSubtitles) {
+    if (native && native.castWithSubtitlesFull) {
+      native.castWithSubtitlesFull(
+        chosen.url, displayTitle, subtitleLine, currentMovie.posterUrl || '',
+        chosen.mimeType, currentMovie.url,
+        JSON.stringify(currentMovie.subtitles || []),
+        currentMovie.selectedSubtitleIndex,
+        Number(currentMovie.subtitleOffsetMs) || 0,
+        Number(startSec) || 0,
+        hasNextEpisode()
+      );
+      syncRemoteMovieControls();
+      switchTab('remote');
+    } else if (native && native.castWithSubtitles) {
       native.castWithSubtitles(
         chosen.url, displayTitle, subtitleLine, currentMovie.posterUrl || '',
         chosen.mimeType, currentMovie.url,
@@ -1050,7 +1439,29 @@
       translatorId: currentMovie.selectedTranslatorId || ''
     });
 
-    if (native && native.playOnPhoneFull) {
+    if (native && native.playOnPhoneV3) {
+      native.playOnPhoneV3(
+        chosen.url,
+        displayTitle,
+        currentMovie.url,
+        Number(startSec) || 0,
+        JSON.stringify(currentMovie.streams.map(s => s.quality)),
+        currentMovie.selectedQualityIndex,
+        JSON.stringify((currentMovie.translators || []).map(t => ({ id: t.id, name: t.name }))),
+        String(currentMovie.selectedTranslatorId || ''),
+        JSON.stringify(currentMovie.subtitles || []),
+        currentMovie.selectedSubtitleIndex,
+        Number(currentMovie.subtitleOffsetMs) || 0,
+        hasPrev,
+        hasNext,
+        mKey,
+        String(currentMovie.imdbId || ''),
+        Boolean(currentMovie.isSeries),
+        String(currentMovie.selectedSeason || ''),
+        String(currentMovie.selectedEpisode || ''),
+        Boolean(settings.autoNext)
+      );
+    } else if (native && native.playOnPhoneFull) {
       native.playOnPhoneFull(
         chosen.url,
         displayTitle,
@@ -1117,7 +1528,7 @@
       els.remoteAudioBtn.hidden = true;
     }
 
-    if (hasTracks || (hasMovie && currentMovie.subtitles.length > 0)) {
+    if (hasTracks || hasMovie) {
       els.remoteSubBtn.hidden = false;
       let activeLabel = 'Off';
       if (hasTracks && lastCastState.activeTrackId > 0) {
@@ -1125,6 +1536,9 @@
         if (found) activeLabel = found.name;
       } else if (hasMovie && currentMovie.selectedSubtitleIndex >= 0 && currentMovie.subtitles[currentMovie.selectedSubtitleIndex]) {
         activeLabel = currentMovie.subtitles[currentMovie.selectedSubtitleIndex].label;
+      }
+      if (hasMovie && currentMovie.subtitleOffsetMs) {
+        activeLabel += ' (' + formatSubOffset(currentMovie.subtitleOffsetMs) + ')';
       }
       els.remoteSubVal.textContent = activeLabel;
       anyOpt = true;
@@ -1153,6 +1567,7 @@
   const PRESET_CONFIGS = {
     top_movies: { label: '★ IMDb Top Movies', collection: '', type: 'movie', sort: 'rating', minRating: '8.0', genre: '', year: '' },
     top_series: { label: '★ IMDb Top Series', collection: '', type: 'series', sort: 'rating', minRating: '8.0', genre: '', year: '' },
+    watchlist: { label: '♥ My List', collection: 'watchlist', type: '', sort: 'popular', minRating: '', genre: '', year: '' },
     pop_movies: { label: 'Popular Movies', collection: '', type: 'movie', sort: 'popular', minRating: '', genre: '', year: '' },
     pop_series: { label: 'Popular Series', collection: '', type: 'series', sort: 'popular', minRating: '', genre: '', year: '' },
     best_recent: { label: 'Best of 2025–2026', collection: '', type: 'movie', sort: 'rating', minRating: '7.5', genre: '', year: 'recent2' },
@@ -1260,6 +1675,27 @@
     }
 
     try {
+      // Saved Watchlist ("My List")
+      if (!queryState.query && queryState.collection === 'watchlist') {
+        const saved = loadWatchlist();
+        const filtered = (queryState.genre || queryState.year || queryState.minRating || queryState.type)
+          ? imdb.applyFiltersAndSort(saved, queryState)
+          : saved;
+        displayedItems = filtered;
+        els.resultCount.textContent = displayedItems.length + (displayedItems.length === 1 ? ' title' : ' titles');
+        if (displayedItems.length === 0) {
+          els.searchSummary.hidden = false;
+          els.searchSummary.textContent = saved.length === 0
+            ? 'Your list is empty. Tap the ♡ icon on any poster to save it for later.'
+            : 'No saved titles match those filters.';
+          renderFallbackEmpty(saved.length === 0 ? 'Save movies and series to watch later.' : 'Try clearing filters.', '');
+        } else {
+          renderMovieCards(displayedItems);
+        }
+        els.loadMoreBtn.hidden = true;
+        return;
+      }
+
       // Curated IMDb collections (Oscar Winners, Mini-Series, World Cinema, Bottom 100) — filtered organically!
       if (!queryState.query && queryState.collection && imdb.CURATED_COLLECTIONS[queryState.collection]) {
         const baseItems = imdb.CURATED_COLLECTIONS[queryState.collection];
@@ -1455,7 +1891,28 @@
         epTag.textContent = item.badge;
         badges.appendChild(epTag);
       }
+      if (isKeyWatched(getTitleKey(item))) {
+        const wTag = document.createElement('span');
+        wTag.className = 'watched-tag';
+        wTag.textContent = '✓';
+        badges.appendChild(wTag);
+      }
       media.appendChild(badges);
+
+      const saveBtn = document.createElement('button');
+      saveBtn.type = 'button';
+      const savedNow = isInWatchlist(item);
+      saveBtn.className = 'poster-save-btn' + (savedNow ? ' saved' : '');
+      saveBtn.setAttribute('aria-label', savedNow ? 'Remove from My List' : 'Save to My List');
+      saveBtn.textContent = savedNow ? '♥' : '♡';
+      saveBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const nowSaved = toggleWatchlist(item);
+        saveBtn.classList.toggle('saved', nowSaved);
+        saveBtn.textContent = nowSaved ? '♥' : '♡';
+        if (queryState.collection === 'watchlist') runImdbQuery(false);
+      });
+      media.appendChild(saveBtn);
 
       const caption = document.createElement('div');
       caption.className = 'poster-caption';
@@ -1591,7 +2048,10 @@
     const eps = getEpisodesForSeason(currentMovie.selectedSeason);
     openSheet(
       'Select Episode',
-      eps.map(e => ({ value: e.episode, label: e.name })),
+      eps.map(e => {
+        const watched = isKeyWatched(getEpisodeWatchedKey(currentMovie, currentMovie.selectedSeason, e.episode));
+        return { value: e.episode, label: (watched ? '✓ ' : '') + e.name };
+      }),
       currentMovie.selectedEpisode,
       (val) => {
         currentMovie.selectedEpisode = val;
@@ -1616,23 +2076,111 @@
     );
   }
 
-  function openSubtitlesSheet(isRemote) {
-    const tracks = Array.isArray(lastCastState.tracks) ? lastCastState.tracks : [];
-    if (isRemote && tracks.length > 0) {
-      const opts = [{ value: '-1', label: 'Off' }].concat(
-        tracks.map(t => ({ value: String(t.id), label: t.name }))
-      );
-      openSheet('Subtitles', opts, String(lastCastState.activeTrackId || -1), (val) => {
-        if (native) native.setSubtitleTrack(Number(val));
-      });
+  async function openOnlineSubtitlesSheet(isRemote) {
+    if (!currentMovie || !currentMovie.imdbId) {
+      showToast('No IMDb ID available for online subtitle lookup.');
       return;
     }
-    if (!currentMovie) return;
-    const opts = [{ value: '-1', label: 'Off' }].concat(
-      currentMovie.subtitles.map((s, idx) => ({ value: String(idx), label: s.label }))
+    showToast('Searching OpenSubtitles...');
+    const url = imdb.buildOpenSubtitlesUrl(
+      currentMovie.isSeries ? 'series' : 'movie',
+      currentMovie.imdbId,
+      currentMovie.selectedSeason,
+      currentMovie.selectedEpisode
     );
-    openSheet('Subtitles', opts, String(currentMovie.selectedSubtitleIndex), (val) => {
-      currentMovie.selectedSubtitleIndex = Number(val);
+    const json = await fetchJsonSafe(url);
+    const found = imdb.parseOpenSubtitlesResponse(json);
+    if (!found.length) {
+      showToast('No online subtitles found for this title.');
+      return;
+    }
+    openSheet(
+      'Online Subtitles (OpenSubtitles)',
+      found.map((s, idx) => ({ value: String(idx), label: s.label })),
+      '',
+      (val) => {
+        const picked = found[Number(val)];
+        if (!picked || !currentMovie) return;
+        let idx = currentMovie.subtitles.findIndex(x => x.url === picked.url);
+        if (idx < 0) {
+          currentMovie.subtitles.push(picked);
+          idx = currentMovie.subtitles.length - 1;
+        }
+        currentMovie.selectedSubtitleIndex = idx;
+        renderMovieControls();
+        syncRemoteMovieControls();
+        showToast('Selected: ' + picked.label);
+        if (isRemote && lastCastState.connected) {
+          castCurrentMovie(lastCastState.positionSec || 0);
+        }
+      }
+    );
+  }
+
+  function openSubtitleSyncSheet(isRemote) {
+    if (!currentMovie) return;
+    const opts = [
+      { value: '-2000', label: '-2.0s (earlier)' },
+      { value: '-500', label: '-0.5s (earlier)' },
+      { value: 'reset', label: 'Reset (0.0s)' },
+      { value: '500', label: '+0.5s (later)' },
+      { value: '2000', label: '+2.0s (later)' }
+    ];
+    openSheet('Subtitle Sync · ' + formatSubOffset(currentMovie.subtitleOffsetMs), opts, '', (val) => {
+      if (val === 'reset') currentMovie.subtitleOffsetMs = 0;
+      else currentMovie.subtitleOffsetMs = (currentMovie.subtitleOffsetMs || 0) + Number(val);
+      renderMovieControls();
+      syncRemoteMovieControls();
+      showToast('Subtitle sync: ' + formatSubOffset(currentMovie.subtitleOffsetMs));
+      if (isRemote && lastCastState.connected && currentMovie.selectedSubtitleIndex >= 0) {
+        castCurrentMovie(lastCastState.positionSec || 0);
+      }
+    });
+  }
+
+  function openSubtitlesSheet(isRemote) {
+    const tracks = Array.isArray(lastCastState.tracks) ? lastCastState.tracks : [];
+    const hasMovie = Boolean(currentMovie);
+    const opts = [{ value: '-1', label: 'Off' }];
+    let currentVal = '-1';
+
+    if (isRemote && tracks.length > 0) {
+      for (const t of tracks) opts.push({ value: 'track:' + t.id, label: t.name });
+      currentVal = lastCastState.activeTrackId > 0 ? ('track:' + lastCastState.activeTrackId) : '-1';
+    } else if (hasMovie) {
+      for (let i = 0; i < currentMovie.subtitles.length; i++) {
+        opts.push({ value: 'idx:' + i, label: currentMovie.subtitles[i].label });
+      }
+      currentVal = currentMovie.selectedSubtitleIndex >= 0 ? ('idx:' + currentMovie.selectedSubtitleIndex) : '-1';
+    }
+
+    if (hasMovie && currentMovie.imdbId) {
+      opts.push({ value: '__online__', label: '🔍 Find more subtitles online…' });
+    }
+    if (hasMovie) {
+      opts.push({ value: '__sync__', label: '⏱ Timing sync (' + formatSubOffset(currentMovie.subtitleOffsetMs) + ')' });
+    }
+
+    openSheet('Subtitles', opts, currentVal, (val) => {
+      if (val === '__online__') {
+        openOnlineSubtitlesSheet(isRemote);
+        return;
+      }
+      if (val === '__sync__') {
+        openSubtitleSyncSheet(isRemote);
+        return;
+      }
+      if (val === '-1') {
+        if (isRemote && native) native.setSubtitleTrack(-1);
+        if (currentMovie) currentMovie.selectedSubtitleIndex = -1;
+      } else if (val.startsWith('track:')) {
+        if (native) native.setSubtitleTrack(Number(val.slice(6)));
+      } else if (val.startsWith('idx:') && currentMovie) {
+        currentMovie.selectedSubtitleIndex = Number(val.slice(4));
+        if (isRemote && lastCastState.connected) {
+          castCurrentMovie(lastCastState.positionSec || 0);
+        }
+      }
       renderMovieControls();
       syncRemoteMovieControls();
     });
@@ -1694,6 +2242,39 @@
   });
 
   // Movie Details
+  els.detailWatchlistBtn.addEventListener('click', () => {
+    if (!currentMovie) return;
+    toggleWatchlist({
+      imdbId: currentMovie.imdbId,
+      url: currentMovie.url,
+      title: currentMovie.title,
+      year: currentMovie.year,
+      yearText: currentMovie.yearText,
+      rating: currentMovie.ratingNum,
+      ratingText: currentMovie.ratingText,
+      genres: currentMovie.genres,
+      type: currentMovie.isSeries ? 'series' : 'movie',
+      kind: currentMovie.isSeries ? 'Series' : 'Movie',
+      posterUrl: currentMovie.posterUrl,
+      backdropUrl: currentMovie.backdropUrl,
+      description: currentMovie.description,
+      meta: currentMovie.meta
+    });
+    renderMovieHeader();
+  });
+  els.detailTrailerBtn.addEventListener('click', () => {
+    if (!currentMovie || !currentMovie.trailerId) return;
+    if (native && native.openYouTubeTrailer) native.openYouTubeTrailer(currentMovie.trailerId);
+    else window.open('https://www.youtube.com/watch?v=' + encodeURIComponent(currentMovie.trailerId), '_blank');
+  });
+  els.detailWatchedBtn.addEventListener('click', () => {
+    if (!currentMovie) return;
+    const key = getEpisodeWatchedKey(currentMovie, currentMovie.selectedSeason, currentMovie.selectedEpisode);
+    const next = !isKeyWatched(key);
+    setKeyWatched(key, next);
+    renderMovieHeader();
+    showToast(next ? 'Marked as watched' : 'Marked as unwatched');
+  });
   els.detailDesc.addEventListener('click', () => els.detailDesc.classList.toggle('expanded'));
   els.movieOpenWebBtn.addEventListener('click', () => {
     if (currentMovie) openInWebOverlay(currentMovie.url, currentMovie.title, currentMovie.posterUrl);
@@ -1708,6 +2289,11 @@
   });
 
   // Remote
+  els.remoteNextPlayBtn.addEventListener('click', () => {
+    cancelTvAutoNext();
+    stepEpisode(1, 'tv');
+  });
+  els.remoteNextCancelBtn.addEventListener('click', () => cancelTvAutoNext());
   els.btnPlayPause.addEventListener('click', () => native && native.togglePlayPause());
   els.miniPlayPause.addEventListener('click', () => native && native.togglePlayPause());
   els.miniPlayerInfo.addEventListener('click', () => switchTab('remote'));
@@ -1746,12 +2332,14 @@
   // Settings
   els.settingsButton.addEventListener('click', () => {
     els.mirrorInput.value = settings.mirror;
+    els.autoNextCheck.checked = settings.autoNext;
     els.useProxyCheck.checked = settings.useProxy;
     els.settingsDialog.showModal();
   });
   els.saveSettings.addEventListener('click', () => {
     saveSettings({
       mirror: els.mirrorInput.value,
+      autoNext: els.autoNextCheck.checked,
       useProxy: els.useProxyCheck.checked
     });
     showToast('Settings saved');
@@ -1765,13 +2353,14 @@
   });
 
   // Init
-  const version = native && native.getAppVersion ? native.getAppVersion() : '1.3.0';
+  const version = native && native.getAppVersion ? native.getAppVersion() : '3.0.0';
   els.headerVersion.textContent = 'v' + version;
   els.appVersion.textContent = 'Movie Finder v' + version;
   if (native && native.setUseProxy) native.setUseProxy(settings.useProxy);
   if (native && native.getCastState) {
     try { renderCastState(JSON.parse(native.getCastState())); } catch (_) {}
   }
+  updateWatchlistChipLabel();
   renderHistory();
   renderContinueList();
   // Launch straight into IMDb Top Movies with full HD posters & unified filters
