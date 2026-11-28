@@ -570,9 +570,9 @@ public final class PhonePlayerActivity extends AppCompatActivity {
 
         seekBar = new SeekBar(this);
         seekBar.setMax(100);
-        android.content.res.ColorStateList goldTint = android.content.res.ColorStateList.valueOf(Color.parseColor("#F4C45D"));
-        seekBar.setProgressTintList(goldTint);
-        seekBar.setThumbTintList(goldTint);
+        android.content.res.ColorStateList redTint = android.content.res.ColorStateList.valueOf(Color.parseColor("#E50914"));
+        seekBar.setProgressTintList(redTint);
+        seekBar.setThumbTintList(redTint);
         seekBar.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(Color.parseColor("#44FFFFFF")));
         seekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override
@@ -1100,7 +1100,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
                 conn = (HttpURLConnection) u.openConnection();
                 conn.setConnectTimeout(10_000);
                 conn.setReadTimeout(12_000);
-                conn.setRequestProperty("User-Agent", "MovieFinder/3.0.0");
+                conn.setRequestProperty("User-Agent", "MovieFinder/4.0.0");
                 if (conn.getResponseCode() != 200) throw new Exception("HTTP " + conn.getResponseCode());
                 String body = readAllUtf8(conn.getInputStream());
                 JSONObject json = new JSONObject(body);

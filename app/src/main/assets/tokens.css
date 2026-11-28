@@ -1,0 +1,127 @@
+/* ==========================================================================
+   Movie Finder — Netflix-Inspired Design Tokens (Single Source of Truth)
+   Never hardcode colors, radii, spacing, or font sizes in screen styles.
+   ========================================================================== */
+
+:root {
+  /* Palette — True OLED Black + Netflix Surface Scale */
+  --nf-bg: #000000;
+  --nf-surface: #141414;
+  --nf-surface-2: #222222;
+  --nf-surface-3: #2f2f2f;
+  --nf-surface-glass: rgba(18, 18, 18, 0.88);
+  --nf-overlay: rgba(0, 0, 0, 0.78);
+
+  /* Brand & Semantic Accents */
+  --nf-red: #e50914;
+  --nf-red-dark: #b20710;
+  --nf-white: #ffffff;
+  --nf-ink-on-white: #000000;
+  --nf-green: #46d369;
+  --nf-gold: #f5c518;
+  --nf-sky: #60a5fa;
+  --nf-danger: #f87171;
+
+  /* Text Hierarchy */
+  --nf-text: #ffffff;
+  --nf-text-2: #b3b3b3;
+  --nf-text-3: #737373;
+
+  /* Hairlines & Borders */
+  --nf-border: rgba(255, 255, 255, 0.12);
+  --nf-border-strong: rgba(255, 255, 255, 0.24);
+  --nf-divider: rgba(255, 255, 255, 0.08);
+
+  /* Spacing Scale (4px base grid) */
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 20px;
+  --sp-6: 24px;
+  --sp-8: 32px;
+
+  /* Border Radii */
+  --r-xs: 4px;
+  --r-sm: 6px;
+  --r-md: 10px;
+  --r-lg: 14px;
+  --r-sheet: 18px;
+  --r-pill: 999px;
+
+  /* Typography */
+  --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --fs-hero: 26px;
+  --fs-title: 22px;
+  --fs-section: 17px;
+  --fs-body: 14px;
+  --fs-sub: 13px;
+  --fs-meta: 12px;
+  --fs-micro: 10.5px;
+
+  /* Motion */
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --t-fast: 0.14s;
+  --t-base: 0.22s;
+
+  /* Z-index Layers */
+  --z-topbar: 25;
+  --z-nav: 30;
+  --z-mini: 28;
+  --z-sheet: 45;
+  --z-toast: 60;
+
+  font-family: var(--font-sans);
+  color: var(--nf-text);
+  background: var(--nf-bg);
+  font-synthesis: none;
+  -webkit-font-smoothing: antialiased;
+}
+
+* {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+html, body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  max-width: 100%;
+  overflow-x: hidden;
+  background: var(--nf-bg);
+  color: var(--nf-text);
+}
+
+button, input, select {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  cursor: pointer;
+  transition: transform var(--t-fast) var(--ease-out), opacity var(--t-fast) ease, background-color var(--t-fast) ease, border-color var(--t-fast) ease;
+}
+
+button:active {
+  transform: scale(0.97);
+}
+
+button:disabled {
+  opacity: 0.42;
+  cursor: default;
+  transform: none;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+}

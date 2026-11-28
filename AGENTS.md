@@ -9,7 +9,8 @@
   - `OfflineDownloadManager.java` & `DownloadService.java`: Background offline movie/episode + subtitle downloader with HTTP Range resume and local storage management.
   - `StreamDetector.java`: Video/subtitle URL classifier and ad-domain blocker.
   - `PhonePlayerActivity.java`: Fullscreen Media3 ExoPlayer with gestures, zoom, speed, PiP, live subtitles, audio, quality, HLS->MP4 fallback, and episode controls.
-- `app/src/main/assets/`: `index.html`, `style.css`, `app.js`, `imdb.js`, and `rezka.js`.
+- `app/src/main/assets/`: `index.html`, `style.css` (imports `tokens.css`, `components.css`, `screens.css`), `app.js`, `imdb.js`, and `rezka.js`.
+- `DESIGN_SYSTEM.md`: Standardized Netflix-inspired tokens (`--nf-*`), UI primitives (`.nf-*`), and screen layout rules.
 - `tests/rezka.test.js`: Node unit tests for `rezka.js` and `imdb.js`.
 - `app/src/test/java/com/moviefinder/cast/`: JUnit tests for `LocalStreamProxy` and `StreamDetector`.
 
@@ -19,5 +20,6 @@
 - `.\scripts\watch-install.ps1 -Once` installs the debug APK over ADB.
 
 ## Rules
+- Follow `DESIGN_SYSTEM.md`: compose all UI from `--nf-*` tokens in `tokens.css` and `.nf-*` primitives in `components.css`. Keep primary Play/Download CTAs above the fold on Details.
 - Render remote catalog text with `textContent`, never `innerHTML`.
 - Keep Gradle caches (`.gradle-home/`) and Android user files (`.android-home/`) inside the repo, git-ignored.

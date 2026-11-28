@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
-  <meta name="theme-color" content="#05070d">
+  <meta name="theme-color" content="#000000">
   <title>Movie Finder</title>
   <link rel="stylesheet" href="style.css">
   <script defer src="imdb.js"></script>
@@ -11,248 +11,270 @@
   <script defer src="app.js"></script>
 </head>
 <body>
-  <header class="topbar">
-    <div class="brand">
-      <div class="brand-mark" aria-hidden="true">
-        <svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor"><path d="M8 5.14v13.72a1 1 0 0 0 1.52.85l10.6-6.86a1 1 0 0 0 0-1.7L9.52 4.29A1 1 0 0 0 8 5.14z"/></svg>
-      </div>
-      <div class="brand-text">
-        <strong>Movie Finder</strong>
-        <small id="headerVersion" class="header-version"></small>
-      </div>
+  <!-- MINIMAL NETFLIX TOP BAR -->
+  <header id="topbar" class="nf-topbar">
+    <div class="nf-brand">
+      <span class="nf-logo-m" aria-hidden="true">M</span>
+      <span id="topbarTitle" class="nf-brand-title">Movie Finder</span>
     </div>
-    <div class="topbar-actions">
-      <button id="castHeaderBtn" class="cast-pill" type="button" aria-label="Connect to TV">
+    <div class="nf-topbar-actions">
+      <button id="castHeaderBtn" class="nf-icon-btn" type="button" aria-label="Connect to TV" title="Cast to TV">
         <svg class="cast-svg" viewBox="0 0 24 24" aria-hidden="true">
           <path d="M21 3H3c-1.1 0-2 .9-2 2v3h2V5h18v14h-7v2h7c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zM1 18v3h3c0-1.66-1.34-3-3-3zm0-4v2c2.76 0 5 2.24 5 5h2c0-3.87-3.13-7-7-7zm0-4v2c4.97 0 9 4.03 9 9h2c0-6.08-4.93-11-11-11z"/>
           <rect class="cast-screen" x="5" y="7" width="14" height="10" rx="1"/>
         </svg>
-        <span id="castHeaderLabel">Connect TV</span>
       </button>
-      <button id="settingsButton" class="icon-button" type="button" aria-label="Settings" title="Settings">
-        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+      <button id="openSearchBtn" class="nf-icon-btn" type="button" aria-label="Search" title="Search">
+        <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+      </button>
+      <button id="settingsButton" class="nf-icon-btn" type="button" aria-label="Settings" title="Settings">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
       </button>
     </div>
   </header>
 
-  <main class="shell">
-    <div id="connectedBanner" class="connected-banner" hidden>
-      <div class="connected-banner-info">
-        <span class="live-dot"></span>
+  <main class="nf-shell">
+    <div id="connectedBanner" class="nf-connected-strip" hidden>
+      <div class="nf-connected-info">
+        <span class="nf-live-dot"></span>
         <span id="connectedBannerText">Connected to TV</span>
       </div>
-      <button id="bannerDisconnectBtn" class="banner-disconnect-btn" type="button">Disconnect</button>
+      <button id="bannerDisconnectBtn" class="nf-btn nf-btn--xs nf-btn--outline" type="button">Disconnect</button>
     </div>
 
-    <!-- FIND TAB -->
+    <!-- HOME SCREEN -->
     <section id="viewFind" class="view">
-      <section class="search-hero">
-        <form id="searchForm" class="search-box">
-          <svg class="search-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-          <label class="sr-only" for="searchInput">Movie or series title</label>
-          <input id="searchInput" type="search" placeholder="Search movies, series, or URL..." autocomplete="off" required minlength="2">
-          <button type="button" id="searchClearBtn" class="search-clear-btn" aria-label="Clear search" hidden>✕</button>
-          <button type="submit" id="searchButton">Go</button>
-        </form>
-        <div id="history" class="chip-scroll" aria-label="Recent searches" hidden></div>
-        <div class="chip-scroll" id="imdbPresets" aria-label="IMDb lists">
-          <button type="button" class="chip chip-accent" data-preset="top_movies">★ Top Movies</button>
-          <button type="button" class="chip chip-accent" data-preset="top_series">★ Top Series</button>
-          <button type="button" class="chip chip-watchlist" data-preset="watchlist" id="watchlistPresetBtn">♥ My List</button>
-          <button type="button" class="chip chip-surprise" id="surpriseMeBtn">✦ Surprise Me</button>
-          <button type="button" class="chip" data-preset="pop_movies">Popular Movies</button>
-          <button type="button" class="chip" data-preset="pop_series">Popular Series</button>
-          <button type="button" class="chip" data-preset="best_recent">Best of 2025–26</button>
-          <button type="button" class="chip" data-preset="box_office">Box Office</button>
-          <button type="button" class="chip chip-accent" data-preset="oscar">Oscar Winners</button>
-          <button type="button" class="chip chip-accent" data-preset="miniseries">Mini-Series</button>
-          <button type="button" class="chip chip-accent" data-preset="world">World Cinema</button>
-          <button type="button" class="chip" data-preset="classics">Classics (&lt;1990)</button>
-          <button type="button" class="chip" data-preset="docs">Documentaries</button>
-          <button type="button" class="chip" data-preset="animation">Animation</button>
-          <button type="button" class="chip" data-preset="bottom">Bottom 100</button>
-        </div>
-        <div class="filter-bar" aria-label="IMDb filters">
-          <button type="button" class="filter-pill" id="filterTypeBtn">Movies ▾</button>
-          <button type="button" class="filter-pill" id="filterRatingBtn">★ 8.0+ ▾</button>
-          <button type="button" class="filter-pill" id="filterGenreBtn">All Genres ▾</button>
-          <button type="button" class="filter-pill" id="filterYearBtn">All Years ▾</button>
-          <button type="button" class="filter-pill" id="filterSortBtn">IMDb Rating ▾</button>
-          <button type="button" class="filter-reset" id="filterResetBtn" hidden>Reset</button>
-        </div>
-      </section>
+      <!-- Single clean Netflix category pill row -->
+      <div class="nf-pill-row home-pills" id="homeNavPills">
+        <button type="button" class="nf-pill" id="pillMovies" data-preset="top_movies">Movies</button>
+        <button type="button" class="nf-pill" id="pillSeries" data-preset="top_series">TV Shows</button>
+        <button type="button" class="nf-pill" id="watchlistPresetBtn" data-preset="watchlist">My List</button>
+        <button type="button" class="nf-pill" id="categoriesBtn">Categories ▾</button>
+        <button type="button" class="nf-pill" id="filtersToggleBtn">Filters ▾</button>
+        <button type="button" class="nf-pill" id="surpriseMeBtn">Surprise Me</button>
+      </div>
 
-      <!-- CINEMATIC FEATURED SPOTLIGHT BILLBOARD -->
-      <section id="featuredHero" class="featured-hero" hidden>
-        <img id="featuredBackdrop" class="featured-backdrop" alt="">
-        <div class="featured-scrim" aria-hidden="true"></div>
-        <div class="featured-content">
-          <div class="featured-kicker-row">
-            <span class="featured-pill">Featured</span>
-            <span id="featuredRating" class="featured-rating"></span>
-            <span id="featuredMeta" class="featured-meta"></span>
+      <!-- Expandable Refine Filters row (hidden until toggled) -->
+      <div id="filtersRow" class="nf-pill-row home-filters-row" hidden>
+        <button type="button" class="nf-pill nf-pill--subtle" id="filterTypeBtn">Movies ▾</button>
+        <button type="button" class="nf-pill nf-pill--subtle" id="filterRatingBtn">★ 8.0+ ▾</button>
+        <button type="button" class="nf-pill nf-pill--subtle" id="filterGenreBtn">All Genres ▾</button>
+        <button type="button" class="nf-pill nf-pill--subtle" id="filterYearBtn">All Years ▾</button>
+        <button type="button" class="nf-pill nf-pill--subtle" id="filterSortBtn">IMDb Rating ▾</button>
+        <button type="button" class="nf-pill nf-pill--subtle" id="filterResetBtn" hidden>Reset</button>
+      </div>
+
+      <!-- NETFLIX PORTRAIT HERO BILLBOARD -->
+      <section id="featuredHero" class="nf-hero" hidden>
+        <img id="featuredBackdrop" class="nf-hero-img" alt="">
+        <div class="nf-hero-scrim" aria-hidden="true"></div>
+        <div class="nf-hero-content">
+          <h2 id="featuredTitle" class="nf-hero-title"></h2>
+          <div class="nf-hero-meta">
+            <span id="featuredRating" class="nf-badge nf-badge--imdb"></span>
+            <span id="featuredMeta"></span>
           </div>
-          <h2 id="featuredTitle" class="featured-title"></h2>
-          <p id="featuredDesc" class="featured-desc"></p>
-          <div class="featured-actions">
-            <button id="featuredOpenBtn" class="featured-play-btn" type="button">
-              <svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
-              <span>Watch Now</span>
+          <div class="nf-hero-actions">
+            <button id="featuredPlayBtn" class="nf-btn nf-btn--white" type="button">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
+              <span>Play</span>
             </button>
-            <button id="featuredSaveBtn" class="featured-save-btn" type="button">+ My List</button>
+            <button id="featuredSaveBtn" class="nf-btn nf-btn--dark" type="button">+ My List</button>
           </div>
         </div>
       </section>
 
-      <section id="continueSection" class="section-block" hidden>
-        <div class="section-heading">
+      <!-- CONTINUE WATCHING RAIL -->
+      <section id="continueSection" class="nf-section" hidden>
+        <div class="nf-section-head">
           <h2>Continue Watching</h2>
         </div>
-        <div id="continueList" class="continue-carousel" aria-label="Continue watching"></div>
+        <div id="continueList" class="nf-rail" aria-label="Continue watching"></div>
       </section>
 
-      <section id="radarSection" class="section-block" hidden>
-        <div class="section-heading">
+      <!-- RELEASE RADAR RAIL -->
+      <section id="radarSection" class="nf-section" hidden>
+        <div class="nf-section-head">
           <h2>New Episodes</h2>
           <span id="radarCount"></span>
         </div>
-        <div id="radarList" class="radar-carousel" aria-label="Recent series episodes"></div>
+        <div id="radarList" class="nf-rail" aria-label="New episodes"></div>
       </section>
 
-      <section class="section-block">
-        <div class="section-heading">
-          <h2 id="resultsTitle">Trending Now</h2>
+      <!-- MAIN 3-COLUMN NETFLIX POSTER GRID -->
+      <section class="nf-section">
+        <div class="nf-section-head">
+          <h2 id="resultsTitle">Top Movies</h2>
           <span id="resultCount"></span>
         </div>
         <p id="searchSummary" class="search-summary" aria-live="polite" hidden></p>
-        <div id="results" class="poster-grid">
-          <div class="empty">Loading best movies...</div>
-        </div>
-        <button id="loadMoreBtn" class="ghost-pill load-more-btn" type="button" hidden>Load more</button>
+        <div id="results" class="nf-grid-3"></div>
+        <button id="loadMoreBtn" class="nf-btn nf-btn--dark nf-btn--block load-more-btn" type="button" hidden>Load more</button>
       </section>
     </section>
 
-    <!-- FULL-BLEED CINEMA MOVIE DETAILS VIEW -->
+    <!-- DEDICATED NETFLIX SEARCH SCREEN -->
+    <section id="viewSearch" class="view" hidden>
+      <div class="search-bar-wrap">
+        <button id="searchBackBtn" class="nf-icon-btn" type="button" aria-label="Back to Home">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>
+        </button>
+        <form id="searchForm" class="search-box">
+          <svg class="search-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+          <label class="sr-only" for="searchInput">Search movies, series, or URL</label>
+          <input id="searchInput" type="search" placeholder="Search movies, series, or URL..." autocomplete="off" required minlength="2">
+          <button type="button" id="searchClearBtn" class="search-clear-btn" aria-label="Clear search" hidden>✕</button>
+        </form>
+      </div>
+      <div id="history" class="nf-pill-row home-pills" aria-label="Recent searches" hidden></div>
+      <div class="nf-section">
+        <div class="nf-section-head">
+          <h2 id="searchResultsTitle">Top Searches</h2>
+          <span id="searchResultCount"></span>
+        </div>
+        <p id="searchStatusMsg" class="search-summary" hidden></p>
+        <div id="searchResults" class="nf-grid-3"></div>
+      </div>
+    </section>
+
+    <!-- NETFLIX MOVIE / SERIES DETAILS SCREEN (PLAY AT TOP ABOVE THE FOLD) -->
     <section id="viewMovie" class="view" hidden>
       <div class="detail-shell">
-        <div class="detail-stage">
+        <!-- 16:9 Widescreen Backdrop Header -->
+        <div class="detail-banner">
           <div id="detailBackdrop" class="detail-backdrop" aria-hidden="true"></div>
-          <div class="detail-stage-scrim" aria-hidden="true"></div>
-          <div class="detail-hero">
-            <img id="detailPoster" class="detail-poster" alt="" hidden>
-            <div id="detailPosterPlaceholder" class="detail-poster-placeholder">▶</div>
-            <div class="detail-hero-info">
-              <span id="detailRating" class="rating-pill" hidden></span>
-              <h2 id="detailTitle">Loading...</h2>
-              <p id="detailOrigTitle" class="detail-orig" hidden></p>
-              <p id="detailMeta" class="movie-meta"></p>
-            </div>
+          <div class="detail-banner-scrim" aria-hidden="true"></div>
+          <div class="detail-banner-top">
+            <button id="detailBackBtn" class="nf-icon-btn nf-icon-btn--filled" type="button" aria-label="Back">
+              <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>
+            </button>
+            <button id="detailCastBtn" class="nf-icon-btn nf-icon-btn--filled" type="button" aria-label="Cast to TV">
+              <svg class="cast-svg" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M21 3H3c-1.1 0-2 .9-2 2v3h2V5h18v14h-7v2h7c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zM1 18v3h3c0-1.66-1.34-3-3-3zm0-4v2c2.76 0 5 2.24 5 5h2c0-3.87-3.13-7-7-7zm0-4v2c4.97 0 9 4.03 9 9h2c0-6.08-4.93-11-11-11z"/>
+                <rect class="cast-screen" x="5" y="7" width="14" height="10" rx="1"/>
+              </svg>
+            </button>
           </div>
+          <button id="detailTrailerBtn" class="detail-trailer-chip" type="button" hidden>
+            <svg viewBox="0 0 24 24" width="13" height="13" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
+            <span>Trailer</span>
+          </button>
         </div>
 
-        <div class="detail-card">
-          <div class="detail-sec-row">
-            <button id="detailWatchlistBtn" class="sec-action-btn" type="button">+ My List</button>
-            <button id="detailRateBtn" class="sec-action-btn" type="button">★ Rate</button>
-            <button id="detailTrailerBtn" class="sec-action-btn" type="button" hidden>▶ Trailer</button>
-            <button id="detailWatchedBtn" class="sec-action-btn" type="button">✓ Watched</button>
-            <button id="detailShareBtn" class="sec-action-btn sec-share-btn" type="button" aria-label="Share movie" title="Share">
-              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>
-              <span>Share</span>
+        <div class="detail-body">
+          <!-- Title & Compact Metadata Row -->
+          <h1 id="detailTitle" class="detail-title">Loading...</h1>
+          <p id="detailOrigTitle" class="detail-orig" hidden></p>
+          <div class="detail-meta-row">
+            <span id="detailRating" class="nf-badge nf-badge--imdb" hidden></span>
+            <span id="detailMeta"></span>
+            <span id="detailHdBadge" class="nf-badge" hidden>HD</span>
+            <span id="detailCcBadge" class="nf-badge" hidden>CC</span>
+          </div>
+
+          <!-- PRIMARY PLAY & DOWNLOAD STACK — IMMEDIATELY VISIBLE WITHOUT SCROLLING -->
+          <div class="detail-cta-stack">
+            <button id="detailPlayBtn" class="nf-btn nf-btn--white nf-btn--block" type="button" disabled>
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
+              <span id="detailPlayLabel">Loading stream...</span>
+            </button>
+            <button id="detailDownloadBtn" class="nf-btn nf-btn--dark nf-btn--block" type="button" disabled>
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+              <span>Download</span>
             </button>
           </div>
 
+          <!-- Compact 1-Line Stream Options Strip (Quality / Audio / Subtitles / Season / Episode) -->
+          <div id="detailStreamBar" class="detail-stream-bar" hidden>
+            <button id="qualityPickerBtn" class="nf-pill nf-pill--subtle" type="button" hidden>1080p ▾</button>
+            <button id="audioPickerBtn" class="nf-pill nf-pill--subtle" type="button" hidden>Audio ▾</button>
+            <button id="subPickerBtn" class="nf-pill nf-pill--subtle" type="button" hidden>CC: Off ▾</button>
+            <button id="seasonPickerBtn" class="nf-pill nf-pill--subtle" type="button" hidden>Season 1 ▾</button>
+            <button id="episodePickerBtn" class="nf-pill nf-pill--subtle" type="button" hidden>Episode 1 ▾</button>
+          </div>
+          <p id="detailStatus" class="detail-status" aria-live="polite" hidden></p>
+
+          <!-- Synopsis + Compact Cast/Director Credits -->
+          <p id="detailDesc" class="detail-desc" hidden></p>
+          <div id="detailCreditsInline" class="detail-credits-inline" hidden></div>
           <div id="detailMyNote" class="my-note-banner" hidden></div>
 
-          <p id="detailDesc" class="detail-desc" hidden></p>
-          <div id="detailAwards" class="awards-banner" hidden></div>
-          <div id="detailFacts" class="facts-grid" hidden></div>
-          <p id="detailStatus" class="status-line" aria-live="polite">Loading streams, audio tracks & subtitles...</p>
-
-          <div id="detailControls" class="detail-controls" hidden>
-            <div class="detail-actions">
-              <button id="detailPlayBtn" class="primary-cta" type="button">▶ Play</button>
-              <button id="detailDownloadBtn" class="dl-cta" type="button" title="Download for offline viewing">
-                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-                <span>Save Offline</span>
-              </button>
-            </div>
-
-            <div class="quality-block">
-              <span class="picker-kicker">Resolution</span>
-              <div id="qualityChips" class="chip-wrap"></div>
-            </div>
-
-            <div class="picker-grid">
-              <button id="audioPickerBtn" class="picker-trigger" type="button" hidden>
-                <span class="picker-kicker">Audio</span>
-                <span id="audioPickerVal" class="picker-val">Default</span>
-                <span class="picker-chevron">▾</span>
-              </button>
-
-              <button id="seasonPickerBtn" class="picker-trigger" type="button" hidden>
-                <span class="picker-kicker">Season</span>
-                <span id="seasonPickerVal" class="picker-val">Season 1</span>
-                <span class="picker-chevron">▾</span>
-              </button>
-
-              <button id="episodePickerBtn" class="picker-trigger" type="button" hidden>
-                <span class="picker-kicker">Episode</span>
-                <span id="episodePickerVal" class="picker-val">Episode 1</span>
-                <span class="picker-chevron">▾</span>
-              </button>
-
-              <button id="subPickerBtn" class="picker-trigger" type="button" hidden>
-                <span class="picker-kicker">Subtitles</span>
-                <span id="subPickerVal" class="picker-val">Off</span>
-                <span class="picker-chevron">▾</span>
-              </button>
-            </div>
+          <!-- Netflix Horizontal Icon-Over-Label Action Bar -->
+          <div class="nf-action-bar">
+            <button id="detailWatchlistBtn" class="nf-action" type="button">
+              <svg id="detailWatchlistSvg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+              <span id="detailWatchlistLabel">My List</span>
+            </button>
+            <button id="detailRateBtn" class="nf-action" type="button">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+              <span id="detailRateLabel">Rate</span>
+            </button>
+            <button id="detailShareBtn" class="nf-action" type="button">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>
+              <span>Share</span>
+            </button>
+            <button id="detailWatchedBtn" class="nf-action" type="button">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+              <span id="detailWatchedLabel">Watched</span>
+            </button>
           </div>
 
-          <section id="episodesSection" class="episodes-section" hidden>
-            <div class="episodes-header">
-              <h3 id="episodesHeading" class="similar-heading">Episodes</h3>
-              <span id="episodesCount" class="episodes-count"></span>
+          <!-- NETFLIX RED-TOP-BAR CONTENT TABS -->
+          <div class="nf-tabs" role="tablist">
+            <button id="detailTabEpisodes" class="nf-tab" type="button" role="tab" aria-selected="false" hidden>Episodes</button>
+            <button id="detailTabSimilar" class="nf-tab" type="button" role="tab" aria-selected="true">More Like This</button>
+            <button id="detailTabInfo" class="nf-tab" type="button" role="tab" aria-selected="false">Details</button>
+          </div>
+
+          <!-- Tab Panel: Episodes -->
+          <div id="detailPanelEpisodes" class="detail-tab-panel" hidden>
+            <div class="episodes-season-row">
+              <button id="episodesSeasonBtn" class="nf-btn nf-btn--xs nf-btn--dark" type="button">Season 1 ▾</button>
+              <span id="episodesCount" class="ep-date"></span>
             </div>
             <div id="episodesList" class="episodes-list"></div>
-          </section>
+          </div>
 
-          <section id="similarSection" class="similar-section" hidden>
-            <h3 class="similar-heading">More Like This</h3>
-            <div id="similarList" class="similar-carousel"></div>
-          </section>
+          <!-- Tab Panel: More Like This (3-Column Grid) -->
+          <div id="detailPanelSimilar" class="detail-tab-panel">
+            <div id="similarList" class="nf-grid-3"></div>
+          </div>
 
-          <button id="movieOpenWebBtn" class="link-btn detail-web-link" type="button">Open on website ↗</button>
+          <!-- Tab Panel: Details & Credits -->
+          <div id="detailPanelInfo" class="detail-tab-panel" hidden>
+            <div id="detailAwards" class="awards-banner" hidden></div>
+            <div id="detailFacts" class="facts-grid" hidden></div>
+            <button id="movieOpenWebBtn" class="detail-web-link" type="button">Open source page in Browser ↗</button>
+          </div>
         </div>
       </div>
     </section>
 
-    <!-- OFFLINE DOWNLOADS VIEW -->
+    <!-- OFFLINE DOWNLOADS SCREEN -->
     <section id="viewDownloads" class="view" hidden>
-      <div class="section-heading">
-        <h2>Offline Downloads</h2>
+      <div class="nf-section-head">
+        <h2>Downloads</h2>
         <span id="downloadsSummary">0 saved</span>
       </div>
       <div id="downloadsList" class="downloads-list"></div>
     </section>
 
-    <!-- REMOTE / PLAYBACK VIEW -->
+    <!-- TV REMOTE SCREEN -->
     <section id="viewRemote" class="view" hidden>
       <div id="remoteNextBanner" class="remote-next-banner" hidden>
         <span id="remoteNextText">Next episode in 8s</span>
         <div class="remote-next-btns">
-          <button id="remoteNextPlayBtn" class="banner-play-btn" type="button">Play Now</button>
-          <button id="remoteNextCancelBtn" class="banner-disconnect-btn" type="button">Cancel</button>
+          <button id="remoteNextPlayBtn" class="nf-btn nf-btn--xs nf-btn--white" type="button">Play Now</button>
+          <button id="remoteNextCancelBtn" class="nf-btn nf-btn--xs nf-btn--outline" type="button">Cancel</button>
         </div>
       </div>
 
-      <div id="remoteEmptyState" class="empty remote-empty">
+      <div id="remoteEmptyState" class="nf-empty remote-empty">
         <div class="remote-empty-icon" aria-hidden="true">
-          <svg viewBox="0 0 24 24" width="38" height="38" fill="currentColor"><path d="M21 3H3c-1.1 0-2 .9-2 2v3h2V5h18v14h-7v2h7c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zM1 18v3h3c0-1.66-1.34-3-3-3zm0-4v2c2.76 0 5 2.24 5 5h2c0-3.87-3.13-7-7-7zm0-4v2c4.97 0 9 4.03 9 9h2c0-6.08-4.93-11-11-11z"/></svg>
+          <svg viewBox="0 0 24 24" width="32" height="32" fill="currentColor"><path d="M21 3H3c-1.1 0-2 .9-2 2v3h2V5h18v14h-7v2h7c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zM1 18v3h3c0-1.66-1.34-3-3-3zm0-4v2c2.76 0 5 2.24 5 5h2c0-3.87-3.13-7-7-7zm0-4v2c4.97 0 9 4.03 9 9h2c0-6.08-4.93-11-11-11z"/></svg>
         </div>
         <h3 id="remoteEmptyTitle">Not connected to a TV</h3>
-        <p id="remoteEmptySub">Tap Connect TV at the top, then pick a movie from Find.</p>
+        <p id="remoteEmptySub">Tap the Cast icon at the top, then pick a title from Home.</p>
       </div>
 
       <div id="remoteActiveCard" class="remote-card" hidden>
@@ -261,28 +283,27 @@
           <div class="remote-art-row">
             <img id="remotePoster" class="remote-poster" alt="" hidden>
             <div id="remotePosterPlaceholder" class="remote-poster-placeholder">
-              <svg viewBox="0 0 24 24" width="28" height="28" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
+              <svg viewBox="0 0 24 24" width="26" height="26" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
             </div>
             <div class="remote-title-block">
-              <span id="remoteStatePill" class="rating-pill">Idle</span>
+              <span id="remoteStatePill" class="nf-badge">Idle</span>
               <h3 id="remoteTitle">Nothing playing</h3>
               <p id="remoteSubtitle" class="remote-subtitle">Connect your TV and pick a movie.</p>
             </div>
           </div>
 
           <div class="scrubber-block">
-            <input id="seekSlider" class="range-slider" type="range" min="0" max="100" value="0" step="1" aria-label="Playback position">
+            <input id="seekSlider" class="nf-slider" type="range" min="0" max="100" value="0" step="1" aria-label="Playback position">
             <div class="time-row">
               <span id="timeElapsed">0:00</span>
               <span id="timeDuration">0:00</span>
             </div>
           </div>
 
-          <!-- Transport controls with unmistakable circular -10s / +10s seek icons -->
           <div class="transport-row">
             <button id="btnBack30" class="skip-small" type="button" aria-label="Rewind 30 seconds">-30s</button>
             <button id="btnBack10" class="skip-btn" type="button" aria-label="Rewind 10 seconds">
-              <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
                 <path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/>
                 <text x="12" y="15.5" text-anchor="middle" font-size="7.5" font-weight="800" fill="currentColor" stroke="none">10</text>
               </svg>
@@ -291,7 +312,7 @@
               <svg id="playPauseSvg" viewBox="0 0 24 24" width="28" height="28" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
             </button>
             <button id="btnFwd10" class="skip-btn" type="button" aria-label="Forward 10 seconds">
-              <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
                 <path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/>
                 <text x="12" y="15.5" text-anchor="middle" font-size="7.5" font-weight="800" fill="currentColor" stroke="none">10</text>
               </svg>
@@ -299,20 +320,12 @@
             <button id="btnFwd30" class="skip-small" type="button" aria-label="Forward 30 seconds">+30s</button>
           </div>
 
-          <!-- Series Prev / Episode / Next row -->
           <div id="remoteEpisodeRow" class="episode-bar" hidden>
-            <button id="btnPrevEpisode" class="ep-nav-btn" type="button">
-              <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M6 6h2v12H6zm3.5 6 8.5 6V6z"/></svg>
-              <span>Prev ep</span>
-            </button>
-            <button id="btnRemoteEpisodePicker" class="ep-current-btn" type="button">S1 · E1 ▾</button>
-            <button id="btnNextEpisode" class="ep-nav-btn" type="button">
-              <span>Next ep</span>
-              <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z"/></svg>
-            </button>
+            <button id="btnPrevEpisode" class="nf-btn nf-btn--sm nf-btn--dark" type="button">⏮ Prev</button>
+            <button id="btnRemoteEpisodePicker" class="nf-btn nf-btn--sm nf-btn--outline" type="button">S1 · E1 ▾</button>
+            <button id="btnNextEpisode" class="nf-btn nf-btn--sm nf-btn--dark" type="button">Next ⏭</button>
           </div>
 
-          <!-- Playback options pills (Resolution / Audio / Subtitles) -->
           <div id="remoteOptionsRow" class="options-pill-row" hidden>
             <button id="remoteQualityBtn" class="opt-pill" type="button" hidden>
               <span class="opt-label">HD</span>
@@ -328,25 +341,24 @@
             </button>
           </div>
 
-          <!-- Volume bar -->
           <div class="volume-row">
-            <button id="btnMute" class="vol-icon-btn" type="button" aria-label="Mute">
-              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
+            <button id="btnMute" class="nf-icon-btn" type="button" aria-label="Mute">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
             </button>
-            <input id="volumeSlider" class="range-slider" type="range" min="0" max="100" value="50" step="2" aria-label="TV Volume">
+            <input id="volumeSlider" class="nf-slider" type="range" min="0" max="100" value="50" step="2" aria-label="TV Volume">
             <span id="volumePct" class="volume-pct">50%</span>
           </div>
 
           <div class="remote-footer-actions">
-            <button id="btnStopCast" class="ghost-pill" type="button">Stop</button>
-            <button id="btnOpenMovieFromRemote" class="ghost-pill" type="button">Details</button>
+            <button id="btnStopCast" class="nf-btn nf-btn--sm nf-btn--dark" type="button">Stop</button>
+            <button id="btnOpenMovieFromRemote" class="nf-btn nf-btn--sm nf-btn--dark" type="button">Details</button>
           </div>
         </div>
       </div>
     </section>
   </main>
 
-  <!-- PERSISTENT GLASS MINI PLAYER BAR -->
+  <!-- PERSISTENT MINI PLAYER BAR -->
   <div id="miniPlayer" class="mini-player" hidden>
     <img id="miniPoster" class="mini-poster" alt="" hidden>
     <div id="miniPlayerInfo" class="mini-player-info">
@@ -359,54 +371,54 @@
     </div>
   </div>
 
-  <!-- FLOATING FROSTED-GLASS BOTTOM NAVIGATION DOCK -->
-  <nav class="bottom-nav" aria-label="Main navigation">
-    <button id="tabFind" class="nav-item" type="button" aria-selected="true">
+  <!-- FLAT NETFLIX BOTTOM NAVIGATION BAR -->
+  <nav class="nf-bottom-nav" aria-label="Main navigation">
+    <button id="tabFind" class="nf-nav-item" type="button" aria-selected="true">
       <span class="nav-icon-wrap">
-        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5.5v-6.5h-5V21H4a1 1 0 0 1-1-1z"/></svg>
       </span>
-      <span>Find</span>
+      <span>Home</span>
     </button>
-    <button id="tabDownloads" class="nav-item" type="button" aria-selected="false">
+    <button id="tabDownloads" class="nf-nav-item" type="button" aria-selected="false">
       <span class="nav-icon-wrap">
-        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-        <span id="downloadsActiveDot" class="live-dot nav-dot" hidden></span>
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+        <span id="downloadsActiveDot" class="nf-live-dot nav-dot" hidden></span>
       </span>
       <span>Downloads</span>
     </button>
-    <button id="tabRemote" class="nav-item" type="button" aria-selected="false">
+    <button id="tabRemote" class="nf-nav-item" type="button" aria-selected="false">
       <span class="nav-icon-wrap">
-        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="2" width="12" height="20" rx="3"/><circle cx="12" cy="9" r="2.2"/><path d="M10 16h4"/></svg>
-        <span id="remoteLiveDot" class="live-dot nav-dot" hidden></span>
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="2" width="12" height="20" rx="3"/><circle cx="12" cy="9" r="2.2"/><path d="M10 16h4"/></svg>
+        <span id="remoteLiveDot" class="nf-live-dot nav-dot" hidden></span>
       </span>
       <span>Remote</span>
     </button>
-    <button id="tabWeb" class="nav-item" type="button" aria-selected="false">
+    <button id="tabWeb" class="nf-nav-item" type="button" aria-selected="false">
       <span class="nav-icon-wrap">
-        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>
       </span>
       <span>Browser</span>
     </button>
   </nav>
 
-  <!-- CUSTOM SLEEK BOTTOM SHEET PICKER -->
-  <div id="sheetBackdrop" class="sheet-backdrop" hidden>
-    <div class="sheet-panel" role="dialog" aria-modal="true" aria-labelledby="sheetTitle">
-      <div class="sheet-handle"></div>
-      <div class="sheet-header">
+  <!-- STANDARDIZED BOTTOM SHEET PICKER -->
+  <div id="sheetBackdrop" class="nf-sheet-backdrop" hidden>
+    <div class="nf-sheet" role="dialog" aria-modal="true" aria-labelledby="sheetTitle">
+      <div class="nf-sheet-handle"></div>
+      <div class="nf-sheet-header">
         <h3 id="sheetTitle">Choose</h3>
-        <button id="sheetCloseBtn" class="icon-button small" type="button" aria-label="Close">✕</button>
+        <button id="sheetCloseBtn" class="nf-icon-btn nf-icon-btn--sm" type="button" aria-label="Close">✕</button>
       </div>
-      <div id="sheetList" class="sheet-list"></div>
+      <div id="sheetList" class="nf-sheet-list"></div>
     </div>
   </div>
 
   <!-- SETTINGS DIALOG -->
   <dialog id="settingsDialog">
     <form method="dialog" class="settings-card">
-      <div class="section-heading">
+      <div class="nf-section-head">
         <h2>Settings</h2>
-        <button class="icon-button small" value="cancel" aria-label="Close settings">✕</button>
+        <button class="nf-icon-btn nf-icon-btn--sm" value="cancel" aria-label="Close settings">✕</button>
       </div>
 
       <h3>Smart defaults</h3>
@@ -442,37 +454,35 @@
       <p class="hint">Tried automatically if the primary mirror is unreachable.</p>
 
       <h3>Playback</h3>
-      <label class="check">
+      <label class="nf-switch-row">
         <input id="autoNextCheck" type="checkbox">
-        Auto-play next episode (series)
+        <span>Auto-play next episode (series)</span>
       </label>
-      <p class="hint">Starts an 8-second countdown when a series episode finishes on phone or TV.</p>
 
       <h3>Library backup & restore</h3>
       <div class="inline-row">
-        <button id="exportBackupBtn" type="button" class="ghost-pill" style="flex:1">Export JSON</button>
-        <button id="importBackupBtn" type="button" class="ghost-pill" style="flex:1">Import JSON</button>
+        <button id="exportBackupBtn" type="button" class="nf-btn nf-btn--sm nf-btn--dark" style="flex:1">Export JSON</button>
+        <button id="importBackupBtn" type="button" class="nf-btn nf-btn--sm nf-btn--dark" style="flex:1">Import JSON</button>
       </div>
       <p class="hint">Saves My List, Watched history, Ratings, Continue Watching, and Settings.</p>
 
       <h3>Chromecast streaming</h3>
-      <label class="check">
+      <label class="nf-switch-row">
         <input id="useProxyCheck" type="checkbox">
-        Route streams through local phone proxy
+        <span>Route streams through local phone proxy</span>
       </label>
-      <p class="hint">Forwards Referer, cookies, and CORS headers for Chromecast HLS & subtitles.</p>
 
       <h3>Open custom site</h3>
       <div class="inline-row">
         <input id="customSiteInput" type="url" placeholder="https://..." spellcheck="false">
-        <button id="openCustomSiteBtn" type="button" class="ghost-pill">Open</button>
+        <button id="openCustomSiteBtn" type="button" class="nf-btn nf-btn--sm nf-btn--dark">Open</button>
       </div>
 
-      <button id="saveSettings" class="primary-cta" value="save">Save</button>
+      <button id="saveSettings" class="nf-btn nf-btn--white nf-btn--block" value="save">Save</button>
       <p id="appVersion" class="version-label"></p>
     </form>
   </dialog>
 
-  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+  <div id="toast" class="nf-toast" role="status" aria-live="polite" hidden></div>
 </body>
 </html>

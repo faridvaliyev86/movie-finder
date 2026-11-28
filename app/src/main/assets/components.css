@@ -1,0 +1,604 @@
+/* ==========================================================================
+   Movie Finder — Standardized Netflix UI Component Library (.nf-*)
+   All interactive elements across every screen MUST compose these primitives.
+   ========================================================================== */
+
+/* ---- BUTTONS ---- */
+.nf-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-2);
+  height: 44px;
+  padding: 0 var(--sp-4);
+  border-radius: var(--r-xs);
+  border: 0;
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.nf-btn--block {
+  width: 100%;
+}
+
+.nf-btn--sm {
+  height: 36px;
+  padding: 0 var(--sp-3);
+  font-size: var(--fs-sub);
+}
+
+.nf-btn--xs {
+  height: 32px;
+  padding: 0 11px;
+  font-size: var(--fs-meta);
+}
+
+/* Primary Netflix Play CTA: Pure White with Black ink */
+.nf-btn--white {
+  background: var(--nf-white);
+  color: var(--nf-ink-on-white);
+}
+
+/* Secondary Netflix Action CTA (Download / My List / Secondary) */
+.nf-btn--dark {
+  background: var(--nf-surface-2);
+  color: var(--nf-white);
+}
+
+/* Brand Red Accent CTA (sparingly used) */
+.nf-btn--red {
+  background: var(--nf-red);
+  color: var(--nf-white);
+}
+
+/* Subtle Outline / Destructive */
+.nf-btn--outline {
+  background: transparent;
+  color: var(--nf-white);
+  border: 1px solid var(--nf-border-strong);
+}
+
+.nf-btn--danger {
+  background: rgba(229, 9, 20, 0.14);
+  color: #ff6b72;
+  border: 1px solid rgba(229, 9, 20, 0.35);
+}
+
+/* Icon-only circular / square chrome buttons */
+.nf-icon-btn {
+  width: 38px;
+  height: 38px;
+  border-radius: var(--r-pill);
+  border: 0;
+  background: transparent;
+  color: var(--nf-white);
+  display: inline-grid;
+  place-items: center;
+  padding: 0;
+  flex: 0 0 auto;
+}
+
+.nf-icon-btn--filled {
+  background: rgba(0, 0, 0, 0.62);
+  backdrop-filter: blur(8px);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.nf-icon-btn--sm {
+  width: 32px;
+  height: 32px;
+}
+
+.nf-icon-btn.is-active {
+  color: var(--nf-red);
+}
+
+/* ---- VERTICAL ICON-OVER-LABEL ACTIONS (Netflix My List / Rate / Share) ---- */
+.nf-action-bar {
+  display: flex;
+  align-items: flex-start;
+  justify-content: flex-start;
+  gap: var(--sp-2);
+  padding: var(--sp-1) 0;
+}
+
+.nf-action {
+  flex: 1 1 0;
+  min-width: 56px;
+  max-width: 84px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 6px 2px;
+  border: 0;
+  background: transparent;
+  color: var(--nf-white);
+  text-align: center;
+}
+
+.nf-action svg {
+  width: 22px;
+  height: 22px;
+  flex: 0 0 22px;
+}
+
+.nf-action span {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--nf-text-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+.nf-action.is-active {
+  color: var(--nf-white);
+}
+
+.nf-action.is-active svg {
+  color: var(--nf-green);
+}
+
+.nf-action.is-active span {
+  color: var(--nf-white);
+  font-weight: 700;
+}
+
+.nf-action.is-saved svg {
+  color: var(--nf-white);
+}
+
+/* ---- FILTER / CATEGORY PILLS ---- */
+.nf-pill-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  overflow-x: auto;
+  scrollbar-width: none;
+  margin: 0 calc(var(--sp-4) * -1);
+  padding: 2px var(--sp-4);
+}
+
+.nf-pill-row::-webkit-scrollbar {
+  display: none;
+}
+
+.nf-pill {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 32px;
+  padding: 0 13px;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--nf-border-strong);
+  background: transparent;
+  color: var(--nf-text);
+  font-size: var(--fs-meta);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.nf-pill--subtle {
+  border-color: var(--nf-border);
+  background: var(--nf-surface);
+  color: var(--nf-text-2);
+}
+
+.nf-pill[aria-pressed="true"],
+.nf-pill.is-active {
+  background: var(--nf-white);
+  border-color: var(--nf-white);
+  color: var(--nf-ink-on-white);
+  font-weight: 700;
+}
+
+/* ---- METADATA BADGES ---- */
+.nf-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 6px;
+  border-radius: 3px;
+  border: 1px solid rgba(255, 255, 255, 0.34);
+  color: var(--nf-text-2);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  line-height: 1.2;
+}
+
+.nf-badge--match {
+  border: 0;
+  padding: 0;
+  color: var(--nf-green);
+  font-size: var(--fs-sub);
+  font-weight: 800;
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+.nf-badge--imdb {
+  border: 0;
+  padding: 2px 6px;
+  background: rgba(245, 197, 24, 0.18);
+  color: var(--nf-gold);
+  font-size: 11px;
+  font-weight: 800;
+  text-transform: none;
+}
+
+/* ---- NETFLIX RED-TOP-BAR SECTION TABS ---- */
+.nf-tabs {
+  display: flex;
+  align-items: stretch;
+  gap: var(--sp-5);
+  border-top: 1px solid var(--nf-divider);
+  margin-top: var(--sp-2);
+}
+
+.nf-tab {
+  position: relative;
+  border: 0;
+  background: transparent;
+  color: var(--nf-text-3);
+  padding: 13px 2px 10px;
+  font-size: var(--fs-sub);
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.nf-tab[aria-selected="true"] {
+  color: var(--nf-white);
+}
+
+.nf-tab[aria-selected="true"]::before {
+  content: "";
+  position: absolute;
+  top: -1px;
+  left: 0;
+  right: 0;
+  height: 3.5px;
+  background: var(--nf-red);
+}
+
+/* ---- POSTER CARD & 3-COLUMN GRID ---- */
+.nf-grid-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--sp-2);
+}
+
+.nf-grid-3 .nf-empty {
+  grid-column: 1 / -1;
+}
+
+.nf-poster {
+  position: relative;
+  border-radius: var(--r-xs);
+  overflow: hidden;
+  background: var(--nf-surface);
+  aspect-ratio: 2 / 3;
+  cursor: pointer;
+  transition: transform var(--t-fast) var(--ease-out);
+}
+
+.nf-poster:active {
+  transform: scale(0.96);
+}
+
+.nf-poster img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.nf-poster-fallback {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: flex-end;
+  padding: var(--sp-2);
+  background: linear-gradient(160deg, #252525, #111111);
+  color: var(--nf-white);
+  font-size: 11.5px;
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+.nf-poster-rating {
+  position: absolute;
+  top: 5px;
+  left: 5px;
+  padding: 2px 5px;
+  border-radius: 3px;
+  background: rgba(0, 0, 0, 0.78);
+  color: var(--nf-gold);
+  font-size: 10px;
+  font-weight: 800;
+  line-height: 1.2;
+}
+
+.nf-poster-watched {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 18px;
+  height: 18px;
+  border-radius: var(--r-pill);
+  background: var(--nf-green);
+  color: #000;
+  font-size: 10px;
+  font-weight: 900;
+  display: grid;
+  place-items: center;
+}
+
+.nf-poster-myrate {
+  position: absolute;
+  bottom: 5px;
+  right: 5px;
+  padding: 2px 5px;
+  border-radius: 3px;
+  background: rgba(229, 9, 20, 0.9);
+  color: var(--nf-white);
+  font-size: 9.5px;
+  font-weight: 800;
+}
+
+/* ---- PROGRESS BAR & RANGE SLIDER (Netflix Red) ---- */
+.nf-progress {
+  width: 100%;
+  height: 3.5px;
+  background: rgba(255, 255, 255, 0.22);
+  overflow: hidden;
+}
+
+.nf-progress-fill {
+  height: 100%;
+  background: var(--nf-red);
+  transition: width 0.25s linear;
+}
+
+.nf-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 4px;
+  border-radius: var(--r-pill);
+  background: linear-gradient(90deg, var(--nf-red) var(--pct, 0%), rgba(255, 255, 255, 0.24) var(--pct, 0%));
+  outline: none;
+  margin: 10px 0;
+}
+
+.nf-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  border-radius: var(--r-pill);
+  background: var(--nf-red);
+  box-shadow: 0 0 0 3px rgba(229, 9, 20, 0.25);
+  cursor: pointer;
+}
+
+/* ---- SKELETON SHIMMER ---- */
+@keyframes nfShimmer {
+  0% { background-position: -200% 0; }
+  100% { background-position: 200% 0; }
+}
+
+.nf-skeleton {
+  border-radius: var(--r-xs);
+  aspect-ratio: 2 / 3;
+  background: linear-gradient(90deg, #141414 25%, #232323 50%, #141414 75%);
+  background-size: 200% 100%;
+  animation: nfShimmer 1.2s infinite linear;
+}
+
+/* ---- EMPTY STATE ---- */
+.nf-empty {
+  padding: var(--sp-8) var(--sp-4);
+  text-align: center;
+  color: var(--nf-text-2);
+  font-size: var(--fs-sub);
+  line-height: 1.5;
+  background: var(--nf-surface);
+  border-radius: var(--r-md);
+}
+
+.nf-empty button {
+  margin-top: var(--sp-3);
+}
+
+/* ---- SECTION HEADING ---- */
+.nf-section {
+  margin-bottom: var(--sp-6);
+}
+
+.nf-section-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  margin-bottom: 10px;
+}
+
+.nf-section-head h2 {
+  margin: 0;
+  font-size: var(--fs-section);
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+
+.nf-section-head span {
+  font-size: var(--fs-meta);
+  color: var(--nf-text-3);
+  font-weight: 600;
+}
+
+/* ---- LIVE PULSE DOT ---- */
+.nf-live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: var(--r-pill);
+  background: var(--nf-red);
+  box-shadow: 0 0 8px rgba(229, 9, 20, 0.7);
+  flex: 0 0 7px;
+}
+
+/* ---- STANDARD BOTTOM SHEET ---- */
+.nf-sheet-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-sheet);
+  background: var(--nf-overlay);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+}
+
+@keyframes nfSheetUp {
+  from { opacity: 0; transform: translateY(28px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.nf-sheet {
+  width: min(100%, 540px);
+  max-height: 78vh;
+  background: #181818;
+  border-top-left-radius: var(--r-sheet);
+  border-top-right-radius: var(--r-sheet);
+  border-top: 1px solid var(--nf-border);
+  padding: 10px var(--sp-4) 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  animation: nfSheetUp var(--t-base) var(--ease-out);
+}
+
+.nf-sheet-handle {
+  width: 38px;
+  height: 4px;
+  border-radius: var(--r-pill);
+  background: rgba(255, 255, 255, 0.25);
+  margin: 0 auto 2px;
+}
+
+.nf-sheet-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.nf-sheet-header h3 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 800;
+}
+
+.nf-sheet-list {
+  overflow-y: auto;
+  display: grid;
+  gap: 6px;
+}
+
+.nf-sheet-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  padding: 13px 14px;
+  border-radius: var(--r-sm);
+  border: 0;
+  background: var(--nf-surface-2);
+  color: var(--nf-text);
+  font-size: var(--fs-body);
+  font-weight: 600;
+  text-align: left;
+}
+
+.nf-sheet-option.active {
+  background: var(--nf-surface-3);
+  color: var(--nf-white);
+  font-weight: 800;
+}
+
+.nf-sheet-check {
+  color: var(--nf-red);
+  font-size: 15px;
+  font-weight: 900;
+  flex: 0 0 auto;
+}
+
+/* ---- SETTINGS SWITCH ---- */
+.nf-switch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-direction: row-reverse;
+  gap: var(--sp-3);
+  padding: 6px 0;
+  cursor: pointer;
+}
+
+.nf-switch-row input[type="checkbox"] {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 44px;
+  height: 24px;
+  flex: 0 0 44px;
+  border-radius: var(--r-pill);
+  background: var(--nf-surface-3);
+  position: relative;
+  transition: background-color 0.18s ease;
+  cursor: pointer;
+}
+
+.nf-switch-row input[type="checkbox"]::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 20px;
+  height: 20px;
+  border-radius: var(--r-pill);
+  background: var(--nf-white);
+  transition: transform 0.18s var(--ease-out);
+}
+
+.nf-switch-row input[type="checkbox"]:checked {
+  background: var(--nf-red);
+}
+
+.nf-switch-row input[type="checkbox"]:checked::after {
+  transform: translateX(20px);
+}
+
+/* ---- TOAST ---- */
+.nf-toast {
+  position: fixed;
+  bottom: 136px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(calc(100% - 32px), 520px);
+  background: var(--nf-white);
+  color: var(--nf-ink-on-white);
+  border-radius: var(--r-sm);
+  padding: 12px var(--sp-4);
+  font-size: var(--fs-sub);
+  font-weight: 700;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.7);
+  z-index: var(--z-toast);
+}
