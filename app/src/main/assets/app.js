@@ -113,6 +113,7 @@
     filterYearBtn: document.getElementById('filterYearBtn'),
     filterSortBtn: document.getElementById('filterSortBtn'),
     filterResetBtn: document.getElementById('filterResetBtn'),
+    homeHideWatchedIconBtn: document.getElementById('homeHideWatchedIconBtn'),
     continueSection: document.getElementById('continueSection'),
     continueList: document.getElementById('continueList'),
     forYouSection: document.getElementById('forYouSection'),
@@ -3742,6 +3743,12 @@
 
   function syncHideWatchedButtons() {
     const active = Boolean(settings.hideWatched);
+    if (els.homeHideWatchedIconBtn) {
+      els.homeHideWatchedIconBtn.setAttribute('aria-pressed', String(active));
+      const label = t('hideWatchedBtn');
+      els.homeHideWatchedIconBtn.setAttribute('aria-label', label);
+      els.homeHideWatchedIconBtn.setAttribute('title', label);
+    }
     if (els.hideWatchedBtn) {
       els.hideWatchedBtn.hidden = queryState.scope === 'watchlist';
       els.hideWatchedBtn.setAttribute('aria-pressed', String(active));
@@ -3749,11 +3756,16 @@
     if (els.searchHideWatchedBtn) {
       els.searchHideWatchedBtn.setAttribute('aria-pressed', String(active));
     }
+    if (els.hideWatchedCheck) {
+      els.hideWatchedCheck.checked = active;
+    }
   }
 
   function toggleHideWatched() {
-    saveSettings(Object.assign({}, settings, { hideWatched: !settings.hideWatched }));
+    const next = !settings.hideWatched;
+    saveSettings(Object.assign({}, settings, { hideWatched: next }));
     syncHideWatchedButtons();
+    showToast(next ? t('toastHideWatchedOn') : t('toastHideWatchedOff'));
     if (displayedItems.length > 0 && queryState.scope !== 'watchlist') {
       renderMovieCards(displayedItems);
     }
@@ -4905,6 +4917,7 @@
   });
   els.collectionsBtn.addEventListener('click', () => openCollectionsSheet());
   els.surpriseMeBtn.addEventListener('click', () => openSurpriseMe());
+  if (els.homeHideWatchedIconBtn) els.homeHideWatchedIconBtn.addEventListener('click', toggleHideWatched);
   if (els.hideWatchedBtn) els.hideWatchedBtn.addEventListener('click', toggleHideWatched);
   if (els.searchHideWatchedBtn) els.searchHideWatchedBtn.addEventListener('click', toggleHideWatched);
   if (els.forYouSeeAllBtn) {

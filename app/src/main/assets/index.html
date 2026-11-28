@@ -57,13 +57,19 @@
         <button type="button" class="home-scope-tab" id="collectionsBtn" data-i18n="scopeLists">Collections ▾</button>
       </div>
 
-      <!-- Row 2: Lightweight Compact Filter Dropdowns (Reset placed first so it never clips off-screen) -->
+      <!-- Row 2: Compact Filter Dropdowns + Hide Watched & Reset icons (fits 100% viewport width) -->
       <div id="filtersRow" class="home-refine-bar">
-        <button type="button" class="refine-chip refine-chip--reset" id="filterResetBtn" hidden>✕ <span data-i18n="reset">Reset</span></button>
         <button type="button" class="refine-chip" id="filterGenreBtn">Genre ▾</button>
         <button type="button" class="refine-chip" id="filterYearBtn">Year ▾</button>
         <button type="button" class="refine-chip" id="filterRatingBtn">Rating ▾</button>
         <button type="button" class="refine-chip" id="filterSortBtn">Popular ▾</button>
+        <button type="button" class="refine-icon-btn" id="homeHideWatchedIconBtn" aria-pressed="false" aria-label="Hide watched" title="Hide watched">
+          <svg class="eye-open-svg" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
+          <svg class="eye-off-svg" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"/><path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c6.4 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68"/><path d="M6.61 6.61A13.53 13.53 0 0 0 2 12s3.6 7 10 7a9.74 9.74 0 0 0 5.39-1.61"/><line x1="2" y1="2" x2="22" y2="22"/></svg>
+        </button>
+        <button type="button" class="refine-icon-btn refine-icon-btn--reset" id="filterResetBtn" hidden aria-label="Reset filters" title="Reset filters">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
       </div>
 
       <!-- My List Filters & Custom Lists Row (shown only on My List) -->
@@ -488,6 +494,12 @@
         </button>
       </div>
 
+      <h3 data-i18n="settingsBrowsing">Browsing</h3>
+      <label class="nf-switch-row">
+        <input id="hideWatchedCheck" type="checkbox">
+        <span data-i18n="settingsHideWatched">Hide watched movies &amp; shows</span>
+      </label>
+
       <h3 data-i18n="settingsAppearance">Appearance & language</h3>
       <label for="themeModeSelect" data-i18n="settingsTheme">Theme</label>
       <select id="themeModeSelect" class="settings-select">
@@ -542,10 +554,6 @@
       <label class="nf-switch-row">
         <input id="autoCleanDlCheck" type="checkbox">
         <span data-i18n="settingsAutoCleanDl">Auto-delete watched offline downloads</span>
-      </label>
-      <label class="nf-switch-row">
-        <input id="hideWatchedCheck" type="checkbox">
-        <span data-i18n="settingsHideWatched">Hide watched titles by default</span>
       </label>
 
       <h3 data-i18n="settingsBackupSection">Library backup & restore</h3>
