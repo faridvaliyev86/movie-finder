@@ -75,6 +75,8 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -159,7 +161,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         "(?:(\\d+):)?(\\d{2}):(\\d{2})[.,](\\d{3})\\s*-->\\s*(?:(\\d+):)?(\\d{2}):(\\d{2})[.,](\\d{3})"
     );
 
-    private static final class SubtitleCue {
+    static final class SubtitleCue {
         final int startMs;
         final int endMs;
         final String text;
@@ -202,6 +204,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
     }
 
     private final Handler handler = new Handler(Looper.getMainLooper());
+    private final ExecutorService ioExecutor = Executors.newFixedThreadPool(2);
     private ExoPlayer player;
     private PlayerView playerView;
     private ProgressBar spinner;
@@ -1627,7 +1630,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
 
     private void searchOnlineSubtitles() {
         Toast.makeText(this, tr("Searching OpenSubtitles...", "Поиск OpenSubtitles..."), Toast.LENGTH_SHORT).show();
-        new Thread(() -> {
+        ioExecutor.execute(() -> {
             HttpURLConnection conn = null;
             try {
                 String path = isSeries && !season.isEmpty() && !episode.isEmpty()
@@ -1690,7 +1693,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
             } finally {
                 if (conn != null) conn.disconnect();
             }
-        }).start();
+        });
     }
 
     private String getSubtitleButtonLabel() {
@@ -1710,7 +1713,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         }
         SubTrack track = subtitles.get(index);
         showHud("CC · " + track.label);
-        new Thread(() -> {
+        ioExecutor.execute(() -> {
             if (track.url.startsWith("file://")) {
                 try (FileInputStream fis = new FileInputStream(new File(URI.create(track.url)))) {
                     String text = readAllUtf8(fis);
@@ -1740,7 +1743,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
             } finally {
                 if (conn != null) conn.disconnect();
             }
-        }).start();
+        });
     }
 
     private void updateSubtitleOverlay(int posMs) {
@@ -1795,7 +1798,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         }
     }
 
-    private static List<SubtitleCue> parseSubtitles(String raw) {
+    static List<SubtitleCue> parseSubtitles(String raw) {
         List<SubtitleCue> list = new ArrayList<>();
         if (raw == null || raw.isEmpty()) return list;
         String clean = raw.replace("\uFEFF", "").replace("\r\n", "\n");
@@ -1902,6 +1905,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
     private void finishWithAction(String action) {
         PhonePlaybackService.setCommandListener(null);
         PhonePlaybackService.stop(this);
+        ioExecutor.shutdownNow();
         saveCurrentProgress(completedSent);
         double posSec = player != null ? Math.max(0.0, player.getCurrentPosition() / 1000.0) : 0.0;
         double durSec = player != null && player.getDuration() > 0 ? player.getDuration() / 1000.0 : 0.0;
@@ -1930,6 +1934,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         }
     }
 
+    @SuppressLint("SourceLockedOrientationActivity")
     private void setupOrientationSensor() {
         currentOrientationBand = isCurrentlyLandscape() ? 1 : 0;
         orientationListener = new OrientationEventListener(this, SensorManager.SENSOR_DELAY_NORMAL) {
@@ -1983,6 +1988,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         };
     }
 
+    @SuppressLint("SourceLockedOrientationActivity")
     private void toggleOrientationManual() {
         lastSensorRotateMs = System.currentTimeMillis();
         manualOrientationLock = true;
@@ -2043,6 +2049,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         if (activeInstance == this) activeInstance = null;
         PhonePlaybackService.setCommandListener(null);
         PhonePlaybackService.stop(this);
+        ioExecutor.shutdownNow();
         if (orientationListener != null) {
             orientationListener.disable();
             orientationListener = null;

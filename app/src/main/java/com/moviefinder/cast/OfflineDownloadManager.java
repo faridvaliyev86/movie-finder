@@ -36,6 +36,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public final class OfflineDownloadManager {
     private static final String TAG = "OfflineDownloads";
     private static final String INDEX_FILE = "offline_downloads.json";
+    private static final long MIN_FREE_BYTES = 250L * 1024L * 1024L;
 
     public static final String STATUS_DOWNLOADING = "DOWNLOADING";
     public static final String STATUS_PAUSED = "PAUSED";
@@ -53,10 +54,10 @@ public final class OfflineDownloadManager {
         public final String mediaKey;
         public final String imdbId;
         public final String pageUrl;
-        public final String downloadUrl;
-        public final String referer;
+        public volatile String downloadUrl;
+        public volatile String referer;
         public final String userAgent;
-        public final String cookie;
+        public volatile String cookie;
         public final String mimeType;
         public final String videoPath;
         public final String posterUrl;
@@ -67,6 +68,7 @@ public final class OfflineDownloadManager {
         public volatile String status;
         public volatile long bytesDownloaded;
         public volatile long totalBytes;
+        public volatile int completedSegments;
         public volatile String errorMessage;
         public final long createdAt;
 
@@ -127,6 +129,7 @@ public final class OfflineDownloadManager {
                 o.put("status", status);
                 o.put("bytesDownloaded", bytesDownloaded);
                 o.put("totalBytes", totalBytes);
+                o.put("completedSegments", completedSegments);
                 int pct = totalBytes > 0 ? (int) Math.min(100L, (bytesDownloaded * 100L) / totalBytes)
                     : (STATUS_COMPLETED.equals(status) ? 100 : 0);
                 o.put("progressPct", pct);
@@ -146,7 +149,7 @@ public final class OfflineDownloadManager {
             if (STATUS_DOWNLOADING.equals(status)) {
                 status = STATUS_PAUSED;
             }
-            return new DownloadItem(
+            DownloadItem item = new DownloadItem(
                 id,
                 o.optString("title", "Movie"),
                 o.optString("quality", ""),
@@ -170,6 +173,8 @@ public final class OfflineDownloadManager {
                 o.optString("errorMessage", ""),
                 o.optLong("createdAt", System.currentTimeMillis())
             );
+            item.completedSegments = Math.max(0, o.optInt("completedSegments", 0));
+            return item;
         }
     }
 
@@ -189,6 +194,7 @@ public final class OfflineDownloadManager {
         if (moviesDir == null) moviesDir = new File(appContext.getFilesDir(), "movies");
         this.baseDir = new File(moviesDir, "offline");
         if (!this.baseDir.exists()) this.baseDir.mkdirs();
+        LocalStreamProxy.getInstance().setAllowedLocalRoot(this.baseDir);
         this.indexFile = new File(this.baseDir, INDEX_FILE);
         loadIndex();
     }
@@ -240,6 +246,20 @@ public final class OfflineDownloadManager {
         String downloadUrl, String referer, String userAgent, String cookie,
         String posterUrl, String subtitleLabel, String subtitleUrl
     ) {
+        // Deduplicate by mediaKey so repeated taps or batch re-queues never duplicate files on disk
+        if (mediaKey != null && !mediaKey.isEmpty()) {
+            DownloadItem existing = findByMediaKey(mediaKey);
+            if (existing != null) {
+                if (STATUS_COMPLETED.equals(existing.status) || STATUS_DOWNLOADING.equals(existing.status)) {
+                    return existing.id;
+                }
+                existing.downloadUrl = downloadUrl == null ? existing.downloadUrl : downloadUrl;
+                existing.referer = referer == null ? existing.referer : referer;
+                existing.cookie = cookie == null ? existing.cookie : cookie;
+                resumeDownload(existing.id);
+                return existing.id;
+            }
+        }
         String id = UUID.randomUUID().toString().replace("-", "").substring(0, 12);
         boolean isHls = downloadUrl != null && downloadUrl.toLowerCase(Locale.ROOT).contains(".m3u8");
         String ext = isHls ? ".ts" : ".mp4";
@@ -318,7 +338,42 @@ public final class OfflineDownloadManager {
         }
     }
 
+    public DownloadItem findByMediaKey(String mediaKey) {
+        if (mediaKey == null || mediaKey.isEmpty()) return null;
+        synchronized (items) {
+            for (DownloadItem it : items.values()) {
+                if (mediaKey.equals(it.mediaKey)) return it;
+            }
+        }
+        return null;
+    }
+
+    public boolean deleteByMediaKey(String mediaKey) {
+        DownloadItem found = findByMediaKey(mediaKey);
+        if (found == null || !STATUS_COMPLETED.equals(found.status)) return false;
+        deleteDownload(found.id);
+        return true;
+    }
+
+    public boolean refreshDownloadUrlAndResume(String id, String newUrl, String referer, String cookie) {
+        DownloadItem item = items.get(id);
+        if (item == null || newUrl == null || newUrl.isEmpty()) return false;
+        item.downloadUrl = newUrl;
+        if (referer != null && !referer.isEmpty()) item.referer = referer;
+        if (cookie != null) item.cookie = cookie;
+        item.errorMessage = "";
+        resumeDownload(id);
+        return true;
+    }
+
     private void enqueueWorker(DownloadItem item) {
+        if (baseDir.getUsableSpace() > 0 && baseDir.getUsableSpace() < MIN_FREE_BYTES) {
+            item.status = STATUS_FAILED;
+            item.errorMessage = "Low storage (< 250 MB free)";
+            saveIndex();
+            notifyChanged();
+            return;
+        }
         AtomicBoolean cancelled = new AtomicBoolean(false);
         cancelFlags.put(item.id, cancelled);
         DownloadService.start(appContext, item.title, 0);
@@ -432,14 +487,19 @@ public final class OfflineDownloadManager {
         }
 
         File outFile = new File(item.videoPath);
+        int startSeg = (outFile.exists() && outFile.length() > 0 && item.completedSegments > 0 && item.completedSegments < segments.size())
+            ? item.completedSegments : 0;
         item.totalBytes = segments.size();
-        item.bytesDownloaded = 0;
-        long bytesWritten = 0L;
+        item.bytesDownloaded = startSeg;
+        long bytesWritten = startSeg > 0 ? outFile.length() : 0L;
         long lastEmit = 0L;
-        try (FileOutputStream fos = new FileOutputStream(outFile, false)) {
+        try (FileOutputStream fos = new FileOutputStream(outFile, startSeg > 0)) {
             byte[] buf = new byte[64 * 1024];
-            for (int i = 0; i < segments.size(); i++) {
-                if (cancelled.get()) return;
+            for (int i = startSeg; i < segments.size(); i++) {
+                if (cancelled.get()) {
+                    item.completedSegments = i;
+                    return;
+                }
                 HttpURLConnection segConn = openConnection(segments.get(i), item.referer, item.userAgent, item.cookie, 0L);
                 try {
                     if (segConn.getResponseCode() < 200 || segConn.getResponseCode() >= 300) {
@@ -455,20 +515,27 @@ public final class OfflineDownloadManager {
                 } finally {
                     segConn.disconnect();
                 }
+                if (cancelled.get()) {
+                    item.completedSegments = i;
+                    return;
+                }
+                item.completedSegments = i + 1;
                 item.bytesDownloaded = i + 1;
                 long now = System.currentTimeMillis();
                 if (now - lastEmit > 600L || i == segments.size() - 1) {
                     lastEmit = now;
+                    saveIndex();
                     notifyChanged();
                     updateServiceNotification(item);
                 }
             }
         }
+        item.completedSegments = segments.size();
         item.bytesDownloaded = bytesWritten;
         item.totalBytes = bytesWritten;
     }
 
-    private static List<String> extractHlsSegments(String manifest, String baseUrl) {
+    static List<String> extractHlsSegments(String manifest, String baseUrl) {
         List<String> list = new ArrayList<>();
         if (manifest == null) return list;
         for (String raw : manifest.split("\\r?\\n")) {
@@ -557,8 +624,21 @@ public final class OfflineDownloadManager {
     }
 
     private void updateServiceNotification(DownloadItem item) {
-        int pct = item.totalBytes > 0 ? (int) Math.min(100L, (item.bytesDownloaded * 100L) / item.totalBytes) : 0;
-        DownloadService.updateProgress(appContext, item.title, pct);
+        int activeCount = 0;
+        long pctSum = 0L;
+        synchronized (items) {
+            for (DownloadItem it : items.values()) {
+                if (STATUS_DOWNLOADING.equals(it.status)) {
+                    activeCount++;
+                    long p = it.totalBytes > 0 ? Math.min(100L, (it.bytesDownloaded * 100L) / it.totalBytes) : 0L;
+                    pctSum += p;
+                }
+            }
+        }
+        int avgPct = activeCount > 0
+            ? (int) (pctSum / activeCount)
+            : (item.totalBytes > 0 ? (int) Math.min(100L, (item.bytesDownloaded * 100L) / item.totalBytes) : 0);
+        DownloadService.updateProgress(appContext, item.title, avgPct, Math.max(1, activeCount));
     }
 
     private void notifyChanged() {

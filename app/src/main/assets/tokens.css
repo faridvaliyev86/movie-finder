@@ -33,6 +33,8 @@
   --nf-toast-ink: #000000;
   --nf-skel-a: #141414;
   --nf-skel-b: #232323;
+  --nf-poster-fallback-bg: linear-gradient(160deg, #252525, #111111);
+  --nf-poster-fallback-ink: #ffffff;
   --nf-slider-track: rgba(255, 255, 255, 0.24);
   --nf-progress-track: rgba(255, 255, 255, 0.22);
 
@@ -119,6 +121,8 @@
   --nf-toast-ink: #ffffff;
   --nf-skel-a: #e7e7eb;
   --nf-skel-b: #f3f3f6;
+  --nf-poster-fallback-bg: linear-gradient(160deg, #e5e5ea, #d4d4dc);
+  --nf-poster-fallback-ink: #18181b;
   --nf-slider-track: rgba(0, 0, 0, 0.16);
   --nf-progress-track: rgba(0, 0, 0, 0.14);
 
@@ -156,6 +160,8 @@
     --nf-toast-ink: #ffffff;
     --nf-skel-a: #e7e7eb;
     --nf-skel-b: #f3f3f6;
+    --nf-poster-fallback-bg: linear-gradient(160deg, #e5e5ea, #d4d4dc);
+    --nf-poster-fallback-ink: #18181b;
     --nf-slider-track: rgba(0, 0, 0, 0.16);
     --nf-progress-track: rgba(0, 0, 0, 0.14);
     --nf-text: #111111;

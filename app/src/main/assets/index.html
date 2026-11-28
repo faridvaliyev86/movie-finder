@@ -9,6 +9,7 @@
   <script defer src="i18n.js"></script>
   <script defer src="imdb.js"></script>
   <script defer src="rezka.js"></script>
+  <script defer src="storage.js"></script>
   <script defer src="app.js"></script>
 </head>
 <body>
@@ -514,6 +515,10 @@
         <input id="autoNextCheck" type="checkbox">
         <span data-i18n="settingsAutoNext">Auto-play next episode (series)</span>
       </label>
+      <label class="nf-switch-row">
+        <input id="autoCleanDlCheck" type="checkbox">
+        <span data-i18n="settingsAutoCleanDl">Auto-delete watched offline downloads</span>
+      </label>
 
       <h3 data-i18n="settingsBackupSection">Library backup & restore</h3>
       <div class="inline-row">
@@ -535,6 +540,21 @@
       </div>
 
       <p id="appVersion" class="version-label"></p>
+    </form>
+  </dialog>
+
+  <!-- IN-APP INPUT MODAL (replaces window.prompt which doesn't show in Android WebView) -->
+  <dialog id="inputDialog">
+    <form id="inputDialogForm" method="dialog" class="settings-card">
+      <div class="nf-section-head">
+        <h2 id="inputDialogTitle">Input</h2>
+        <button id="inputDialogCloseBtn" type="button" class="nf-icon-btn nf-icon-btn--sm" aria-label="Close">✕</button>
+      </div>
+      <input id="inputDialogField" type="text" autocomplete="off">
+      <div class="inline-row" style="margin-top:14px">
+        <button id="inputDialogCancelBtn" type="button" class="nf-btn nf-btn--sm nf-btn--dark" style="flex:1" data-i18n="cancel">Cancel</button>
+        <button id="inputDialogSubmitBtn" type="submit" class="nf-btn nf-btn--sm nf-btn--white" style="flex:1" data-i18n="inputModalSave">Save</button>
+      </div>
     </form>
   </dialog>
 

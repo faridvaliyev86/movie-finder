@@ -87,11 +87,37 @@ public final class LocalStreamProxy {
         }
     );
     private final ExecutorService workers = Executors.newCachedThreadPool();
+    private volatile File allowedLocalRoot;
     private volatile ServerSocket serverSocket;
     private volatile boolean running;
     private volatile int port;
 
     private LocalStreamProxy() {}
+
+    public void setAllowedLocalRoot(File root) {
+        this.allowedLocalRoot = root;
+    }
+
+    static boolean isAllowedProxyTarget(boolean isSegmentEndpoint, String targetUrl) {
+        if (targetUrl == null || targetUrl.isEmpty()) return false;
+        if (targetUrl.startsWith("http://") || targetUrl.startsWith("https://")) return true;
+        return !isSegmentEndpoint && targetUrl.startsWith("file://");
+    }
+
+    static boolean isFileUnderRoot(File file, File root) {
+        if (file == null) return false;
+        if (root == null) return true;
+        try {
+            String canonFile = file.getCanonicalPath();
+            String canonRoot = root.getCanonicalPath();
+            if (!canonRoot.endsWith(File.separator)) {
+                canonRoot = canonRoot + File.separator;
+            }
+            return canonFile.startsWith(canonRoot);
+        } catch (IOException e) {
+            return false;
+        }
+    }
 
     public static LocalStreamProxy getInstance() {
         if (instance == null) {
@@ -208,6 +234,7 @@ public final class LocalStreamProxy {
 
             String token = null;
             String targetUrl = null;
+            boolean isSegmentEndpoint = false;
             if (rawPath.startsWith("/s/")) {
                 String rest = rawPath.substring(3);
                 int slash = rest.indexOf('/');
@@ -217,6 +244,7 @@ public final class LocalStreamProxy {
                     targetUrl = cfg.targetUrl;
                 }
             } else if (rawPath.startsWith("/p?")) {
+                isSegmentEndpoint = true;
                 Map<String, String> query = parseQuery(rawPath.substring(3));
                 token = query.get("t");
                 String encodedUrl = query.get("u");
@@ -226,8 +254,7 @@ public final class LocalStreamProxy {
             }
 
             StreamConfig cfg = token == null ? null : sessions.get(token);
-            boolean validScheme = targetUrl != null
-                && (targetUrl.startsWith("http://") || targetUrl.startsWith("https://") || targetUrl.startsWith("file://"));
+            boolean validScheme = isAllowedProxyTarget(isSegmentEndpoint, targetUrl);
             if (cfg == null || !validScheme) {
                 sendSimpleError(out, 404, "Stream Not Found");
                 return;
@@ -257,7 +284,7 @@ public final class LocalStreamProxy {
             sendSimpleError(out, 404, "Invalid File Path");
             return;
         }
-        if (!file.exists() || !file.isFile()) {
+        if (!file.exists() || !file.isFile() || !isFileUnderRoot(file, allowedLocalRoot)) {
             sendSimpleError(out, 404, "File Not Found");
             return;
         }

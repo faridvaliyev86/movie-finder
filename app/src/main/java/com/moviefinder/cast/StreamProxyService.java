@@ -26,6 +26,8 @@ import androidx.media.VolumeProviderCompat;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
  * Foreground mediaPlayback service that:
@@ -72,6 +74,7 @@ public final class StreamProxyService extends Service {
     private static volatile StreamProxyService activeService;
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private final ExecutorService artExecutor = Executors.newSingleThreadExecutor();
     private WifiManager.WifiLock wifiLock;
     private MediaSessionCompat mediaSession;
     private VolumeProviderCompat volumeProvider;
@@ -366,7 +369,7 @@ public final class StreamProxyService extends Service {
     private void maybeFetchPoster(String url) {
         if (url == null || url.isEmpty() || !url.startsWith("http") || url.equals(currentPosterUrl)) return;
         currentPosterUrl = url;
-        new Thread(() -> {
+        artExecutor.execute(() -> {
             HttpURLConnection conn = null;
             try {
                 conn = (HttpURLConnection) new URL(url).openConnection();
@@ -392,12 +395,13 @@ public final class StreamProxyService extends Service {
             } finally {
                 if (conn != null) conn.disconnect();
             }
-        }).start();
+        });
     }
 
     @Override
     public void onDestroy() {
         activeService = null;
+        artExecutor.shutdownNow();
         if (mediaSession != null) {
             mediaSession.setActive(false);
             mediaSession.release();

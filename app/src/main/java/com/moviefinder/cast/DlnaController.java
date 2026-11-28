@@ -523,7 +523,7 @@ public final class DlnaController {
         }
     }
 
-    private static String buildDidlLite(String title, String url, String mime, String subtitleUrl) {
+    static String buildDidlLite(String title, String url, String mime, String subtitleUrl) {
         String proto = "http-get:*:" + mime + ":DLNA.ORG_OP=01;DLNA.ORG_FLAGS=01700000000000000000000000000000";
         StringBuilder sb = new StringBuilder();
         sb.append("<DIDL-Lite xmlns=\"urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/\" ")
@@ -552,7 +552,7 @@ public final class DlnaController {
         return null;
     }
 
-    private static String extractXmlTag(String xml, String tag) {
+    static String extractXmlTag(String xml, String tag) {
         if (xml == null) return null;
         Pattern p = Pattern.compile("<(?:[a-zA-Z0-9_-]+:)?" + tag + "[^>]*>(.*?)</(?:[a-zA-Z0-9_-]+:)?" + tag + ">",
             Pattern.DOTALL | Pattern.CASE_INSENSITIVE);
@@ -560,14 +560,14 @@ public final class DlnaController {
         return m.find() ? m.group(1).trim() : null;
     }
 
-    private static String formatDlnaTime(long totalSeconds) {
+    static String formatDlnaTime(long totalSeconds) {
         long hrs = totalSeconds / 3600;
         long mins = (totalSeconds % 3600) / 60;
         long secs = totalSeconds % 60;
         return String.format(Locale.US, "%02d:%02d:%02d", hrs, mins, secs);
     }
 
-    private static double parseDlnaTime(String str) {
+    static double parseDlnaTime(String str) {
         if (str == null) return -1;
         String[] parts = str.trim().split(":");
         if (parts.length != 3) return -1;

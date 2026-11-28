@@ -1,0 +1,46 @@
+package com.moviefinder.cast;
+
+import org.junit.Test;
+
+import java.util.List;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertTrue;
+
+public class MediaHelpersTest {
+
+    @Test
+    public void extractHlsSegmentsResolvesRelativeAndAbsoluteUrls() {
+        String manifest = "#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXTINF:6.0,\nseg0.ts\n#EXTINF:6.0,\n/hls/seg1.ts\nhttps://other.cdn/seg2.ts\n";
+        List<String> segs = OfflineDownloadManager.extractHlsSegments(manifest, "https://cdn.example.com/movies/master/index.m3u8");
+        assertEquals(3, segs.size());
+        assertEquals("https://cdn.example.com/movies/master/seg0.ts", segs.get(0));
+        assertEquals("https://cdn.example.com/hls/seg1.ts", segs.get(1));
+        assertEquals("https://other.cdn/seg2.ts", segs.get(2));
+    }
+
+    @Test
+    public void dlnaXmlAndTimeHelpersParseAndEscapeCleanly() {
+        String soap = "<s:Envelope><u:GetPositionInfoResponse><RelTime>01:02:03.5</RelTime><TrackDuration>02:00:00</TrackDuration></u:GetPositionInfoResponse></s:Envelope>";
+        assertEquals("01:02:03.5", DlnaController.extractXmlTag(soap, "RelTime"));
+        assertEquals(3723.5, DlnaController.parseDlnaTime("01:02:03.5"), 0.01);
+        assertEquals("01:02:03", DlnaController.formatDlnaTime(3723L));
+
+        String didl = DlnaController.buildDidlLite("Tom & Jerry", "http://192.168.1.5:8080/m.mp4", "video/mp4", "http://192.168.1.5:8080/sub.vtt");
+        assertTrue(didl.contains("Tom &amp; Jerry"));
+        assertTrue(didl.contains("CaptionInfoEx"));
+        assertTrue(didl.contains("sub.vtt"));
+    }
+
+    @Test
+    public void phonePlayerParsesSrtAndVttSubtitlesCleanly() {
+        String srt = "1\r\n00:00:01,500 --> 00:00:04,250\r\n<i>Hello</i> world\r\nSecond line\r\n\r\n2\r\n00:01:00.000 --> 00:01:03.000\r\nWebVTT style\r\n";
+        List<PhonePlayerActivity.SubtitleCue> cues = PhonePlayerActivity.parseSubtitles(srt);
+        assertEquals(2, cues.size());
+        assertEquals(1500, cues.get(0).startMs);
+        assertEquals(4250, cues.get(0).endMs);
+        assertEquals("Hello world\nSecond line", cues.get(0).text);
+        assertEquals(60000, cues.get(1).startMs);
+        assertEquals("WebVTT style", cues.get(1).text);
+    }
+}

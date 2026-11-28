@@ -330,3 +330,27 @@ test('RezkaCatalog watch history bucketing, sorting, and filtering work like You
   assert.deepEqual(rezka.sortAndFilterWatchHistory(items, { type: 'series' }).map(x => x.id), ['2']);
   assert.deepEqual(rezka.sortAndFilterWatchHistory(items, { query: 'cep' }).map(x => x.id), ['1']);
 });
+
+test('AppI18n maintains 100% EN/RU key parity', () => {
+  const enKeys = Object.keys(i18n.STRINGS.en).sort();
+  const ruKeys = Object.keys(i18n.STRINGS.ru).sort();
+  assert.deepEqual(ruKeys, enKeys);
+});
+
+test('LibraryStore syncs native SharedPreferences progress into Continue Watching and Watch History', () => {
+  const store = require('../app/src/main/assets/storage.js');
+  const cont = [{ mediaKey: 'k1', title: 'Dune', positionSec: 100, durationSec: 9000 }];
+  const hist = [
+    { mediaKey: 'k1', title: 'Dune', positionSec: 100, durationSec: 9000 },
+    { mediaKey: 'k2', title: 'Ep 1', positionSec: 50, durationSec: 3000 }
+  ];
+  const res = store.syncNativeProgressIntoLists(cont, hist, {
+    k1: { pos: 2400, dur: 9000 },
+    k2: { pos: 2800, dur: 3000 }
+  });
+  assert.equal(res.continueChanged, true);
+  assert.equal(res.historyChanged, true);
+  assert.equal(cont[0].positionSec, 2400);
+  assert.equal(hist[0].positionSec, 2400);
+  assert.deepEqual(res.completedKeys, ['k2']);
+});

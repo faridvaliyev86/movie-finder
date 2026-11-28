@@ -32,6 +32,8 @@ import org.json.JSONObject;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
  * Manages Google Cast sessions, device picker dialogs, media loading,
@@ -96,6 +98,7 @@ public final class CastController {
     private final AppCompatActivity activity;
     private final StateListener listener;
     private final Handler handler = new Handler(Looper.getMainLooper());
+    private final ExecutorService castWorker = Executors.newSingleThreadExecutor();
     private CastContext castContext;
     private SessionManager sessionManager;
     private CastSession currentSession;
@@ -221,6 +224,7 @@ public final class CastController {
 
     public void onDestroy() {
         stopPolling();
+        castWorker.shutdownNow();
         if (currentSession != null && currentSession.getRemoteMediaClient() != null) {
             currentSession.getRemoteMediaClient().unregisterCallback(mediaCallback);
         }
@@ -276,7 +280,7 @@ public final class CastController {
     }
 
     private void startCastMediaOnWorker(PendingCastRequest req) {
-        new Thread(() -> {
+        castWorker.execute(() -> {
             try {
                 String streamUrlToCast = req.url;
                 String mime = resolveMimeType(req.url, req.contentType);
@@ -378,7 +382,7 @@ public final class CastController {
                 Log.e(TAG, "castMedia error", e);
                 listener.onCastEvent("error", "Cast failed: " + e.getMessage());
             }
-        }).start();
+        });
     }
 
     public void togglePlayPause() {

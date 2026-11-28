@@ -3,16 +3,17 @@
   const catalog = window.RezkaCatalog;
   const imdb = window.ImdbEngine;
   const i18n = window.AppI18n;
+  const store = window.LibraryStore;
   const t = (key, vars) => (i18n ? i18n.t(key, vars) : key);
 
-  const SETTINGS_KEY = 'mf_settings_v1';
-  const HISTORY_KEY = 'mf_search_history_v1';
-  const CONTINUE_KEY = 'mf_continue_v1';
-  const WATCH_HISTORY_KEY = 'mf_watch_history_v1';
-  const WATCHLIST_KEY = 'mf_watchlist_v1';
-  const CUSTOM_LISTS_KEY = 'mf_custom_lists_v1';
-  const WATCHED_KEY = 'mf_watched_v1';
-  const RATINGS_KEY = 'mf_ratings_v1';
+  const SETTINGS_KEY = store ? store.KEYS.SETTINGS : 'mf_settings_v1';
+  const HISTORY_KEY = store ? store.KEYS.SEARCH_HISTORY : 'mf_search_history_v1';
+  const CONTINUE_KEY = store ? store.KEYS.CONTINUE : 'mf_continue_v1';
+  const WATCH_HISTORY_KEY = store ? store.KEYS.WATCH_HISTORY : 'mf_watch_history_v1';
+  const WATCHLIST_KEY = store ? store.KEYS.WATCHLIST : 'mf_watchlist_v1';
+  const CUSTOM_LISTS_KEY = store ? store.KEYS.CUSTOM_LISTS : 'mf_custom_lists_v1';
+  const WATCHED_KEY = store ? store.KEYS.WATCHED : 'mf_watched_v1';
+  const RATINGS_KEY = store ? store.KEYS.RATINGS : 'mf_ratings_v1';
 
   const historyUiState = { sort: 'newest', type: 'all', query: '' };
   const myListState = { filter: 'all' }; // 'all' | 'unwatched' | 'movie' | 'series' | 'list:<id>'
@@ -245,11 +246,19 @@
     mirrorInput: document.getElementById('mirrorInput'),
     backupMirrorsInput: document.getElementById('backupMirrorsInput'),
     autoNextCheck: document.getElementById('autoNextCheck'),
+    autoCleanDlCheck: document.getElementById('autoCleanDlCheck'),
     useProxyCheck: document.getElementById('useProxyCheck'),
     exportBackupBtn: document.getElementById('exportBackupBtn'),
     importBackupBtn: document.getElementById('importBackupBtn'),
     customSiteInput: document.getElementById('customSiteInput'),
     openCustomSiteBtn: document.getElementById('openCustomSiteBtn'),
+    inputDialog: document.getElementById('inputDialog'),
+    inputDialogForm: document.getElementById('inputDialogForm'),
+    inputDialogTitle: document.getElementById('inputDialogTitle'),
+    inputDialogField: document.getElementById('inputDialogField'),
+    inputDialogCloseBtn: document.getElementById('inputDialogCloseBtn'),
+    inputDialogCancelBtn: document.getElementById('inputDialogCancelBtn'),
+    inputDialogSubmitBtn: document.getElementById('inputDialogSubmitBtn'),
     toast: document.getElementById('toast')
   };
 
@@ -263,6 +272,7 @@
           : 'https://hdrezka.ag, https://hdrezka.me',
         useProxy: saved.useProxy !== false,
         autoNext: saved.autoNext !== false,
+        autoCleanDownloads: Boolean(saved.autoCleanDownloads),
         prefAudio: saved.prefAudio || 'default',
         prefQuality: saved.prefQuality || 'best',
         prefSub: saved.prefSub || 'off',
@@ -275,6 +285,7 @@
         backupMirrors: 'https://hdrezka.ag, https://hdrezka.me',
         useProxy: true,
         autoNext: true,
+        autoCleanDownloads: false,
         prefAudio: 'default',
         prefQuality: 'best',
         prefSub: 'off',
@@ -323,7 +334,9 @@
 
   function applyLanguage(lang, skipDynamicRefresh) {
     if (i18n) i18n.setLang(lang);
-    document.documentElement.lang = i18n ? i18n.getLang() : 'en';
+    const activeLang = i18n ? i18n.getLang() : 'en';
+    document.documentElement.lang = activeLang;
+    if (native && native.setAppLang) native.setAppLang(activeLang);
     document.querySelectorAll('[data-i18n]').forEach((el) => {
       const k = el.getAttribute('data-i18n');
       if (k) el.textContent = t(k);
@@ -365,6 +378,7 @@
       backupMirrors: String(next.backupMirrors || '').trim(),
       useProxy: next.useProxy !== false,
       autoNext: next.autoNext !== false,
+      autoCleanDownloads: Boolean(next.autoCleanDownloads),
       prefAudio: next.prefAudio || 'default',
       prefQuality: next.prefQuality || 'best',
       prefSub: next.prefSub || 'off',
@@ -401,6 +415,45 @@
     localStorage.setItem(RATINGS_KEY, JSON.stringify(map));
   }
 
+  let activeInputSubmit = null;
+
+  function openInputModal(title, placeholder, initialValue, onSubmit) {
+    if (!els.inputDialog || !els.inputDialogField) return;
+    activeInputSubmit = typeof onSubmit === 'function' ? onSubmit : null;
+    els.inputDialogTitle.textContent = title || '';
+    els.inputDialogField.placeholder = placeholder || '';
+    els.inputDialogField.value = initialValue || '';
+    els.inputDialog.showModal();
+    setTimeout(() => {
+      try {
+        els.inputDialogField.focus();
+        els.inputDialogField.select();
+      } catch (_) {}
+    }, 30);
+  }
+
+  function closeInputModal() {
+    activeInputSubmit = null;
+    if (els.inputDialog && els.inputDialog.open) els.inputDialog.close();
+  }
+
+  if (els.inputDialogForm) {
+    els.inputDialogForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const val = els.inputDialogField.value;
+      const cb = activeInputSubmit;
+      closeInputModal();
+      if (cb) cb(val);
+    });
+  }
+  if (els.inputDialogCloseBtn) els.inputDialogCloseBtn.addEventListener('click', closeInputModal);
+  if (els.inputDialogCancelBtn) els.inputDialogCancelBtn.addEventListener('click', closeInputModal);
+  if (els.inputDialog) {
+    els.inputDialog.addEventListener('click', (e) => {
+      if (e.target === els.inputDialog) closeInputModal();
+    });
+  }
+
   function openRatingSheet() {
     if (!currentMovie) return;
     const key = getTitleKey(currentMovie);
@@ -409,24 +462,31 @@
     for (let s = 10; s >= 1; s--) {
       opts.push({ value: String(s), label: '★ ' + s + ' / 10' });
     }
-    opts.push({ value: 'note', label: existing && existing.note ? '✎ Edit personal note…' : '✎ Add a short note…' });
-    if (existing) opts.push({ value: 'clear', label: '✕ Clear rating' });
+    opts.push({ value: 'note', label: existing && existing.note ? t('optEditNote') : t('optAddNote') });
+    if (existing) opts.push({ value: 'clear', label: t('optClearRating') });
 
-    openSheet('Rate ' + currentMovie.title, opts, existing ? String(existing.score) : '', (val) => {
+    openSheet(t('sheetRate', { title: currentMovie.title }), opts, existing ? String(existing.score) : '', (val) => {
       if (val === 'clear') {
         savePersonalRating(key, 0, '');
-        showToast('Rating cleared');
+        showToast(t('toastRatingCleared'));
       } else if (val === 'note') {
-        const nextNote = window.prompt('Short note for ' + currentMovie.title + ':', existing ? existing.note : '');
-        if (nextNote !== null) {
-          savePersonalRating(key, existing ? existing.score : 8, nextNote);
-          showToast('Note saved');
-        }
+        openInputModal(
+          t('notePromptTitle', { title: currentMovie.title }),
+          t('notePromptPlaceholder'),
+          existing ? existing.note : '',
+          (nextNote) => {
+            savePersonalRating(key, existing ? existing.score : 8, nextNote);
+            showToast(t('toastNoteSaved'));
+            renderMovieHeader();
+            if (displayedItems.length > 0) renderMovieCards(displayedItems);
+          }
+        );
+        return;
       } else {
         const sc = Number(val);
         savePersonalRating(key, sc, existing ? existing.note : '');
         setKeyWatched(key, true);
-        showToast('Rated ★ ' + sc + '/10');
+        showToast(t('toastRated', { s: sc }));
       }
       renderMovieHeader();
       if (displayedItems.length > 0) renderMovieCards(displayedItems);
@@ -437,16 +497,16 @@
     const unwatchedList = loadWatchlist().filter(x => !isKeyWatched(getTitleKey(x)));
     const opts = [];
     if (unwatchedList.length > 0) {
-      opts.push({ value: 'watchlist', label: '♥ Random from My List (' + unwatchedList.length + ' unwatched)' });
+      opts.push({ value: 'watchlist', label: t('surpriseMyList', { n: unwatchedList.length }) });
     }
     if (displayedItems.length > 0) {
-      opts.push({ value: 'grid', label: '★ Random from current list (' + displayedItems.length + ' titles)' });
+      opts.push({ value: 'grid', label: t('surpriseCurrent', { n: displayedItems.length }) });
     }
-    opts.push({ value: 'oscar', label: '🏆 Random Oscar Winner' });
-    opts.push({ value: 'world', label: '🌍 Random World Cinema Masterpiece' });
-    opts.push({ value: 'miniseries', label: '🎬 Random Mini-Series' });
+    opts.push({ value: 'oscar', label: t('surpriseOscar') });
+    opts.push({ value: 'world', label: t('surpriseWorld') });
+    opts.push({ value: 'miniseries', label: t('surpriseMini') });
 
-    openSheet('🎲 Surprise Me', opts, '', (val) => {
+    openSheet(t('sheetSurprise'), opts, '', (val) => {
       let pool = [];
       if (val === 'watchlist') pool = unwatchedList;
       else if (val === 'grid') pool = displayedItems.filter(x => !isKeyWatched(getTitleKey(x)));
@@ -455,11 +515,11 @@
         pool = (val === 'grid' ? displayedItems : (imdb.CURATED_COLLECTIONS[val] || unwatchedList));
       }
       if (!pool.length) {
-        showToast('No titles available to pick from.');
+        showToast(t('toastNoTitles'));
         return;
       }
       const picked = pool[Math.floor(Math.random() * pool.length)];
-      showToast('Picked: ' + picked.title);
+      showToast(t('toastPicked', { title: picked.title }));
       openMovieDetails(picked);
     });
   }
@@ -480,7 +540,7 @@
     if (native && native.exportBackupJson) {
       native.exportBackupJson(json);
     } else {
-      showToast('Backup export requires the Android app.');
+      showToast(t('toastAndroidOnly'));
     }
   }
 
@@ -510,15 +570,15 @@
       renderWatchHistory();
       if (displayedItems.length > 0) renderMovieCards(displayedItems);
       loadReleaseRadar();
-      showToast('Backup restored (' + loadWatchlist().length + ' saved, ' + Object.keys(loadWatchedMap()).length + ' watched)');
+      showToast(t('toastBackupRestored', { saved: loadWatchlist().length, watched: Object.keys(loadWatchedMap()).length }));
     } catch (e) {
-      showToast('Could not import backup: ' + e.message);
+      showToast(t('toastBackupImportErr', { err: e.message }));
     }
   };
 
   window.__openImdbDeepLink = async (imdbId) => {
     if (!imdbId || !/^tt\d+$/i.test(imdbId)) return;
-    showToast('Opening shared title...');
+    showToast(t('toastOpeningShared'));
     let res = await fetchJsonSafe(imdb.buildMetaUrl('movie', imdbId));
     let type = 'movie';
     if (!res || !res.meta || !res.meta.name) {
@@ -528,7 +588,7 @@
     if (res && res.meta && res.meta.name) {
       openMovieDetails(imdb.normalizeCinemetaItem(res.meta, type));
     } else {
-      showToast('Could not find IMDb title ' + imdbId);
+      showToast(t('toastImdbNotFound', { id: imdbId }));
     }
   };
 
@@ -576,23 +636,24 @@
   }
 
   function createCustomListPrompt(itemToAdd) {
-    const raw = window.prompt(t('promptNewList'), '');
-    const name = String(raw || '').trim();
-    if (!name) return;
-    const lists = loadCustomLists();
-    const id = 'cl_' + Date.now();
-    const entry = { id, name, items: [] };
-    if (itemToAdd) {
-      entry.items.push(normalizeSavedItem(itemToAdd));
-    }
-    lists.push(entry);
-    saveCustomLists(lists);
-    showToast(t('toastListCreated', { name }));
-    if (queryState.scope === 'watchlist') runImdbQuery(false);
+    openInputModal(t('newListModalTitle'), t('newListPlaceholder'), '', (raw) => {
+      const name = String(raw || '').trim();
+      if (!name) return;
+      const lists = loadCustomLists();
+      const id = 'cl_' + Date.now();
+      const entry = { id, name, items: [] };
+      if (itemToAdd) {
+        entry.items.push(normalizeSavedItem(itemToAdd));
+      }
+      lists.push(entry);
+      saveCustomLists(lists);
+      showToast(t('toastListCreated', { name }));
+      if (queryState.scope === 'watchlist') runImdbQuery(false);
+    });
   }
 
   function normalizeSavedItem(item) {
-    return {
+    return store ? store.normalizeSavedItem(item) : {
       key: getTitleKey(item),
       imdbId: item.imdbId || '',
       url: item.url || '',
@@ -725,30 +786,12 @@
     if (idx >= 0) {
       list.splice(idx, 1);
       saveWatchlist(list);
-      showToast('Removed from My List');
+      showToast(t('toastRemovedList'));
       return false;
     }
-    list.unshift({
-      key: k,
-      imdbId: item.imdbId || '',
-      url: item.url || '',
-      title: item.title || 'Movie',
-      year: item.year || 0,
-      yearText: item.yearText || (item.year ? String(item.year) : ''),
-      rating: item.rating || 0,
-      ratingText: item.ratingText || (item.rating > 0 ? Number(item.rating).toFixed(1) : ''),
-      genres: Array.isArray(item.genres) ? item.genres : [],
-      type: item.type || (item.isSeries ? 'series' : 'movie'),
-      kind: (item.type === 'series' || item.isSeries || item.kind === 'Series') ? 'Series' : 'Movie',
-      posterUrl: item.posterUrl || '',
-      fallbackPoster: item.fallbackPoster || '',
-      backdropUrl: item.backdropUrl || item.posterUrl || '',
-      description: item.description || '',
-      meta: item.meta || '',
-      savedAt: Date.now()
-    });
+    list.unshift(normalizeSavedItem(item));
     saveWatchlist(list);
-    showToast('Saved to My List');
+    showToast(t('toastAddedList'));
     return true;
   }
 
@@ -893,7 +936,7 @@
     if (tvAutoNextTimer || lastTvAutoNextKey === epKey) return;
     lastTvAutoNextKey = epKey;
     tvAutoNextSec = 8;
-    els.remoteNextText.textContent = 'Next episode in ' + tvAutoNextSec + 's';
+    els.remoteNextText.textContent = t('nextEpisodeIn', { s: tvAutoNextSec });
     els.remoteNextBanner.hidden = false;
     tvAutoNextTimer = setInterval(() => {
       tvAutoNextSec -= 1;
@@ -901,7 +944,7 @@
         cancelTvAutoNext();
         stepEpisode(1, 'tv');
       } else {
-        els.remoteNextText.textContent = 'Next episode in ' + tvAutoNextSec + 's';
+        els.remoteNextText.textContent = t('nextEpisodeIn', { s: tvAutoNextSec });
       }
     }, 1000);
   }
@@ -925,6 +968,7 @@
       }
       if (state.durationSec > 60 && state.positionSec >= state.durationSec * 0.90 && currentMovie) {
         setKeyWatched(getEpisodeWatchedKey(currentMovie, currentMovie.selectedSeason, currentMovie.selectedEpisode), true);
+        maybeAutoCleanWatchedDownload(getCurrentMediaKey());
       }
     }
     if (state.connected && state.playerState === 'PLAYING') {
@@ -948,6 +992,10 @@
   window.__openRemoteTab = () => switchTab('remote');
 
   window.__handleBack = () => {
+    if (els.inputDialog && els.inputDialog.open) {
+      closeInputModal();
+      return true;
+    }
     if (!els.sheetBackdrop.hidden) {
       closeSheet();
       return true;
@@ -1124,6 +1172,18 @@
           if (native && native.resumeDownload) native.resumeDownload(d.id);
         });
         actions.appendChild(resumeBtn);
+
+        if (d.status === 'FAILED' && d.pageUrl && native && native.refreshDownloadUrl) {
+          const refreshBtn = document.createElement('button');
+          refreshBtn.type = 'button';
+          refreshBtn.className = 'nf-btn nf-btn--xs nf-btn--dark';
+          refreshBtn.textContent = t('refreshLinkBtn');
+          refreshBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            refreshExpiredDownload(d);
+          });
+          actions.appendChild(refreshBtn);
+        }
       }
 
       const delBtn = document.createElement('button');
@@ -1145,10 +1205,76 @@
     }
   }
 
+  async function refreshExpiredDownload(d) {
+    if (!d || !d.pageUrl || !native || !native.loadRezkaMovie || !native.refreshDownloadUrl) return;
+    showToast(t('toastRefreshingLink', { title: d.title }));
+    try {
+      const rawJson = await callNativeAsync(id => native.loadRezkaMovie(id, d.pageUrl));
+      const data = JSON.parse(rawJson || '{}');
+      let streams = catalog.parseStreamsString(data.rawStreams || '');
+      const epMatch = String(d.mediaKey || '').match(/#S(\d+)E(\d+)$/i);
+      if (epMatch && data.id && Array.isArray(data.translators) && data.translators.length && native.fetchRezkaStreams) {
+        const tr = data.translators.find(x => x.active) || data.translators[0];
+        const epRaw = await callNativeAsync(id => native.fetchRezkaStreams(
+          id, String(data.id), String(tr.id), true, epMatch[1], epMatch[2],
+          String(tr.camrip || '0'), String(tr.ads || '0'), String(tr.director || '0')
+        ));
+        const epRes = JSON.parse(epRaw || '{}');
+        const epStreams = catalog.parseStreamsString(epRes.rawStreams || '');
+        if (epStreams.length) streams = epStreams;
+      }
+      if (!streams.length) throw new Error('No streams');
+      const picked = streams.find(s => s.quality === d.quality) || streams[0];
+      const freshUrl = picked.mp4Url || picked.hlsUrl || picked.url;
+      if (freshUrl && native.refreshDownloadUrl(d.id, freshUrl, d.pageUrl)) {
+        showToast(t('toastLinkRefreshed'));
+      } else {
+        showToast(t('toastLinkRefreshFailed'));
+      }
+    } catch (_) {
+      showToast(t('toastLinkRefreshFailed'));
+    }
+  }
+
+  function maybeAutoCleanWatchedDownload(mediaKey) {
+    if (!settings.autoCleanDownloads || !mediaKey || !native || !native.deleteDownloadByMediaKey) return;
+    try {
+      if (native.deleteDownloadByMediaKey(mediaKey)) {
+        showToast(t('toastAutoCleanedDl'));
+      }
+    } catch (_) {}
+  }
+
+  function syncNativeProgressToLibrary() {
+    if (!store || !native || !native.getAllSavedProgressJson) return;
+    try {
+      const progressMap = JSON.parse(native.getAllSavedProgressJson() || '{}');
+      const cont = loadContinueList();
+      const hist = loadWatchHistory();
+      const res = store.syncNativeProgressIntoLists(cont, hist, progressMap);
+      if (res.continueChanged) {
+        localStorage.setItem(CONTINUE_KEY, JSON.stringify(cont));
+        renderContinueList();
+      }
+      if (res.historyChanged) {
+        saveWatchHistory(hist);
+        if (activeTab === 'history') renderWatchHistory();
+      }
+      for (const mKey of res.completedKeys) {
+        maybeAutoCleanWatchedDownload(mKey);
+      }
+    } catch (_) {}
+  }
+
+  window.__onAppResumed = () => {
+    syncNativeProgressToLibrary();
+    refreshDownloadsFromNative();
+  };
+
   function openDownloadQualitySheet() {
     if (!currentMovie || !currentMovie.streams.length) return;
     if (!native || !native.startDownload) {
-      showToast('Offline downloads are only available in the Android app.');
+      showToast(t('toastAndroidOnly'));
       return;
     }
     const eps = currentMovie.isSeries ? getEpisodesForSeason(currentMovie.selectedSeason) : [];
@@ -1313,10 +1439,13 @@
       if (payload.positionSec > 3 && payload.mediaKey) {
         updateContinuePosition('', payload.mediaKey, payload.positionSec, payload.durationSec || 0);
       }
-      if (payload.completed && currentMovie) {
-        setKeyWatched(getEpisodeWatchedKey(currentMovie, currentMovie.selectedSeason, currentMovie.selectedEpisode), true);
-        renderMovieHeader();
-        if (displayedItems.length > 0 && activeTab === 'find') renderMovieCards(displayedItems);
+      if (payload.completed) {
+        if (payload.mediaKey) maybeAutoCleanWatchedDownload(payload.mediaKey);
+        if (currentMovie) {
+          setKeyWatched(getEpisodeWatchedKey(currentMovie, currentMovie.selectedSeason, currentMovie.selectedEpisode), true);
+          renderMovieHeader();
+          if (displayedItems.length > 0 && activeTab === 'find') renderMovieCards(displayedItems);
+        }
       }
       if (currentMovie) {
         if (payload.addedSubJson) {
@@ -1343,7 +1472,7 @@
         launchCurrentMovieOnPhone(payload.positionSec || 0);
       } else if (action === 'switchAudio' && currentMovie && payload.translatorId) {
         currentMovie.selectedTranslatorId = String(payload.translatorId);
-        showToast('Switching audio track...');
+        showToast(t('toastSwitchingAudio'));
         refreshStreamsForSelection('phoneResume', payload.positionSec || 0);
       } else if (action === 'prevEpisode' && currentMovie && currentMovie.isSeries) {
         stepEpisode(-1, 'phone');
@@ -1848,7 +1977,7 @@
         const wasStub = Number(item.durationSec) > 0 && Number(item.durationSec) <= 125;
         const isStale = !item.streamUrl || ageMs > 20 * 60 * 1000 || /ultra/i.test(item.quality || '') || wasStub;
         if (isStale && item.pageUrl) {
-          showToast('Refreshing stream for ' + item.title + '...');
+          showToast(t('toastRefreshingStream', { title: item.title }));
           openMovieDetails({
             imdbId: item.imdbId || '',
             title: item.title,
@@ -1868,7 +1997,9 @@
           if (item.pageUrl) openMovieDetails({ title: item.title, url: item.pageUrl, posterUrl: item.posterUrl, meta: '' });
           return;
         }
-        showToast(savedPos > 5 ? ('Resuming ' + item.title + ' at ' + catalog.formatTime(savedPos)) : ('Playing ' + item.title));
+        showToast(savedPos > 5
+          ? t('toastResumingAt', { title: item.title, time: catalog.formatTime(savedPos) })
+          : t('toastPlayingTitle', { title: item.title }));
         if (lastCastState.connected && native && native.castDirect) {
           native.castDirect(
             item.streamUrl, item.title, item.quality || '', item.posterUrl || '',
@@ -1914,8 +2045,8 @@
       moreBtn.addEventListener('click', (e) => {
         e.stopPropagation();
         const opts = [
-          { value: 'details', label: 'Details & Episodes' },
-          { value: 'remove', label: 'Remove from Row' }
+          { value: 'details', label: t('optDetailsAndEps') },
+          { value: 'remove', label: t('optRemoveRow') }
         ];
         openSheet(item.title, opts, '', (val) => {
           if (val === 'details' && item.pageUrl) {
@@ -2110,7 +2241,7 @@
     els.detailCastBtn.classList.toggle('connected', Boolean(lastCastState.connected));
     els.detailPlayBtn.disabled = true;
     els.detailDownloadBtn.disabled = true;
-    els.detailPlayLabel.textContent = 'Loading stream...';
+    els.detailPlayLabel.textContent = t('loadingStream');
     els.detailHdBadge.hidden = true;
     els.detailCcBadge.hidden = true;
     els.detailStreamBar.hidden = true;
@@ -2118,8 +2249,8 @@
     els.detailDesc.classList.remove('expanded');
     els.detailStatus.hidden = false;
     els.detailStatus.textContent = item.url
-      ? 'Loading audio, quality & subtitles...'
-      : 'Finding streams for "' + currentMovie.title + '"...';
+      ? t('loadingStreams')
+      : t('findingStreams', { title: currentMovie.title });
     switchTab('movie');
     window.scrollTo(0, 0);
 
@@ -2247,7 +2378,7 @@
         }
       }
     } catch (err) {
-      els.detailStatus.textContent = 'Could not load streams (' + err.message + '). Tap "Open on website" below.';
+      els.detailStatus.textContent = t('couldNotLoadStreams', { err: err.message });
       renderMovieControls();
     }
   }
@@ -2389,7 +2520,7 @@
     els.resultsTitle.textContent = t('filmographyPrefix', { name: clean });
     els.resultCount.textContent = '';
     els.searchSummary.hidden = false;
-    els.searchSummary.textContent = 'Loading movies & series for ' + clean + '...';
+    els.searchSummary.textContent = t('loadingFilmography', { name: clean });
     renderSkeletonCards(9);
     els.loadMoreBtn.hidden = true;
 
@@ -2404,17 +2535,17 @@
         items = imdb.parseWikidataFilmography(wd);
       }
       displayedItems = items;
-      els.resultCount.textContent = items.length + (items.length === 1 ? ' title' : ' titles');
+      els.resultCount.textContent = t(items.length === 1 ? 'titleSingular' : 'titlePlural', { n: items.length });
       if (items.length === 0) {
-        els.searchSummary.textContent = 'Could not load filmography for ' + clean + '.';
-        renderFallbackEmpty('Try searching the title directly in the search bar.', '');
+        els.searchSummary.textContent = t('filmographyEmpty', { name: clean });
+        renderFallbackEmpty(t('filmographyEmptyHint'), '');
       } else {
         renderMovieCards(items);
       }
     } catch (err) {
       if (seq !== querySeq) return;
-      els.searchSummary.textContent = 'Filmography lookup failed: ' + err.message;
-      renderFallbackEmpty('Check your connection and try again.', '');
+      els.searchSummary.textContent = t('filmographyFailed', { err: err.message });
+      renderFallbackEmpty(t('checkConnectionHint'), '');
     }
   }
 
@@ -2584,7 +2715,7 @@
 
     els.radarList.textContent = '';
     els.radarSection.hidden = recentCards.length === 0;
-    els.radarCount.textContent = recentCards.length + ' recent';
+    els.radarCount.textContent = t('recentCount', { n: recentCards.length });
 
     for (const item of recentCards) {
       const card = document.createElement('article');
@@ -2726,7 +2857,7 @@
           const hits = catalog.parseRezkaListing(html, m);
           const match = imdb.pickBestRezkaMatch(hits, title, year, type);
           if (match && match.url) {
-            if (mi > 0) showToast('Using backup mirror: ' + m.replace(/^https?:\/\//, ''));
+            if (mi > 0) showToast(t('toastBackupMirror', { host: m.replace(/^https?:\/\//, '') }));
             return match.url;
           }
         } catch (_) {}
@@ -2766,7 +2897,7 @@
     if (!movieRef || !movieRef.streams.length || !native || !native.probeStreamDurations) return 'ok';
     const probeUrls = movieRef.streams.slice(0, 6).map(s => s.hlsUrl || s.url);
     els.detailStatus.hidden = false;
-    els.detailStatus.textContent = 'Verifying full-length stream...';
+    els.detailStatus.textContent = t('verifyingStream');
     let durations = [];
     try {
       const raw = await callNativeAsync(id => native.probeStreamDurations(id, JSON.stringify(probeUrls), movieRef.url || ''));
@@ -2781,7 +2912,7 @@
 
     if (res.droppedStubs > 0) {
       const chosen = movieRef.streams[movieRef.selectedQualityIndex] || movieRef.streams[0];
-      movieRef.stubNotice = 'Auto-selected ' + (chosen ? chosen.quality : '') + ' (skipped 1m VIP preview)';
+      movieRef.stubNotice = t('skippedStubQuality', { q: chosen ? chosen.quality : '' });
       return 'ok';
     }
     if (res.allStubs) {
@@ -2791,9 +2922,9 @@
         const nextTr = pickNextUntriedTranslator(movieRef, tried);
         if (nextTr) {
           movieRef.selectedTranslatorId = nextTr.id;
-          movieRef.stubNotice = 'Switched audio to ' + nextTr.name + ' (skipped 1m VIP preview)';
+          movieRef.stubNotice = t('switchedStubAudio', { name: nextTr.name });
           els.detailStatus.hidden = false;
-          els.detailStatus.textContent = 'Skipped 1m VIP preview — trying ' + nextTr.name + '...';
+          els.detailStatus.textContent = t('skippedStubTrying', { name: nextTr.name });
           return 'retryTranslator';
         }
       }
@@ -2814,10 +2945,10 @@
 
     els.detailStatus.hidden = false;
     els.detailStatus.textContent = tried.size > 0
-      ? ('Trying ' + tr.name + '...')
-      : 'Loading streams...';
+      ? t('tryingTranslator', { name: tr.name })
+      : t('loadingStreams');
     els.detailPlayBtn.disabled = true;
-    els.detailPlayLabel.textContent = 'Loading stream...';
+    els.detailPlayLabel.textContent = t('loadingStream');
 
     try {
       const raw = await callNativeAsync(id => native.fetchRezkaStreams(
@@ -2895,9 +3026,9 @@
       }
     } catch (err) {
       els.detailStatus.hidden = false;
-      els.detailStatus.textContent = 'Failed to load streams: ' + err.message;
-      els.detailPlayLabel.textContent = 'Stream error';
-      showToast('Could not load stream: ' + err.message);
+      els.detailStatus.textContent = t('loadingStreamsFailed', { err: err.message });
+      els.detailPlayLabel.textContent = t('streamError');
+      showToast(t('toastStreamError', { err: err.message }));
     } finally {
       els.detailPlayBtn.disabled = !(currentMovie && currentMovie.streams.length > 0);
     }
@@ -3341,7 +3472,7 @@
     const nextIdx = curIdx + delta;
     if (nextIdx < 0 || nextIdx >= eps.length) return;
     currentMovie.selectedEpisode = eps[nextIdx].episode;
-    showToast('Loading ' + eps[nextIdx].name + '...');
+    showToast(t('toastLoadingTitle', { title: eps[nextIdx].name }));
     refreshStreamsForSelection(target === 'phone' ? 'phoneFresh' : 'castFresh');
   }
 
@@ -3728,11 +3859,11 @@
           filtered = filtered.slice().sort((a, b) => a.rating - b.rating);
         }
         displayedItems = filtered;
-        els.resultCount.textContent = displayedItems.length + (displayedItems.length === 1 ? ' title' : ' titles');
+        els.resultCount.textContent = t(displayedItems.length === 1 ? 'titleSingular' : 'titlePlural', { n: displayedItems.length });
         if (displayedItems.length === 0) {
           els.searchSummary.hidden = false;
-          els.searchSummary.textContent = 'No titles in this list match those filters.';
-          renderFallbackEmpty('Try clearing Genre, Year, or Min Rating.', '');
+          els.searchSummary.textContent = t('noMatchesInList');
+          renderFallbackEmpty(t('clearFiltersHint'), '');
         } else {
           renderMovieCards(displayedItems);
         }
@@ -3756,11 +3887,11 @@
           posterUrl: it.posterUrl,
           fallbackPoster: it.posterUrl
         }));
-        els.resultCount.textContent = displayedItems.length + ' titles';
+        els.resultCount.textContent = t(displayedItems.length === 1 ? 'titleSingular' : 'titlePlural', { n: displayedItems.length });
         if (displayedItems.length === 0) {
           els.searchSummary.hidden = false;
-          els.searchSummary.textContent = 'No titles matched.';
-          renderFallbackEmpty('Try searching in English or opening the Browser tab.', catalog.buildSearchUrl(settings.mirror, queryState.query));
+          els.searchSummary.textContent = t('noTitlesMatched');
+          renderFallbackEmpty(t('tryAnotherSpelling'), catalog.buildSearchUrl(settings.mirror, queryState.query));
         } else {
           renderMovieCards(displayedItems);
         }
@@ -3815,11 +3946,11 @@
         displayedItems = filtered;
       }
 
-      els.resultCount.textContent = displayedItems.length + (displayedItems.length === 1 ? ' title' : ' titles');
+      els.resultCount.textContent = t(displayedItems.length === 1 ? 'titleSingular' : 'titlePlural', { n: displayedItems.length });
       if (displayedItems.length === 0) {
         els.searchSummary.hidden = false;
-        els.searchSummary.textContent = 'No IMDb titles matched these filters.';
-        renderFallbackEmpty('Try lowering Min Rating or clearing Year/Genre.', '');
+        els.searchSummary.textContent = t('emptyFilterHint');
+        renderFallbackEmpty(t('clearFiltersHint'), '');
         els.loadMoreBtn.hidden = true;
       } else {
         renderMovieCards(displayedItems);
@@ -3828,8 +3959,8 @@
     } catch (err) {
       if (seq !== querySeq) return;
       els.searchSummary.hidden = false;
-      els.searchSummary.textContent = 'Could not load IMDb catalog: ' + err.message;
-      renderFallbackEmpty('Check your connection and try again.', '');
+      els.searchSummary.textContent = t('couldNotLoadCatalog', { err: err.message });
+      renderFallbackEmpty(t('checkConnectionHint'), '');
     } finally {
       if (seq === querySeq) {
         els.loadMoreBtn.disabled = false;
@@ -3849,7 +3980,7 @@
     }
     if (!fromDebounce) pushHistory(query);
     const seq = ++searchSeq;
-    els.searchResultsTitle.textContent = 'Results for "' + query + '"';
+    els.searchResultsTitle.textContent = t('resultsFor', { q: query });
     els.searchResultCount.textContent = '';
     els.searchStatusMsg.hidden = true;
     renderSkeletonCards(9, els.searchResults);
@@ -3891,11 +4022,11 @@
       }
 
       if (seq !== searchSeq) return;
-      els.searchResultCount.textContent = items.length + (items.length === 1 ? ' title' : ' titles');
+      els.searchResultCount.textContent = t(items.length === 1 ? 'titleSingular' : 'titlePlural', { n: items.length });
       if (items.length === 0) {
         els.searchStatusMsg.hidden = false;
-        els.searchStatusMsg.textContent = 'No matches for "' + query + '".';
-        renderFallbackEmpty('Try another spelling or open the source browser.', catalog.buildSearchUrl(settings.mirror, query), els.searchResults);
+        els.searchStatusMsg.textContent = t('noMatchesFor', { q: query });
+        renderFallbackEmpty(t('tryAnotherSpelling'), catalog.buildSearchUrl(settings.mirror, query), els.searchResults);
       } else {
         els.searchResults.textContent = '';
         for (const item of items) {
@@ -3905,8 +4036,8 @@
     } catch (err) {
       if (seq !== searchSeq) return;
       els.searchStatusMsg.hidden = false;
-      els.searchStatusMsg.textContent = 'Search failed: ' + err.message;
-      renderFallbackEmpty('Check your connection and try again.', '', els.searchResults);
+      els.searchStatusMsg.textContent = t('searchFailedMsg', { err: err.message });
+      renderFallbackEmpty(t('checkConnectionHint'), '', els.searchResults);
     }
   }
 
@@ -3922,7 +4053,7 @@
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'nf-btn nf-btn--sm nf-btn--dark';
-      btn.textContent = 'Open in Browser';
+      btn.textContent = t('openInBrowser');
       btn.addEventListener('click', () => openInWebOverlay(webUrl, '', ''));
       box.appendChild(btn);
     }
@@ -3966,7 +4097,7 @@
             item.imdbId || ''
           );
         } else {
-          showToast('Share is available in the Android app.');
+          showToast(t('toastAndroidOnly'));
         }
       }
     });
@@ -4180,12 +4311,12 @@
   function openAudioSheet(recastOnChange) {
     if (!currentMovie) return;
     openSheet(
-      'Audio Track / Voiceover',
-      currentMovie.translators.map(t => ({ value: t.id, label: t.name })),
+      t('sheetAudio'),
+      currentMovie.translators.map(tr => ({ value: tr.id, label: tr.name })),
       currentMovie.selectedTranslatorId,
       (val) => {
         currentMovie.selectedTranslatorId = val;
-        if (recastOnChange) showToast('Switching audio on TV...');
+        if (recastOnChange) showToast(t('toastSwitchingAudioTv'));
         refreshStreamsForSelection(recastOnChange ? 'recast' : null);
       }
     );
@@ -4194,7 +4325,7 @@
   function openSeasonSheet() {
     if (!currentMovie) return;
     openSheet(
-      'Select Season',
+      t('sheetSeason'),
       currentMovie.seasons.map(s => ({ value: s.id, label: s.name })),
       currentMovie.selectedSeason,
       (val) => {
@@ -4210,7 +4341,7 @@
     if (!currentMovie) return;
     const eps = getEpisodesForSeason(currentMovie.selectedSeason);
     openSheet(
-      'Select Episode',
+      t('sheetEpisode'),
       eps.map(e => {
         const watched = isKeyWatched(getEpisodeWatchedKey(currentMovie, currentMovie.selectedSeason, e.episode));
         return { value: e.episode, label: (watched ? '✓ ' : '') + e.name };
@@ -4218,7 +4349,7 @@
       currentMovie.selectedEpisode,
       (val) => {
         currentMovie.selectedEpisode = val;
-        if (castImmediately) showToast('Loading episode on TV...');
+        if (castImmediately) showToast(t('toastLoadingEpTv'));
         refreshStreamsForSelection(castImmediately ? 'castFresh' : null);
       }
     );
@@ -4227,14 +4358,14 @@
   function openQualitySheet(recastOnChange) {
     if (!currentMovie || !currentMovie.streams.length) return;
     openSheet(
-      'Video Quality',
+      t('sheetQuality'),
       currentMovie.streams.map((s, idx) => ({ value: String(idx), label: s.quality })),
       String(currentMovie.selectedQualityIndex),
       (val) => {
         currentMovie.selectedQualityIndex = Number(val);
         renderMovieControls();
         if (recastOnChange) {
-          showToast('Switching resolution on TV...');
+          showToast(t('toastSwitchingQualityTv'));
           castCurrentMovie(lastCastState.positionSec || 0);
         }
       }
@@ -4253,10 +4384,10 @@
 
   async function openOnlineSubtitlesSheet(isRemote) {
     if (!currentMovie || !currentMovie.imdbId) {
-      showToast('No IMDb ID available for online subtitle lookup.');
+      showToast(t('toastNoImdbSubs'));
       return;
     }
-    showToast('Searching OpenSubtitles...');
+    showToast(t('toastSearchingSubs'));
     const url = imdb.buildOpenSubtitlesUrl(
       currentMovie.isSeries ? 'series' : 'movie',
       currentMovie.imdbId,
@@ -4266,11 +4397,11 @@
     const json = await fetchJsonSafe(url);
     const found = imdb.parseOpenSubtitlesResponse(json);
     if (!found.length) {
-      showToast('No online subtitles found for this title.');
+      showToast(t('toastNoOnlineSubs'));
       return;
     }
     openSheet(
-      'Online Subtitles (OpenSubtitles)',
+      t('sheetOnlineSubs'),
       found.map((s, idx) => ({ value: String(idx), label: s.label })),
       '',
       (val) => {
@@ -4284,7 +4415,7 @@
         currentMovie.selectedSubtitleIndex = idx;
         renderMovieControls();
         syncRemoteMovieControls();
-        showToast('Selected: ' + picked.label);
+        showToast(t('toastSubSelected', { label: picked.label }));
         if (isRemote && lastCastState.connected) {
           castCurrentMovie(lastCastState.positionSec || 0);
         }
@@ -4295,18 +4426,18 @@
   function openSubtitleSyncSheet(isRemote) {
     if (!currentMovie) return;
     const opts = [
-      { value: '-2000', label: '-2.0s (earlier)' },
-      { value: '-500', label: '-0.5s (earlier)' },
-      { value: 'reset', label: 'Reset (0.0s)' },
-      { value: '500', label: '+0.5s (later)' },
-      { value: '2000', label: '+2.0s (later)' }
+      { value: '-2000', label: t('syncEarlier2') },
+      { value: '-500', label: t('syncEarlierHalf') },
+      { value: 'reset', label: t('syncReset') },
+      { value: '500', label: t('syncLaterHalf') },
+      { value: '2000', label: t('syncLater2') }
     ];
-    openSheet('Subtitle Sync · ' + formatSubOffset(currentMovie.subtitleOffsetMs), opts, '', (val) => {
+    openSheet(t('sheetSubSync', { off: formatSubOffset(currentMovie.subtitleOffsetMs) }), opts, '', (val) => {
       if (val === 'reset') currentMovie.subtitleOffsetMs = 0;
       else currentMovie.subtitleOffsetMs = (currentMovie.subtitleOffsetMs || 0) + Number(val);
       renderMovieControls();
       syncRemoteMovieControls();
-      showToast('Subtitle sync: ' + formatSubOffset(currentMovie.subtitleOffsetMs));
+      showToast(t('toastSubSyncSet', { off: formatSubOffset(currentMovie.subtitleOffsetMs) }));
       if (isRemote && lastCastState.connected && currentMovie.selectedSubtitleIndex >= 0) {
         castCurrentMovie(lastCastState.positionSec || 0);
       }
@@ -4316,11 +4447,11 @@
   function openSubtitlesSheet(isRemote) {
     const tracks = Array.isArray(lastCastState.tracks) ? lastCastState.tracks : [];
     const hasMovie = Boolean(currentMovie);
-    const opts = [{ value: '-1', label: 'Off' }];
+    const opts = [{ value: '-1', label: t('off') }];
     let currentVal = '-1';
 
     if (isRemote && tracks.length > 0) {
-      for (const t of tracks) opts.push({ value: 'track:' + t.id, label: t.name });
+      for (const tr of tracks) opts.push({ value: 'track:' + tr.id, label: tr.name });
       currentVal = lastCastState.activeTrackId > 0 ? ('track:' + lastCastState.activeTrackId) : '-1';
     } else if (hasMovie) {
       for (let i = 0; i < currentMovie.subtitles.length; i++) {
@@ -4330,13 +4461,13 @@
     }
 
     if (hasMovie && currentMovie.imdbId) {
-      opts.push({ value: '__online__', label: '🔍 Find more subtitles online…' });
+      opts.push({ value: '__online__', label: t('optFindOnlineSubs') });
     }
     if (hasMovie) {
-      opts.push({ value: '__sync__', label: '⏱ Timing sync (' + formatSubOffset(currentMovie.subtitleOffsetMs) + ')' });
+      opts.push({ value: '__sync__', label: t('optSubSync', { off: formatSubOffset(currentMovie.subtitleOffsetMs) }) });
     }
 
-    openSheet('Subtitles', opts, currentVal, (val) => {
+    openSheet(t('sheetSubtitles'), opts, currentVal, (val) => {
       if (val === '__online__') {
         openOnlineSubtitlesSheet(isRemote);
         return;
@@ -4519,7 +4650,7 @@
     e.stopPropagation();
     if (!featuredItem) return;
     const saved = toggleWatchlist(featuredItem);
-    els.featuredSaveBtn.textContent = saved ? '✓ My List' : '+ My List';
+    els.featuredSaveBtn.textContent = saved ? t('myListSaved') : t('myListAdd');
     if (displayedItems.length > 0) renderMovieCards(displayedItems);
   });
 
@@ -4600,7 +4731,7 @@
         currentMovie.imdbId || ''
       );
     } else {
-      showToast('Share is available in the Android app.');
+      showToast(t('toastAndroidOnly'));
     }
   });
   els.detailTrailerBtn.addEventListener('click', () => {
@@ -4614,7 +4745,7 @@
     const next = !isKeyWatched(key);
     setKeyWatched(key, next);
     renderMovieHeader();
-    showToast(next ? 'Marked as watched' : 'Marked as unwatched');
+    showToast(next ? t('toastWatched') : t('toastUnwatched'));
   });
   els.detailDesc.addEventListener('click', () => els.detailDesc.classList.toggle('expanded'));
   els.movieOpenWebBtn.addEventListener('click', () => {
@@ -4702,6 +4833,7 @@
       mirror: els.mirrorInput.value,
       backupMirrors: els.backupMirrorsInput.value,
       autoNext: els.autoNextCheck.checked,
+      autoCleanDownloads: Boolean(els.autoCleanDlCheck && els.autoCleanDlCheck.checked),
       useProxy: els.useProxyCheck.checked
     });
   }
@@ -4715,6 +4847,7 @@
     els.mirrorInput.value = settings.mirror;
     els.backupMirrorsInput.value = settings.backupMirrors;
     els.autoNextCheck.checked = settings.autoNext;
+    if (els.autoCleanDlCheck) els.autoCleanDlCheck.checked = Boolean(settings.autoCleanDownloads);
     els.useProxyCheck.checked = settings.useProxy;
     els.settingsDialog.showModal();
   });
@@ -4725,11 +4858,12 @@
     els.prefQualitySelect,
     els.prefSubSelect,
     els.autoNextCheck,
+    els.autoCleanDlCheck,
     els.useProxyCheck,
     els.mirrorInput,
     els.backupMirrorsInput
   ].forEach((ctrl) => {
-    ctrl.addEventListener('change', persistSettingsFromDialog);
+    if (ctrl) ctrl.addEventListener('change', persistSettingsFromDialog);
   });
   els.settingsDialog.addEventListener('close', () => {
     persistSettingsFromDialog();
@@ -4740,7 +4874,7 @@
   els.exportBackupBtn.addEventListener('click', () => exportLibraryBackup());
   els.importBackupBtn.addEventListener('click', () => {
     if (native && native.importBackupJson) native.importBackupJson();
-    else showToast('Backup import requires the Android app.');
+    else showToast(t('toastAndroidOnly'));
   });
   els.openCustomSiteBtn.addEventListener('click', () => {
     const raw = els.customSiteInput.value.trim();
@@ -4751,7 +4885,7 @@
   });
 
   // Init
-  const version = native && native.getAppVersion ? native.getAppVersion() : '5.1.0';
+  const version = native && native.getAppVersion ? native.getAppVersion() : '5.2.0';
   els.appVersion.textContent = 'Movie Finder v' + version;
   applyTheme(settings.theme);
   applyLanguage(settings.lang, true);
@@ -4763,6 +4897,7 @@
   }
   updateWatchlistChipLabel();
   refreshDownloadsFromNative();
+  syncNativeProgressToLibrary();
   renderHistory();
   renderContinueList();
   loadReleaseRadar();

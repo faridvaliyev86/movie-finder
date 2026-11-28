@@ -180,9 +180,11 @@ public final class MainActivity extends AppCompatActivity {
     private ActivityResultLauncher<String[]> importBackupLauncher;
     private String pendingBackupPayload = "";
     private String pendingDeepLinkImdbId = "";
+    private boolean pendingOpenRemote = false;
     private boolean uiReady = false;
     private View rootView;
     private String currentThemeMode = "auto";
+    private String currentAppLang = "en";
     private WebView uiWebView;
     private WebView siteWebView;
     private LinearLayout siteContainer;
@@ -212,7 +214,7 @@ public final class MainActivity extends AppCompatActivity {
 
         FrameLayout root = new FrameLayout(this);
         rootView = root;
-        root.setBackgroundColor(Color.BLACK);
+        root.setBackgroundColor(isSystemNightMode() ? Color.BLACK : Color.parseColor("#F6F6F7"));
         ViewCompat.setOnApplyWindowInsetsListener(root, (view, windowInsets) -> {
             Insets bars = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars());
             view.setPadding(bars.left, bars.top, bars.right, bars.bottom);
@@ -418,8 +420,10 @@ public final class MainActivity extends AppCompatActivity {
     private void handleIncomingIntent(Intent intent) {
         if (intent == null) return;
         if (intent.getBooleanExtra(EXTRA_OPEN_REMOTE, false)) {
-            if (uiWebView != null) {
-                uiWebView.evaluateJavascript("window.__openRemoteTab && window.__openRemoteTab()", null);
+            if (uiReady && uiWebView != null) {
+                runOnUiThread(() -> uiWebView.evaluateJavascript("window.__openRemoteTab && window.__openRemoteTab()", null));
+            } else {
+                pendingOpenRemote = true;
             }
             return;
         }
@@ -485,6 +489,9 @@ public final class MainActivity extends AppCompatActivity {
         super.onResume();
         if ("auto".equals(currentThemeMode)) applyNativeTheme("auto");
         if (castController != null) castController.onResume();
+        if (uiReady && uiWebView != null) {
+            uiWebView.evaluateJavascript("window.__onAppResumed && window.__onAppResumed()", null);
+        }
     }
 
     @Override
@@ -561,7 +568,7 @@ public final class MainActivity extends AppCompatActivity {
     @SuppressLint("SetJavaScriptEnabled")
     private WebView createUiWebView() {
         WebView wv = new WebView(this);
-        wv.setBackgroundColor(Color.BLACK);
+        wv.setBackgroundColor(isSystemNightMode() ? Color.BLACK : Color.parseColor("#F6F6F7"));
         WebSettings s = wv.getSettings();
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
@@ -585,6 +592,12 @@ public final class MainActivity extends AppCompatActivity {
             public void onPageFinished(WebView view, String url) {
                 super.onPageFinished(view, url);
                 uiReady = true;
+                if (pendingOpenRemote) {
+                    pendingOpenRemote = false;
+                    view.postDelayed(() -> view.evaluateJavascript(
+                        "window.__openRemoteTab && window.__openRemoteTab()", null
+                    ), 250L);
+                }
                 if (!pendingDeepLinkImdbId.isEmpty()) {
                     String id = pendingDeepLinkImdbId;
                     pendingDeepLinkImdbId = "";
@@ -1273,7 +1286,7 @@ public final class MainActivity extends AppCompatActivity {
         pauseSiteVideos();
         String title = currentSiteTitle.isEmpty() ? cleanPageTitle(siteWebView.getTitle()) : currentSiteTitle;
         String cookie = CookieManager.getInstance().getCookie(currentSiteUrl);
-        launchPhonePlayer(active.url, "", title, currentSiteUrl, cookie, 0, "[]", "[]", 0, "[]", "", "[]", -1, 0, false, false, currentSiteUrl, "", false, "", "", false, "en", currentSitePoster);
+        launchPhonePlayer(active.url, "", title, currentSiteUrl, cookie, 0, "[]", "[]", 0, "[]", "", "[]", -1, 0, false, false, currentSiteUrl, "", false, "", "", false, currentAppLang, currentSitePoster);
     }
 
     private void launchPhonePlayer(
@@ -1364,7 +1377,12 @@ public final class MainActivity extends AppCompatActivity {
     private final class UiBridge {
         @JavascriptInterface
         public String getAppVersion() {
-            return "5.1.0";
+            return "5.2.0";
+        }
+
+        @JavascriptInterface
+        public void setAppLang(String lang) {
+            currentAppLang = "ru".equalsIgnoreCase(lang) ? "ru" : "en";
         }
 
         @JavascriptInterface
@@ -1576,6 +1594,42 @@ public final class MainActivity extends AppCompatActivity {
         }
 
         @JavascriptInterface
+        public boolean deleteDownloadByMediaKey(String mediaKey) {
+            return downloadManager != null && downloadManager.deleteByMediaKey(mediaKey);
+        }
+
+        @JavascriptInterface
+        public boolean refreshDownloadUrl(String id, String newUrl, String referer) {
+            if (downloadManager == null || id == null || newUrl == null || newUrl.isEmpty()) return false;
+            String cookie = referer != null && !referer.isEmpty()
+                ? CookieManager.getInstance().getCookie(referer) : "";
+            return downloadManager.refreshDownloadUrlAndResume(id, newUrl, referer, cookie);
+        }
+
+        @JavascriptInterface
+        public String getAllSavedProgressJson() {
+            JSONObject out = new JSONObject();
+            try {
+                Map<String, ?> all = getSharedPreferences(PhonePlayerActivity.PREFS_PROGRESS, MODE_PRIVATE).getAll();
+                for (Map.Entry<String, ?> e : all.entrySet()) {
+                    String k = e.getKey();
+                    if (k != null && k.startsWith("pos_") && e.getValue() instanceof Number) {
+                        String mKey = k.substring(4);
+                        long pos = ((Number) e.getValue()).longValue();
+                        Object durObj = all.get("dur_" + mKey);
+                        long dur = durObj instanceof Number ? ((Number) durObj).longValue() : 0L;
+                        JSONObject row = new JSONObject();
+                        row.put("pos", pos);
+                        row.put("dur", dur);
+                        out.put(mKey, row);
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+            return out.toString();
+        }
+
+        @JavascriptInterface
         public void playOfflineDownload(String id) {
             if (downloadManager == null) return;
             OfflineDownloadManager.DownloadItem item = downloadManager.getItem(id);
@@ -1612,7 +1666,7 @@ public final class MainActivity extends AppCompatActivity {
             runOnUiThread(() -> launchPhonePlayer(
                 videoUri, "", item.title, "", "", (int) (savedSec * 1000L),
                 "[]", "[]", 0, "[]", "", finalSubsJson, finalSubIdx, 0,
-                false, false, mKey, item.imdbId, false, "", "", false, "en", item.posterUrl
+                false, false, mKey, item.imdbId, false, "", "", false, currentAppLang, item.posterUrl
             ));
         }
 

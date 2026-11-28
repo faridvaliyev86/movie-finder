@@ -38,11 +38,15 @@ public final class DownloadService extends Service {
     }
 
     public static void updateProgress(Context context, String title, int pct) {
+        updateProgress(context, title, pct, 1);
+    }
+
+    public static void updateProgress(Context context, String title, int pct, int activeCount) {
         DownloadService svc = active;
         if (svc == null) return;
         NotificationManager nm = context.getSystemService(NotificationManager.class);
         if (nm != null) {
-            nm.notify(NOTIFICATION_ID, svc.buildNotification(title, pct));
+            nm.notify(NOTIFICATION_ID, svc.buildNotification(title, pct, activeCount));
         }
     }
 
@@ -68,7 +72,7 @@ public final class DownloadService extends Service {
         }
         String title = intent != null ? intent.getStringExtra(EXTRA_TITLE) : "Movie";
         int pct = intent != null ? intent.getIntExtra(EXTRA_PCT, 0) : 0;
-        startForeground(NOTIFICATION_ID, buildNotification(title, pct), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
+        startForeground(NOTIFICATION_ID, buildNotification(title, pct, 1), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
         return START_NOT_STICKY;
     }
 
@@ -95,15 +99,18 @@ public final class DownloadService extends Service {
         if (nm != null) nm.createNotificationChannel(ch);
     }
 
-    private Notification buildNotification(String title, int pct) {
+    private Notification buildNotification(String title, int pct, int activeCount) {
         Intent open = new Intent(this, MainActivity.class);
         open.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         PendingIntent pi = PendingIntent.getActivity(
             this, 10, open, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
         );
+        String header = activeCount > 1
+            ? ("Downloading " + activeCount + " items")
+            : ("Downloading " + (title == null ? "Movie" : title));
         NotificationCompat.Builder b = new NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_sys_download)
-            .setContentTitle("Downloading " + (title == null ? "Movie" : title))
+            .setContentTitle(header)
             .setContentText(pct > 0 ? (pct + "% complete") : "Starting download...")
             .setContentIntent(pi)
             .setOngoing(true)

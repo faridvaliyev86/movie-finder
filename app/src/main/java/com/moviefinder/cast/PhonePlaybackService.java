@@ -24,6 +24,8 @@ import androidx.core.app.NotificationCompat;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
  * Foreground mediaPlayback service for local phone playback.
@@ -71,6 +73,7 @@ public final class PhonePlaybackService extends Service {
     private static volatile PhonePlaybackService activeService;
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private final ExecutorService artExecutor = Executors.newSingleThreadExecutor();
     private MediaSessionCompat mediaSession;
 
     private String currentTitle = "Movie Finder";
@@ -330,7 +333,7 @@ public final class PhonePlaybackService extends Service {
     private void maybeFetchPoster(String url) {
         if (url == null || url.isEmpty() || !url.startsWith("http") || url.equals(currentPosterUrl)) return;
         currentPosterUrl = url;
-        new Thread(() -> {
+        artExecutor.execute(() -> {
             HttpURLConnection conn = null;
             try {
                 conn = (HttpURLConnection) new URL(url).openConnection();
@@ -356,7 +359,7 @@ public final class PhonePlaybackService extends Service {
             } finally {
                 if (conn != null) conn.disconnect();
             }
-        }).start();
+        });
     }
 
     private PendingIntent serviceAction(String action, int reqCode) {
@@ -423,6 +426,7 @@ public final class PhonePlaybackService extends Service {
     @Override
     public void onDestroy() {
         activeService = null;
+        artExecutor.shutdownNow();
         if (mediaSession != null) {
             mediaSession.setActive(false);
             mediaSession.release();
