@@ -25,6 +25,11 @@ public final class DownloadService extends Service {
     private static final int NOTIFICATION_ID = 4205;
 
     private static volatile DownloadService active;
+    private static volatile Runnable timeoutCallback;
+
+    public static void setTimeoutCallback(Runnable cb) {
+        timeoutCallback = cb;
+    }
 
     public static void start(Context context, String title, int pct) {
         Intent i = new Intent(context, DownloadService.class);
@@ -45,15 +50,18 @@ public final class DownloadService extends Service {
         DownloadService svc = active;
         if (svc == null) return;
         NotificationManager nm = context.getSystemService(NotificationManager.class);
-        if (nm != null) {
+        if (nm != null && active == svc) {
             nm.notify(NOTIFICATION_ID, svc.buildNotification(title, pct, activeCount));
         }
     }
 
     public static void stop(Context context) {
-        Intent i = new Intent(context, DownloadService.class);
-        i.setAction(ACTION_STOP);
-        context.stopService(i);
+        try {
+            Intent i = new Intent(context, DownloadService.class);
+            i.setAction(ACTION_STOP);
+            context.stopService(i);
+        } catch (Exception ignored) {
+        }
     }
 
     @Override
@@ -65,15 +73,32 @@ public final class DownloadService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        String action = intent != null ? intent.getAction() : ACTION_START;
+        if (intent == null) {
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+        String action = intent.getAction() != null ? intent.getAction() : ACTION_START;
         if (ACTION_STOP.equals(action)) {
             stopSelf();
             return START_NOT_STICKY;
         }
-        String title = intent != null ? intent.getStringExtra(EXTRA_TITLE) : "Movie";
-        int pct = intent != null ? intent.getIntExtra(EXTRA_PCT, 0) : 0;
-        startForeground(NOTIFICATION_ID, buildNotification(title, pct, 1), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
+        String title = intent.getStringExtra(EXTRA_TITLE);
+        int pct = intent.getIntExtra(EXTRA_PCT, 0);
+        try {
+            startForeground(NOTIFICATION_ID, buildNotification(title, pct, 1), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
+        } catch (Exception e) {
+            stopSelf();
+        }
         return START_NOT_STICKY;
+    }
+
+    @Override
+    public void onTimeout(int startId, int fgsType) {
+        Runnable cb = timeoutCallback;
+        if (cb != null) {
+            try { cb.run(); } catch (Exception ignored) {}
+        }
+        stopSelf();
     }
 
     @Override

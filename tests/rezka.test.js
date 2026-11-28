@@ -443,4 +443,52 @@ test('MarkdownSync parses MOVIES.md, upserts ratings preserving metadata & sort 
   };
   const hit = mdSync.findRatingForItem({ imdbId: 'tt2866360', title: 'Coherence', year: 2013, type: 'movie' }, ratingsMap);
   assert.ok(hit && hit.entry.score === 9);
+
+  // Foreign films keep English enTitle in Title column (never transliterated origTitle)
+  const foreignAdd = mdSync.upsertRatingInMarkdown(sample, {
+    enTitle: 'Parasite',
+    title: 'Parasite',
+    origTitle: 'Gisaengchung',
+    russianTitle: 'Паразиты',
+    year: 2019,
+    type: 'movie',
+    genres: ['Thriller', 'Drama'],
+    score: 9
+  }, new Date('2026-11-28T12:00:00Z'));
+  assert.ok(foreignAdd.text.includes('| Parasite | Паразиты | 2019 | film | thriller | 9 | 2026-11-28 |  |'));
+});
+
+test('ImdbEngine normalizes genre weights at 600+ ratings and excludes title+year watched entries', () => {
+  const bigRatings = {};
+  for (let i = 0; i < 600; i++) {
+    bigRatings['tt' + String(1000000 + i)] = {
+      score: i % 5 === 0 ? 9 : 8,
+      title: 'Movie ' + i,
+      year: 2000 + (i % 20),
+      genres: ['Drama', 'Thriller']
+    };
+  }
+  const profile = imdb.buildTasteProfile(bigRatings, {}, [], [], []);
+  assert.ok(profile.genreWeights['Drama'] <= 2.3, 'Drama weight should be normalized, got ' + profile.genreWeights['Drama']);
+  assert.ok(profile.genreWeights['Thriller'] <= 2.3);
+
+  const cands = [
+    { imdbId: 'tt0068646', title: 'The Godfather', year: 1972, rating: 9.2, genres: ['Drama'] },
+    { imdbId: 'tt9000001', title: 'Fresh Pick', year: 2020, rating: 8.6, genres: ['Drama'] }
+  ];
+  const excludeTitles = new Set(['the godfather:1972']);
+  const recs = imdb.scoreRecommendations(cands, profile, new Set(), excludeTitles);
+  assert.equal(recs.length, 1);
+  assert.equal(recs[0].imdbId, 'tt9000001');
+});
+
+test('AppI18n formats Russian 3-form plurals properly', () => {
+  const i18n = require('../app/src/main/assets/i18n.js');
+  i18n.setLang('ru');
+  assert.equal(i18n.formatCount(1, 'title'), '1 тайтл');
+  assert.equal(i18n.formatCount(2, 'title'), '2 тайтла');
+  assert.equal(i18n.formatCount(5, 'title'), '5 тайтлов');
+  assert.equal(i18n.formatCount(21, 'title'), '21 тайтл');
+  assert.equal(i18n.formatCount(11, 'title'), '11 тайтлов');
+  i18n.setLang('en');
 });

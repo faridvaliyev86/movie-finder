@@ -50,5 +50,28 @@ public class MediaHelpersTest {
         assertEquals("Hello world\nSecond line", cues.get(0).text);
         assertEquals(60000, cues.get(1).startMs);
         assertEquals("WebVTT style", cues.get(1).text);
+
+        // Unsorted cues & whitespace-only blank lines are sorted cleanly
+        String messy = "2\n00:00:10,000 --> 00:00:12,000\nLater\n   \n1\n00:00:02,000 --> 00:00:04,000\nEarlier\n";
+        List<PhonePlayerActivity.SubtitleCue> sorted = PhonePlayerActivity.parseSubtitles(messy);
+        assertEquals(2, sorted.size());
+        assertEquals("Earlier", sorted.get(0).text);
+        assertEquals("Later", sorted.get(1).text);
+    }
+
+    @Test
+    public void pickBestHlsVariantSelectsHighestBandwidthAndUnescapesXml() {
+        String master = "#EXTM3U\n"
+            + "#EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=640x360\n360p/index.m3u8\n"
+            + "#EXT-X-STREAM-INF:BANDWIDTH=4500000,RESOLUTION=1920x1080\n1080p/index.m3u8\n"
+            + "#EXT-X-STREAM-INF:BANDWIDTH=2000000,RESOLUTION=1280x720\n720p/index.m3u8\n";
+        assertEquals(
+            "https://cdn.example.com/hls/1080p/index.m3u8",
+            OfflineDownloadManager.pickBestHlsVariant(master, "https://cdn.example.com/hls/master.m3u8")
+        );
+        assertEquals(
+            "Living Room & TV",
+            DlnaController.extractXmlTag("<root><friendlyName>Living Room &amp; TV</friendlyName></root>", "friendlyName")
+        );
     }
 }

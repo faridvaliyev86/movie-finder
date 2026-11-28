@@ -290,14 +290,19 @@
     if (filters.minRating) {
       params.set('minimum_rating', String(Math.floor(Number(filters.minRating))));
     }
-    // For "IMDb Rating" sort, use download_count with minimum_rating so iconic high-vote films rank first,
+    // For "IMDb Rating" sort, use download_count with minimum_rating>=7 so iconic high-vote films rank first,
     // then sort strictly by IMDb rating client-side; avoids obscure 100-vote films flooding page 1.
     if (filters.sort === 'newest') {
       params.set('sort_by', 'year');
     } else if (filters.sort === 'popular') {
       params.set('sort_by', 'download_count');
+    } else if (!filters.query) {
+      params.set('sort_by', 'download_count');
+      if (!filters.minRating || Number(filters.minRating) < 7) {
+        params.set('minimum_rating', '7');
+      }
     } else {
-      params.set('sort_by', filters.minRating && Number(filters.minRating) >= 7.5 ? 'download_count' : 'rating');
+      params.set('sort_by', 'rating');
     }
     params.set('order_by', 'desc');
     return YTS_API + '?' + params.toString();
@@ -650,6 +655,13 @@
     const lovedSeeds = [];
     const lookup = new Map();
 
+    const normSimple = (s) => String(s || '')
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-z0-9\u0400-\u04ff]+/g, ' ')
+      .trim();
+
     const indexItem = (it) => {
       if (!it) return;
       if (it.imdbId && /^tt\d+$/i.test(it.imdbId)) {
@@ -659,6 +671,11 @@
       }
       if (it.key && !lookup.has(it.key)) lookup.set(it.key, it);
       if (it.url && !lookup.has(it.url)) lookup.set(it.url, it);
+      const nt = normSimple(it.title);
+      if (nt && it.year) {
+        const tk = nt + ':' + Number(it.year);
+        if (!lookup.has(tk)) lookup.set(tk, it);
+      }
     };
 
     for (const colKey of Object.keys(CURATED_COLLECTIONS)) {
@@ -668,12 +685,15 @@
     if (Array.isArray(watchlist)) watchlist.forEach(indexItem);
     if (Array.isArray(watchHistory)) watchHistory.forEach(indexItem);
 
+    const rawGenreWeights = {};
+    const rawDecadeWeights = {};
+
     const addGenreWeight = (genres, weight) => {
       if (!Array.isArray(genres)) return;
       for (const g of genres) {
         const clean = String(g || '').trim();
         if (!clean) continue;
-        genreWeights[clean] = (genreWeights[clean] || 0) + weight;
+        rawGenreWeights[clean] = (rawGenreWeights[clean] || 0) + weight;
       }
     };
 
@@ -688,7 +708,8 @@
         ratedCount++;
         ratedKeys.add(key);
 
-        const meta = lookup.get(key) || {};
+        const titleFallbackKey = (r.title && r.year) ? (normSimple(r.title) + ':' + Number(r.year)) : '';
+        const meta = lookup.get(key) || (titleFallbackKey ? lookup.get(titleFallbackKey) : null) || {};
         const genres = (Array.isArray(r.genres) && r.genres.length) ? r.genres : (meta.genres || []);
         const year = Number(r.year || meta.year) || 0;
         const title = r.title || meta.title || '';
@@ -705,7 +726,7 @@
         addGenreWeight(genres, w);
         if (score >= 7 && year >= 1950) {
           const dec = Math.floor(year / 10) * 10;
-          decadeWeights[dec] = (decadeWeights[dec] || 0) + (score >= 9 ? 2 : 1);
+          rawDecadeWeights[dec] = (rawDecadeWeights[dec] || 0) + (score >= 9 ? 2 : 1);
         }
         if (score >= 8 && (imdbId || title)) {
           lovedSeeds.push({
@@ -713,6 +734,7 @@
             imdbId,
             ytsId,
             title,
+            year,
             score,
             type,
             updatedAt: Number(r.updatedAt) || 0
@@ -738,6 +760,34 @@
       }
     }
 
+    // Normalize genre & decade weights so large libraries (600+ ratings) stay balanced
+    // with IMDb rating and direct seed similarity instead of dwarfing them.
+    let maxPosGenre = 0;
+    let maxNegGenre = 0;
+    for (const g of Object.keys(rawGenreWeights)) {
+      const val = rawGenreWeights[g];
+      if (val > maxPosGenre) maxPosGenre = val;
+      if (val < maxNegGenre) maxNegGenre = val;
+    }
+    for (const g of Object.keys(rawGenreWeights)) {
+      const val = rawGenreWeights[g];
+      if (val > 0 && maxPosGenre > 0) {
+        genreWeights[g] = Number(((val / maxPosGenre) * 2.2).toFixed(3));
+      } else if (val < 0 && maxNegGenre < 0) {
+        genreWeights[g] = Number(((val / Math.abs(maxNegGenre)) * 2.5).toFixed(3));
+      } else {
+        genreWeights[g] = 0;
+      }
+    }
+
+    let maxDec = 0;
+    for (const d of Object.keys(rawDecadeWeights)) {
+      if (rawDecadeWeights[d] > maxDec) maxDec = rawDecadeWeights[d];
+    }
+    for (const d of Object.keys(rawDecadeWeights)) {
+      decadeWeights[d] = maxDec > 0 ? Number((rawDecadeWeights[d] / maxDec).toFixed(3)) : 0;
+    }
+
     lovedSeeds.sort((a, b) => (b.score - a.score) || (b.updatedAt - a.updatedAt));
     const topGenres = Object.keys(genreWeights)
       .filter(g => genreWeights[g] > 0)
@@ -749,24 +799,41 @@
       hasSignal,
       ratedCount,
       topGenres,
-      lovedSeeds: lovedSeeds.slice(0, 6),
+      lovedSeeds: lovedSeeds.slice(0, 12),
       genreWeights,
       decadeWeights
     };
   }
 
-  function scoreRecommendations(candidates, profile, excludeKeysSet) {
+  function scoreRecommendations(candidates, profile, excludeKeysSet, excludeTitleYearsSet) {
     if (!Array.isArray(candidates) || !profile || !profile.hasSignal) return [];
     const seen = new Set();
     const scored = [];
     const exclude = excludeKeysSet instanceof Set ? excludeKeysSet : new Set();
+    const excludeTitles = excludeTitleYearsSet instanceof Set ? excludeTitleYearsSet : null;
+
+    const normSimple = (s) => String(s || '')
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-z0-9\u0400-\u04ff]+/g, ' ')
+      .trim();
 
     for (const raw of candidates) {
       if (!raw || !raw.title) continue;
       const imdbKey = raw.imdbId && /^tt\d+$/i.test(raw.imdbId) ? raw.imdbId.toLowerCase() : '';
-      const dedupeKey = imdbKey || (String(raw.title).toLowerCase() + ':' + (raw.year || ''));
+      const yr = Number(raw.year) || 0;
+      const nt = normSimple(raw.title);
+      const titleYearKey = nt ? (nt + ':' + yr) : '';
+      const dedupeKey = imdbKey || titleYearKey || (String(raw.title).toLowerCase() + ':' + (raw.year || ''));
       if (seen.has(dedupeKey)) continue;
       if ((imdbKey && exclude.has(imdbKey)) || (raw.url && exclude.has(raw.url)) || exclude.has(dedupeKey)) continue;
+      if (excludeTitles && nt) {
+        if ((yr > 0 && (excludeTitles.has(nt + ':' + yr) || excludeTitles.has(nt + ':' + (yr - 1)) || excludeTitles.has(nt + ':' + (yr + 1))))
+          || excludeTitles.has(nt)) {
+          continue;
+        }
+      }
       seen.add(dedupeKey);
 
       let score = (Number(raw.rating) || 0) * 0.45;
@@ -774,17 +841,19 @@
         score += raw._fromSeed.score >= 9 ? 6.5 : 5.0;
       }
       const matchedGenres = [];
+      let genreSum = 0;
       if (Array.isArray(raw.genres)) {
         for (const g of raw.genres) {
           const gw = profile.genreWeights[g] || 0;
-          score += gw;
+          genreSum += gw;
           if (gw > 0) matchedGenres.push(g);
         }
       }
-      const yr = Number(raw.year) || 0;
+      score += Math.max(-3.5, Math.min(3.8, genreSum));
       if (yr >= 1950) {
         const dec = Math.floor(yr / 10) * 10;
-        if ((profile.decadeWeights[dec] || 0) > 0) score += 1.2;
+        const dw = Number(profile.decadeWeights[dec]) || 0;
+        if (dw > 0) score += dw * 0.9;
       }
 
       if (score < 1.0) continue;

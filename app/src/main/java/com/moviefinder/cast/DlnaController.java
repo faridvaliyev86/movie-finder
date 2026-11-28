@@ -60,8 +60,10 @@ public final class DlnaController {
 
     private final Context context;
     private final CastController.StateListener listener;
-    private final ExecutorService workers = Executors.newCachedThreadPool();
+    private final ExecutorService workers = Executors.newFixedThreadPool(4);
     private final Handler handler = new Handler(Looper.getMainLooper());
+    private final java.util.concurrent.atomic.AtomicBoolean pollInFlight = new java.util.concurrent.atomic.AtomicBoolean(false);
+    private final java.util.concurrent.atomic.AtomicInteger castGen = new java.util.concurrent.atomic.AtomicInteger(0);
 
     private volatile DlnaDevice activeDevice;
     private volatile boolean polling;
@@ -81,10 +83,16 @@ public final class DlnaController {
         @Override
         public void run() {
             if (!polling || activeDevice == null) return;
-            workers.execute(() -> {
-                pollDeviceState();
-                emitState();
-            });
+            if (pollInFlight.compareAndSet(false, true)) {
+                workers.execute(() -> {
+                    try {
+                        pollDeviceState();
+                        emitState();
+                    } finally {
+                        pollInFlight.set(false);
+                    }
+                });
+            }
             handler.postDelayed(this, 1500L);
         }
     };
@@ -99,7 +107,8 @@ public final class DlnaController {
     }
 
     public String getDeviceName() {
-        return activeDevice != null ? activeDevice.friendlyName : "";
+        DlnaDevice dev = activeDevice;
+        return dev != null ? dev.friendlyName : "";
     }
 
     public void discoverDevices(DiscoveryListener callback) {
@@ -294,13 +303,16 @@ public final class DlnaController {
                     throw lastErr != null ? lastErr : new Exception("No playable stream URL");
                 }
 
+                int myGen = castGen.incrementAndGet();
                 playerState = "PLAYING";
                 listener.onCastEvent("casting", "Playing on " + dev.friendlyName);
                 emitState();
 
                 if (req.resumeSec > 5.0) {
                     Thread.sleep(1200L);
-                    seekTo(req.resumeSec);
+                    if (castGen.get() == myGen && activeDevice == dev) {
+                        seekTo(req.resumeSec);
+                    }
                 }
             } catch (Exception e) {
                 Log.e(TAG, "DLNA cast error", e);
@@ -403,10 +415,11 @@ public final class DlnaController {
     public JSONObject buildStateJson() {
         JSONObject obj = new JSONObject();
         try {
-            boolean connected = isConnected();
+            DlnaDevice dev = activeDevice;
+            boolean connected = dev != null;
             boolean hasMedia = connected && !"IDLE".equals(playerState) && !lastTitle.isEmpty();
             obj.put("connected", connected);
-            obj.put("deviceName", connected ? activeDevice.friendlyName : "");
+            obj.put("deviceName", connected ? dev.friendlyName : "");
             obj.put("protocol", connected ? "dlna" : "");
             obj.put("playerState", hasMedia ? playerState : "IDLE");
             obj.put("positionSec", hasMedia ? positionSec : 0.0);
@@ -507,7 +520,7 @@ public final class DlnaController {
     }
 
     private static String findServiceControlUrl(String xml, String serviceType, String baseUrl) {
-        Pattern p = Pattern.compile("<service>(.*?)</service>", Pattern.DOTALL | Pattern.CASE_INSENSITIVE);
+        Pattern p = Pattern.compile("<(?:[a-zA-Z0-9_-]+:)?service\\b[^>]*>(.*?)</(?:[a-zA-Z0-9_-]+:)?service>", Pattern.DOTALL | Pattern.CASE_INSENSITIVE);
         Matcher m = p.matcher(xml);
         while (m.find()) {
             String block = m.group(1);
@@ -591,7 +604,13 @@ public final class DlnaController {
         Pattern p = Pattern.compile("<(?:[a-zA-Z0-9_-]+:)?" + tag + "[^>]*>(.*?)</(?:[a-zA-Z0-9_-]+:)?" + tag + ">",
             Pattern.DOTALL | Pattern.CASE_INSENSITIVE);
         Matcher m = p.matcher(xml);
-        return m.find() ? m.group(1).trim() : null;
+        if (!m.find()) return null;
+        return m.group(1).trim()
+            .replace("&amp;", "&")
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&quot;", "\"")
+            .replace("&apos;", "'");
     }
 
     static String formatDlnaTime(long totalSeconds) {

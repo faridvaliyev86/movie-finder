@@ -349,7 +349,14 @@
       toastMdReadOnly: 'Could not write to {name} (read-only provider).',
       toastMdSyncError: 'Markdown sync failed: {err}',
       toastMdImported: 'Imported {n} ratings from {name}',
-      toastMdUnlinked: 'Disconnected Markdown file'
+      toastMdUnlinked: 'Disconnected Markdown file',
+      // v5.5.0: Audit polish
+      allWatchedHint: 'All {n} titles here are marked watched.',
+      showWatchedBtn: 'Show watched',
+      toastRateFirstForNote: 'Pick a rating (1-10) first to attach a note.',
+      toastConnectionError: 'Could not reach catalog. Check your connection.',
+      retryBtn: 'Retry',
+      muteLabel: 'Muted'
     },
     ru: {
       appTitle: 'Movie Finder',
@@ -688,7 +695,13 @@
       toastMdReadOnly: 'Не удалось записать в {name} (только чтение).',
       toastMdSyncError: 'Ошибка синхронизации Markdown: {err}',
       toastMdImported: 'Импортировано оценок: {n} ({name})',
-      toastMdUnlinked: 'Файл Markdown отключён'
+      toastMdUnlinked: 'Файл Markdown отключён',
+      allWatchedHint: 'Все {n} тайтлов здесь уже просмотрены.',
+      showWatchedBtn: 'Показать просмотренные',
+      toastRateFirstForNote: 'Сначала выберите оценку (1-10), чтобы добавить заметку.',
+      toastConnectionError: 'Нет связи с каталогом. Проверьте интернет.',
+      retryBtn: 'Повторить',
+      muteLabel: 'Без звука'
     }
   };
 
@@ -760,11 +773,30 @@
     return t('sort_' + (val || 'rating')) || fallbackLabel || val;
   }
 
+  function formatCount(n, kind) {
+    const num = Math.abs(Math.floor(Number(n) || 0));
+    if (currentLang === 'ru') {
+      const mod10 = num % 10;
+      const mod100 = num % 100;
+      if (kind === 'episode') {
+        if (mod10 === 1 && mod100 !== 11) return num + ' серия';
+        if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return num + ' серии';
+        return num + ' серий';
+      }
+      if (mod10 === 1 && mod100 !== 11) return num + ' тайтл';
+      if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return num + ' тайтла';
+      return num + ' тайтлов';
+    }
+    if (kind === 'episode') return t(num === 1 ? 'episodeSingular' : 'episodePlural', { n: num });
+    return t(num === 1 ? 'titleSingular' : 'titlePlural', { n: num });
+  }
+
   return {
     STRINGS,
     setLang,
     getLang,
     t,
+    formatCount,
     translateGenre,
     translateYear,
     translateRating,

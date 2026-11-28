@@ -174,6 +174,8 @@ public final class MainActivity extends AppCompatActivity {
 
     private final ExecutorService workers = Executors.newFixedThreadPool(6);
     private final ExecutorService probeWorkers = Executors.newFixedThreadPool(6);
+    private final ExecutorService mdSyncExecutor = Executors.newSingleThreadExecutor();
+    private final java.util.concurrent.atomic.AtomicBoolean seedImportConsumed = new java.util.concurrent.atomic.AtomicBoolean(false);
     private final Map<String, StreamDetector.DetectedStream> detectedStreams = new LinkedHashMap<>();
     private final Map<String, String> detectedSubtitles = new LinkedHashMap<>();
 
@@ -249,9 +251,9 @@ public final class MainActivity extends AppCompatActivity {
         exportBackupLauncher = registerForActivityResult(
             new ActivityResultContracts.CreateDocument("application/json"),
             uri -> {
-                if (uri == null || pendingBackupPayload.isEmpty()) return;
                 String payload = pendingBackupPayload;
                 pendingBackupPayload = "";
+                if (uri == null || payload.isEmpty()) return;
                 workers.execute(() -> {
                     try (OutputStream os = getContentResolver().openOutputStream(uri)) {
                         if (os != null) {
@@ -304,11 +306,13 @@ public final class MainActivity extends AppCompatActivity {
                 Intent data = result.getData();
                 if (result.getResultCode() != RESULT_OK || data == null || data.getData() == null) return;
                 Uri uri = data.getData();
+                boolean writeGrantOk = false;
                 try {
                     getContentResolver().takePersistableUriPermission(
                         uri,
                         Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
                     );
+                    writeGrantOk = true;
                 } catch (Exception ignored) {
                     try {
                         getContentResolver().takePersistableUriPermission(
@@ -317,17 +321,28 @@ public final class MainActivity extends AppCompatActivity {
                         );
                     } catch (Exception ignored2) {}
                 }
-                workers.execute(() -> {
+                final boolean finalWriteGrant = writeGrantOk;
+                mdSyncExecutor.execute(() -> {
+                    SharedPreferences sp = getSharedPreferences(MD_SYNC_PREFS, MODE_PRIVATE);
+                    String prevUri = sp.getString(KEY_MD_URI, "");
+                    if (prevUri != null && !prevUri.isEmpty() && !prevUri.equals(uri.toString())) {
+                        try {
+                            getContentResolver().releasePersistableUriPermission(
+                                Uri.parse(prevUri),
+                                Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                            );
+                        } catch (Exception ignored) {}
+                    }
                     String name = queryDocumentDisplayName(uri);
-                    boolean writable = queryDocumentSupportsWrite(uri);
-                    getSharedPreferences(MD_SYNC_PREFS, MODE_PRIVATE).edit()
+                    boolean writable = finalWriteGrant && queryDocumentSupportsWrite(uri);
+                    sp.edit()
                         .putString(KEY_MD_URI, uri.toString())
                         .putString(KEY_MD_NAME, name)
                         .putBoolean(KEY_MD_WRITABLE, writable)
                         .apply();
                     String infoJson = buildMdSyncInfoJson();
                     runOnUiThread(() -> {
-                        if (uiWebView != null) {
+                        if (uiWebView != null && !isDestroyed()) {
                             uiWebView.evaluateJavascript(
                                 "window.__onMdFilePicked && window.__onMdFilePicked(" + JSONObject.quote(infoJson) + ")",
                                 null
@@ -559,7 +574,26 @@ public final class MainActivity extends AppCompatActivity {
         if (dlnaController != null) dlnaController.onDestroy();
         workers.shutdownNow();
         probeWorkers.shutdownNow();
+        mdSyncExecutor.shutdownNow();
+        destroyWebViewSafely(siteWebView, "__mfNative");
+        siteWebView = null;
+        destroyWebViewSafely(uiWebView, "MovieFinderNative");
+        uiWebView = null;
         super.onDestroy();
+    }
+
+    private static void destroyWebViewSafely(WebView wv, String jsInterfaceName) {
+        if (wv == null) return;
+        try {
+            wv.stopLoading();
+            if (jsInterfaceName != null) wv.removeJavascriptInterface(jsInterfaceName);
+            wv.loadUrl("about:blank");
+            if (wv.getParent() instanceof android.view.ViewGroup) {
+                ((android.view.ViewGroup) wv.getParent()).removeView(wv);
+            }
+            wv.destroy();
+        } catch (Exception ignored) {
+        }
     }
 
     @Override
@@ -666,6 +700,7 @@ public final class MainActivity extends AppCompatActivity {
     private void consumePendingSeedImport(WebView view) {
         File seedFile = new File(getFilesDir(), "pending_seed_import.json");
         if (!seedFile.exists() || !seedFile.isFile()) return;
+        if (!seedImportConsumed.compareAndSet(false, true)) return;
         workers.execute(() -> {
             try (InputStream is = new FileInputStream(seedFile)) {
                 ByteArrayOutputStream buf = new ByteArrayOutputStream();
@@ -678,18 +713,25 @@ public final class MainActivity extends AppCompatActivity {
                     buf.write(chunk, 0, n);
                 }
                 String json = buf.toString(StandardCharsets.UTF_8.name());
-                // Delete before dispatching so it only runs once
-                //noinspection ResultOfMethodCallIgnored
-                seedFile.delete();
                 runOnUiThread(() -> {
-                    if (view != null) {
-                        view.postDelayed(() -> view.evaluateJavascript(
-                            "window.__onBackupImported && window.__onBackupImported(" + JSONObject.quote(json) + ")",
-                            null
-                        ), 450L);
+                    if (view != null && !isDestroyed()) {
+                        view.postDelayed(() -> {
+                            if (!isDestroyed()) {
+                                view.evaluateJavascript(
+                                    "window.__onBackupImported && (window.__onBackupImported(" + JSONObject.quote(json) + "), 'OK')",
+                                    res -> {
+                                        if (res != null && res.contains("OK")) {
+                                            //noinspection ResultOfMethodCallIgnored
+                                            seedFile.delete();
+                                        }
+                                    }
+                                );
+                            }
+                        }, 450L);
                     }
                 });
             } catch (Exception e) {
+                seedImportConsumed.set(false);
                 Log.w("MovieFinder", "Pending seed import failed: " + e.getMessage());
             }
         });
@@ -785,10 +827,10 @@ public final class MainActivity extends AppCompatActivity {
         if (!wrote) {
             throw (firstErr != null ? firstErr : new Exception("Write failed"));
         }
-        // Read back to verify write persisted cleanly
+        // Read back to verify exact content persisted (catches silent truncation failures on "w")
         String readBack = readTextFromUri(uri);
-        if (readBack == null || readBack.isEmpty()) {
-            throw new Exception("File read-back after write was empty");
+        if (readBack == null || !readBack.equals(content)) {
+            throw new Exception("File read-back verification failed (provider may not support truncation)");
         }
     }
 
@@ -884,6 +926,8 @@ public final class MainActivity extends AppCompatActivity {
         ws.setMediaPlaybackRequiresUserGesture(false);
         ws.setSupportMultipleWindows(false);
         ws.setJavaScriptCanOpenWindowsAutomatically(false);
+        ws.setAllowFileAccess(false);
+        ws.setAllowContentAccess(false);
         ws.setUserAgentString(DEFAULT_UA);
         ws.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
         CookieManager.getInstance().setAcceptCookie(true);
@@ -1306,7 +1350,8 @@ public final class MainActivity extends AppCompatActivity {
                     state.optDouble("volume", 0.5),
                     state.optBoolean("hasNext", false)
                 );
-            } else if (StreamProxyService.isRunning() && (!connected || "IDLE".equals(pState))) {
+            } else if (StreamProxyService.isRunning()
+                && (!connected || ("IDLE".equals(pState) && !StreamProxyService.isInStartupGracePeriod()))) {
                 StreamProxyService.stop(this);
             }
             if (uiWebView != null) {
@@ -1557,7 +1602,7 @@ public final class MainActivity extends AppCompatActivity {
     private final class UiBridge {
         @JavascriptInterface
         public String getAppVersion() {
-            return "5.4.0";
+            return "5.5.0";
         }
 
         @JavascriptInterface
@@ -1779,7 +1824,7 @@ public final class MainActivity extends AppCompatActivity {
 
         @JavascriptInterface
         public void readMarkdownSyncFile(String requestId) {
-            workers.execute(() -> {
+            mdSyncExecutor.execute(() -> {
                 try {
                     SharedPreferences sp = getSharedPreferences(MD_SYNC_PREFS, MODE_PRIVATE);
                     String uriStr = sp.getString(KEY_MD_URI, "");
@@ -1797,7 +1842,7 @@ public final class MainActivity extends AppCompatActivity {
 
         @JavascriptInterface
         public void writeMarkdownSyncFile(String requestId, String content) {
-            workers.execute(() -> {
+            mdSyncExecutor.execute(() -> {
                 try {
                     SharedPreferences sp = getSharedPreferences(MD_SYNC_PREFS, MODE_PRIVATE);
                     String uriStr = sp.getString(KEY_MD_URI, "");

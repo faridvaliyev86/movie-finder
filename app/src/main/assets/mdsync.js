@@ -176,6 +176,7 @@
     if (eYear > 0 && rYear > 0 && Math.abs(eYear - rYear) > 1) return false;
 
     const candidateNames = [
+      entry.enTitle,
       entry.title,
       entry.origTitle,
       entry.russianTitle
@@ -234,7 +235,7 @@
         action = 'updated';
       } else {
         const cols = new Array(colMap.count).fill('');
-        const displayTitle = sanitizeCell(entry.origTitle || entry.title);
+        const displayTitle = sanitizeCell(entry.enTitle || entry.title || entry.origTitle);
         const typeStr = (entry.type === 'series' || entry.isSeries) ? 'series' : 'film';
         if (colMap.title >= 0) cols[colMap.title] = displayTitle;
         if (colMap.russianTitle >= 0) cols[colMap.russianTitle] = sanitizeCell(entry.russianTitle || '');
@@ -287,7 +288,58 @@
     };
   }
 
-  function findRatingForItem(item, ratingsMap) {
+  function buildTitleYearIndex(ratingsMap) {
+    const byTypeNameYear = new Map();
+    const byTypeName = new Map();
+    const byNameYear = new Set();
+    const byNameOnly = new Set();
+    if (ratingsMap && typeof ratingsMap === 'object') {
+      for (const k of Object.keys(ratingsMap)) {
+        const r = ratingsMap[k];
+        if (!r || !r.score) continue;
+        const hit = { key: k, entry: r };
+        const y = Number(r.year) || 0;
+        const type = (r.type === 'series' || r.isSeries) ? 'series' : 'movie';
+        const names = [r.title, r.origTitle, r.russianTitle].map(normalizeTitle).filter(Boolean);
+        for (const n of names) {
+          if (y > 0) {
+            const exact = type + '|' + n + ':' + y;
+            if (!byTypeNameYear.has(exact)) byTypeNameYear.set(exact, hit);
+            for (const dy of [-1, 1]) {
+              const fuzzy = type + '|' + n + ':' + (y + dy);
+              if (!byTypeNameYear.has(fuzzy)) byTypeNameYear.set(fuzzy, hit);
+            }
+            byNameYear.add(n + ':' + y);
+            byNameYear.add(n + ':' + (y - 1));
+            byNameYear.add(n + ':' + (y + 1));
+          } else {
+            const kNoYr = type + '|' + n;
+            if (!byTypeName.has(kNoYr)) byTypeName.set(kNoYr, hit);
+            byNameOnly.add(n);
+          }
+        }
+      }
+    }
+    const find = (item) => {
+      if (!item) return null;
+      const type = (item.type === 'series' || item.isSeries) ? 'series' : 'movie';
+      const y = Number(item.year) || 0;
+      const names = [item.enTitle, item.title, item.origTitle, item.russianTitle, item.ruTitle]
+        .map(normalizeTitle).filter(Boolean);
+      for (const n of names) {
+        if (y > 0) {
+          const hit = byTypeNameYear.get(type + '|' + n + ':' + y);
+          if (hit) return hit;
+        }
+        const hitNoYr = byTypeName.get(type + '|' + n);
+        if (hitNoYr) return hitNoYr;
+      }
+      return null;
+    };
+    return { byTypeNameYear, byTypeName, byNameYear, byNameOnly, find };
+  }
+
+  function findRatingForItem(item, ratingsMap, prebuiltIndex) {
     if (!item || !ratingsMap || typeof ratingsMap !== 'object') return null;
     const imdbId = item.imdbId && /^tt\d+$/i.test(item.imdbId) ? item.imdbId.toLowerCase() : '';
     if (imdbId && ratingsMap[imdbId] && ratingsMap[imdbId].score) {
@@ -296,46 +348,8 @@
     if (item.url && ratingsMap[item.url] && ratingsMap[item.url].score) {
       return { key: item.url, entry: ratingsMap[item.url] };
     }
-
-    const candNames = [item.title, item.origTitle].map(normalizeTitle).filter(Boolean);
-    if (!candNames.length) return null;
-    const itemYear = Number(item.year) || 0;
-    const itemType = (item.type === 'series' || item.isSeries) ? 'series' : 'movie';
-
-    for (const k of Object.keys(ratingsMap)) {
-      const r = ratingsMap[k];
-      if (!r || !r.score) continue;
-      if (r.type && r.type !== itemType) continue;
-      const rYear = Number(r.year) || 0;
-      if (itemYear > 0 && rYear > 0 && Math.abs(itemYear - rYear) > 1) continue;
-      const rNames = [r.title, r.origTitle, r.russianTitle].map(normalizeTitle).filter(Boolean);
-      for (const cn of candNames) {
-        if (rNames.includes(cn)) return { key: k, entry: r };
-      }
-    }
-    return null;
-  }
-
-  function buildTitleYearIndex(ratingsMap) {
-    const byNameYear = new Set();
-    const byNameOnly = new Set();
-    if (!ratingsMap || typeof ratingsMap !== 'object') return { byNameYear, byNameOnly };
-    for (const k of Object.keys(ratingsMap)) {
-      const r = ratingsMap[k];
-      if (!r || !r.score) continue;
-      const y = Number(r.year) || 0;
-      const names = [r.title, r.origTitle, r.russianTitle].map(normalizeTitle).filter(Boolean);
-      for (const n of names) {
-        if (y > 0) {
-          byNameYear.add(n + ':' + y);
-          byNameYear.add(n + ':' + (y - 1));
-          byNameYear.add(n + ':' + (y + 1));
-        } else {
-          byNameOnly.add(n);
-        }
-      }
-    }
-    return { byNameYear, byNameOnly };
+    const idx = prebuiltIndex || buildTitleYearIndex(ratingsMap);
+    return idx.find(item);
   }
 
   return {

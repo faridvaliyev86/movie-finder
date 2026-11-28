@@ -82,8 +82,9 @@ public final class StreamDetector {
             || clean.endsWith(".js") || clean.endsWith(".css") || clean.endsWith(".woff2")) {
             return null;
         }
-        if (lower.contains("preroll") || lower.contains("vast") || lower.contains("/ads/")
-            || lower.contains("doubleclick") || lower.contains("banner")) {
+        if (lower.contains("preroll") || lower.contains("/vast") || lower.contains("vast.xml")
+            || lower.contains("/ads/") || lower.contains("doubleclick")
+            || lower.contains("/banner/") || lower.contains("ad_banner")) {
             return null;
         }
 

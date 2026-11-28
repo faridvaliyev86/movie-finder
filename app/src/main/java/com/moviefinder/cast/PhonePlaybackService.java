@@ -117,7 +117,6 @@ public final class PhonePlaybackService extends Service {
     }
 
     public static void stop(Context context) {
-        if (activeService == null) return;
         try {
             Intent intent = new Intent(context, PhonePlaybackService.class);
             intent.setAction(ACTION_STOP_SERVICE);
@@ -136,7 +135,11 @@ public final class PhonePlaybackService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        String action = intent != null && intent.getAction() != null ? intent.getAction() : ACTION_UPDATE;
+        if (intent == null) {
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+        String action = intent.getAction() != null ? intent.getAction() : ACTION_UPDATE;
         if (ACTION_STOP_SERVICE.equals(action)) {
             stopSelf();
             return START_NOT_STICKY;
@@ -145,23 +148,23 @@ public final class PhonePlaybackService extends Service {
         PlaybackCommandListener l = commandListener;
         if (ACTION_TOGGLE.equals(action)) {
             if (l != null) l.onTogglePlayPause();
-            return START_STICKY;
+            return START_NOT_STICKY;
         } else if (ACTION_REW10.equals(action)) {
             if (l != null) l.onSeekBy(-10_000L);
-            return START_STICKY;
+            return START_NOT_STICKY;
         } else if (ACTION_FWD10.equals(action)) {
             if (l != null) l.onSeekBy(10_000L);
-            return START_STICKY;
+            return START_NOT_STICKY;
         } else if (ACTION_NEXT.equals(action)) {
             if (l != null) l.onNextEpisode();
-            return START_STICKY;
+            return START_NOT_STICKY;
         } else if (ACTION_CLOSE.equals(action)) {
             if (l != null) l.onStopAndClose();
             stopSelf();
             return START_NOT_STICKY;
         }
 
-        if (intent != null && ACTION_UPDATE.equals(action)) {
+        if (ACTION_UPDATE.equals(action)) {
             String t = intent.getStringExtra(EXTRA_TITLE);
             if (t != null && !t.isEmpty()) currentTitle = t;
             String s = intent.getStringExtra(EXTRA_SUBTITLE);
@@ -175,8 +178,12 @@ public final class PhonePlaybackService extends Service {
         }
 
         updateSessionMetadataAndState();
-        startForeground(NOTIFICATION_ID, buildNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
-        return START_STICKY;
+        try {
+            startForeground(NOTIFICATION_ID, buildNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
+        } catch (Exception e) {
+            stopSelf();
+        }
+        return START_NOT_STICKY;
     }
 
     private void applyStateUpdate(
@@ -184,6 +191,7 @@ public final class PhonePlaybackService extends Service {
         boolean playing, long posMs, long durMs, boolean hasNext, float speed
     ) {
         mainHandler.post(() -> {
+            if (activeService != this) return;
             String cleanTitle = (title != null && !title.isEmpty()) ? title : currentTitle;
             String cleanSub = (subtitle != null && !subtitle.isEmpty()) ? subtitle : "Movie Finder";
             boolean importantChanged = !cleanTitle.equals(currentTitle)
@@ -341,12 +349,10 @@ public final class PhonePlaybackService extends Service {
                 conn.setReadTimeout(8000);
                 conn.setInstanceFollowRedirects(true);
                 if (conn.getResponseCode() == 200) {
-                    InputStream in = conn.getInputStream();
-                    Bitmap bmp = BitmapFactory.decodeStream(in);
-                    in.close();
+                    Bitmap bmp = decodeScaledBitmap(conn.getInputStream(), 512);
                     if (bmp != null) {
                         mainHandler.post(() -> {
-                            if (url.equals(currentPosterUrl)) {
+                            if (activeService == this && url.equals(currentPosterUrl)) {
                                 currentPosterBitmap = bmp;
                                 updateSessionMetadataAndState();
                                 NotificationManager nm = getSystemService(NotificationManager.class);
@@ -360,6 +366,35 @@ public final class PhonePlaybackService extends Service {
                 if (conn != null) conn.disconnect();
             }
         });
+    }
+
+    private static Bitmap decodeScaledBitmap(InputStream in, int maxDim) {
+        try (InputStream stream = in) {
+            java.io.ByteArrayOutputStream buf = new java.io.ByteArrayOutputStream();
+            byte[] chunk = new byte[8192];
+            int n;
+            int total = 0;
+            while ((n = stream.read(chunk)) != -1) {
+                total += n;
+                if (total > 3 * 1024 * 1024) return null;
+                buf.write(chunk, 0, n);
+            }
+            byte[] bytes = buf.toByteArray();
+            BitmapFactory.Options opts = new BitmapFactory.Options();
+            opts.inJustDecodeBounds = true;
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.length, opts);
+            int sample = 1;
+            int w = opts.outWidth;
+            int h = opts.outHeight;
+            while (w / sample > maxDim * 2 || h / sample > maxDim * 2) {
+                sample *= 2;
+            }
+            BitmapFactory.Options decodeOpts = new BitmapFactory.Options();
+            decodeOpts.inSampleSize = sample;
+            return BitmapFactory.decodeByteArray(bytes, 0, bytes.length, decodeOpts);
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     private PendingIntent serviceAction(String action, int reqCode) {
@@ -426,6 +461,7 @@ public final class PhonePlaybackService extends Service {
     @Override
     public void onDestroy() {
         activeService = null;
+        mainHandler.removeCallbacksAndMessages(null);
         artExecutor.shutdownNow();
         if (mediaSession != null) {
             mediaSession.setActive(false);

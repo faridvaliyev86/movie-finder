@@ -1255,6 +1255,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         String reqId = "sw" + (switchSeq++);
         pendingSwitchReqId = reqId;
         spinner.setVisibility(View.VISIBLE);
+        scheduleSwitchTimeout(reqId);
         showHud(tr("Switching audio: ", "Озвучка: ") + translatorName);
         try {
             JSONObject payload = new JSONObject();
@@ -1275,12 +1276,23 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         String reqId = "sw" + (switchSeq++);
         pendingSwitchReqId = reqId;
         spinner.setVisibility(View.VISIBLE);
+        scheduleSwitchTimeout(reqId);
         showHud(tr("Loading episode...", "Загрузка серии..."));
         try {
             JSONObject payload = new JSONObject();
             payload.put("positionSec", 0);
             streamSwitchListener.onRequestSwitch(reqId, action, payload.toString());
         } catch (Exception ignored) {}
+    }
+
+    private void scheduleSwitchTimeout(String reqId) {
+        handler.postDelayed(() -> {
+            if (!isFinishing() && !isDestroyed() && reqId.equals(pendingSwitchReqId)) {
+                pendingSwitchReqId = "";
+                if (spinner != null) spinner.setVisibility(View.GONE);
+                Toast.makeText(this, tr("Switch timed out", "Превышено время ожидания"), Toast.LENGTH_SHORT).show();
+            }
+        }, 18_000L);
     }
 
     private void applySeamlessStream(String reqId, String payloadJson) {
@@ -1316,7 +1328,15 @@ public final class PhonePlayerActivity extends AppCompatActivity {
             currentSubtitleIndex = p.optInt("subtitleIndex", -1);
             hasPrev = p.optBoolean("hasPrev", hasPrev);
             hasNext = p.optBoolean("hasNext", hasNext);
-            if (p.has("mediaKey")) mediaKey = p.optString("mediaKey", mediaKey);
+            if (p.has("mediaKey")) {
+                String nextMediaKey = p.optString("mediaKey", mediaKey);
+                if (!nextMediaKey.equals(mediaKey)) {
+                    mediaKey = nextMediaKey;
+                    subtitleOffsetMs = mediaKey.isEmpty()
+                        ? 0
+                        : getSharedPreferences(PREFS_PROGRESS, MODE_PRIVATE).getInt("sub_off_" + mediaKey, 0);
+                }
+            }
             if (p.has("season")) season = p.optString("season", season);
             if (p.has("episode")) episode = p.optString("episode", episode);
             completedSent = false;
@@ -1735,44 +1755,53 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         return tr("CC", "Субт.");
     }
 
+    private final java.util.concurrent.atomic.AtomicInteger subtitleLoadGen = new java.util.concurrent.atomic.AtomicInteger(0);
+
     private void loadSubtitleTrack(int index) {
+        final int gen = subtitleLoadGen.incrementAndGet();
         if (index < 0 || index >= subtitles.size()) {
             activeCues = new ArrayList<>();
+            lastCueIndex = 0;
             subtitleView.setVisibility(View.GONE);
             return;
         }
         SubTrack track = subtitles.get(index);
         showHud("CC · " + track.label);
         ioExecutor.execute(() -> {
+            List<SubtitleCue> parsed = new ArrayList<>();
             if (track.url.startsWith("file://")) {
                 try (FileInputStream fis = new FileInputStream(new File(URI.create(track.url)))) {
-                    String text = readAllUtf8(fis);
-                    lastCueIndex = 0;
-                    activeCues = parseSubtitles(text);
+                    parsed = parseSubtitles(readAllUtf8(fis));
                 } catch (Exception ignored) {
-                    activeCues = new ArrayList<>();
                 }
-                return;
+            } else {
+                HttpURLConnection conn = null;
+                try {
+                    conn = (HttpURLConnection) new URL(track.url).openConnection();
+                    conn.setConnectTimeout(10_000);
+                    conn.setReadTimeout(12_000);
+                    conn.setInstanceFollowRedirects(true);
+                    if (!userAgent.isEmpty()) conn.setRequestProperty("User-Agent", userAgent);
+                    if (!referer.isEmpty() && !track.url.contains("strem.io")) conn.setRequestProperty("Referer", referer);
+                    if (!cookie.isEmpty() && !track.url.contains("strem.io")) conn.setRequestProperty("Cookie", cookie);
+                    if (conn.getResponseCode() >= 200 && conn.getResponseCode() < 300) {
+                        parsed = parseSubtitles(readAllUtf8(conn.getInputStream()));
+                    }
+                } catch (Exception ignored) {
+                } finally {
+                    if (conn != null) conn.disconnect();
+                }
             }
-            HttpURLConnection conn = null;
-            try {
-                conn = (HttpURLConnection) new URL(track.url).openConnection();
-                conn.setConnectTimeout(10_000);
-                conn.setReadTimeout(12_000);
-                conn.setInstanceFollowRedirects(true);
-                if (!userAgent.isEmpty()) conn.setRequestProperty("User-Agent", userAgent);
-                if (!referer.isEmpty() && !track.url.contains("strem.io")) conn.setRequestProperty("Referer", referer);
-                if (!cookie.isEmpty() && !track.url.contains("strem.io")) conn.setRequestProperty("Cookie", cookie);
-                if (conn.getResponseCode() >= 200 && conn.getResponseCode() < 300) {
-                    String text = readAllUtf8(conn.getInputStream());
+            final List<SubtitleCue> finalCues = parsed;
+            runOnUiThread(() -> {
+                if (subtitleLoadGen.get() == gen && !isFinishing() && !isDestroyed()) {
+                    activeCues = finalCues;
                     lastCueIndex = 0;
-                    activeCues = parseSubtitles(text);
+                    if (finalCues.isEmpty() && subtitleView != null) {
+                        subtitleView.setVisibility(View.GONE);
+                    }
                 }
-            } catch (Exception ignored) {
-                activeCues = new ArrayList<>();
-            } finally {
-                if (conn != null) conn.disconnect();
-            }
+            });
         });
     }
 
@@ -1831,8 +1860,8 @@ public final class PhonePlayerActivity extends AppCompatActivity {
     static List<SubtitleCue> parseSubtitles(String raw) {
         List<SubtitleCue> list = new ArrayList<>();
         if (raw == null || raw.isEmpty()) return list;
-        String clean = raw.replace("\uFEFF", "").replace("\r\n", "\n");
-        String[] blocks = clean.split("\n\n+");
+        String clean = raw.replace("\uFEFF", "").replace("\r\n", "\n").replace('\r', '\n');
+        String[] blocks = clean.split("\n[ \\t]*\n+");
         for (String block : blocks) {
             String[] lines = block.split("\n");
             for (int i = 0; i < lines.length; i++) {
@@ -1853,6 +1882,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
                 }
             }
         }
+        list.sort((a, b) -> Integer.compare(a.startMs, b.startMs));
         return list;
     }
 
@@ -1912,6 +1942,10 @@ public final class PhonePlayerActivity extends AppCompatActivity {
             if (unlockBtn != null) unlockBtn.setVisibility(View.GONE);
             if (subtitleView != null) subtitleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
         } else {
+            if (getLifecycle().getCurrentState() == androidx.lifecycle.Lifecycle.State.CREATED) {
+                finishWithAction("closed");
+                return;
+            }
             if (subtitleView != null) subtitleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, subtitleSizeSp);
             enterImmersiveMode();
         }
@@ -2076,9 +2110,11 @@ public final class PhonePlayerActivity extends AppCompatActivity {
 
     @Override
     protected void onDestroy() {
-        if (activeInstance == this) activeInstance = null;
-        PhonePlaybackService.setCommandListener(null);
-        PhonePlaybackService.stop(this);
+        if (activeInstance == this) {
+            activeInstance = null;
+            PhonePlaybackService.setCommandListener(null);
+            PhonePlaybackService.stop(this);
+        }
         ioExecutor.shutdownNow();
         if (orientationListener != null) {
             orientationListener.disable();

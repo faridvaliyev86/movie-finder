@@ -50,5 +50,13 @@ public class LocalStreamProxyTest {
         assertTrue(LocalStreamProxy.isFileUnderRoot(inside, root));
         assertFalse(LocalStreamProxy.isFileUnderRoot(outside, root));
         assertFalse(LocalStreamProxy.isFileUnderRoot(traversal, root));
+        assertFalse(LocalStreamProxy.isFileUnderRoot(inside, null)); // fail-closed
+
+        // SSRF / private IP guard & header CR/LF sanitization
+        assertFalse(LocalStreamProxy.isAllowedProxyTarget(true, "http://127.0.0.1:8080/admin"));
+        assertFalse(LocalStreamProxy.isAllowedProxyTarget(true, "http://192.168.1.1/status"));
+        assertFalse(LocalStreamProxy.isAllowedProxyTarget(true, "http://10.0.0.5/secret"));
+        assertFalse(LocalStreamProxy.isAllowedProxyTarget(true, "http://localhost/foo"));
+        assertEquals("video/mp4  X-Injected: 1", LocalStreamProxy.sanitizeHeaderValue("video/mp4\r\nX-Injected: 1"));
     }
 }

@@ -104,9 +104,12 @@
 
   function isBotChallenge(html) {
     const text = String(html || '');
+    if (!text.trim()) return true;
     return text.includes('within.website')
       || text.includes('Проверяем, что вы не бот')
       || text.includes('cf-browser-verification')
+      || text.includes('challenges.cloudflare.com')
+      || text.includes('Attention Required!')
       || text.includes('Just a moment...');
   }
 

@@ -94,15 +94,25 @@ public final class StreamProxyService extends Service {
         actionHandler = handler;
     }
 
+    public static volatile long lastStartAtMs = 0L;
+
     public static boolean isRunning() {
         return activeService != null;
     }
 
+    public static boolean isInStartupGracePeriod() {
+        return (System.currentTimeMillis() - lastStartAtMs) < 25_000L;
+    }
+
     public static void start(Context context, String title) {
+        lastStartAtMs = System.currentTimeMillis();
         Intent intent = new Intent(context, StreamProxyService.class);
         intent.setAction(ACTION_START);
         intent.putExtra(EXTRA_TITLE, title == null ? "" : title);
-        context.startForegroundService(intent);
+        try {
+            context.startForegroundService(intent);
+        } catch (Exception ignored) {
+        }
     }
 
     public static void updateRemoteState(
@@ -148,7 +158,11 @@ public final class StreamProxyService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        String action = intent != null && intent.getAction() != null ? intent.getAction() : ACTION_START;
+        if (intent == null) {
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+        String action = intent.getAction() != null ? intent.getAction() : ACTION_START;
 
         if (ACTION_STOP.equals(action)) {
             stopSelf();
@@ -158,43 +172,46 @@ public final class StreamProxyService extends Service {
         RemoteActionHandler h = actionHandler;
         if (ACTION_TOGGLE.equals(action)) {
             if (h != null) h.onTogglePlayPause();
-            return START_STICKY;
+            return START_NOT_STICKY;
         } else if (ACTION_REW10.equals(action)) {
             if (h != null) h.onSeekBy(-10.0);
-            return START_STICKY;
+            return START_NOT_STICKY;
         } else if (ACTION_FWD10.equals(action)) {
             if (h != null) h.onSeekBy(10.0);
-            return START_STICKY;
+            return START_NOT_STICKY;
         } else if (ACTION_NEXT.equals(action)) {
             if (h != null) h.onNextEpisode();
-            return START_STICKY;
+            return START_NOT_STICKY;
         } else if (ACTION_STOP_PLAY.equals(action)) {
             if (h != null) h.onStop();
-            return START_STICKY;
+            return START_NOT_STICKY;
         }
 
-        if (intent != null) {
-            String t = intent.getStringExtra(EXTRA_TITLE);
-            if (t != null && !t.isEmpty()) currentTitle = t;
-            if (ACTION_UPDATE.equals(action)) {
-                currentDevice = safeOr(intent.getStringExtra(EXTRA_DEVICE), "TV");
-                currentPlaying = intent.getBooleanExtra(EXTRA_PLAYING, true);
-                currentPosMs = intent.getLongExtra(EXTRA_POS_MS, 0L);
-                currentDurMs = intent.getLongExtra(EXTRA_DUR_MS, 0L);
-                currentVolume = intent.getDoubleExtra(EXTRA_VOLUME, 0.5);
-                currentHasNext = intent.getBooleanExtra(EXTRA_HAS_NEXT, false);
-                maybeFetchPoster(intent.getStringExtra(EXTRA_POSTER));
-            }
+        String t = intent.getStringExtra(EXTRA_TITLE);
+        if (t != null && !t.isEmpty()) currentTitle = t;
+        if (ACTION_UPDATE.equals(action)) {
+            currentDevice = safeOr(intent.getStringExtra(EXTRA_DEVICE), "TV");
+            currentPlaying = intent.getBooleanExtra(EXTRA_PLAYING, true);
+            currentPosMs = intent.getLongExtra(EXTRA_POS_MS, 0L);
+            currentDurMs = intent.getLongExtra(EXTRA_DUR_MS, 0L);
+            currentVolume = intent.getDoubleExtra(EXTRA_VOLUME, 0.5);
+            currentHasNext = intent.getBooleanExtra(EXTRA_HAS_NEXT, false);
+            maybeFetchPoster(intent.getStringExtra(EXTRA_POSTER));
         }
 
         updateSessionMetadataAndState();
-        startForeground(NOTIFICATION_ID, buildNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
+        try {
+            startForeground(NOTIFICATION_ID, buildNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
+        } catch (Exception e) {
+            stopSelf();
+            return START_NOT_STICKY;
+        }
         try {
             LocalStreamProxy.getInstance().start();
         } catch (Exception ignored) {
         }
         acquireWifiLock();
-        return START_STICKY;
+        return START_NOT_STICKY;
     }
 
     private void applyStateUpdate(
@@ -202,6 +219,7 @@ public final class StreamProxyService extends Service {
         boolean playing, long posMs, long durMs, double volume, boolean hasNext
     ) {
         mainHandler.post(() -> {
+            if (activeService != this) return;
             boolean importantChanged = !safeOr(title, "").equals(currentTitle)
                 || playing != currentPlaying
                 || hasNext != currentHasNext
@@ -377,12 +395,10 @@ public final class StreamProxyService extends Service {
                 conn.setReadTimeout(8000);
                 conn.setInstanceFollowRedirects(true);
                 if (conn.getResponseCode() == 200) {
-                    InputStream in = conn.getInputStream();
-                    Bitmap bmp = BitmapFactory.decodeStream(in);
-                    in.close();
+                    Bitmap bmp = decodeScaledBitmap(conn.getInputStream(), 512);
                     if (bmp != null) {
                         mainHandler.post(() -> {
-                            if (url.equals(currentPosterUrl)) {
+                            if (activeService == this && url.equals(currentPosterUrl)) {
                                 currentPosterBitmap = bmp;
                                 updateSessionMetadataAndState();
                                 NotificationManager nm = getSystemService(NotificationManager.class);
@@ -398,9 +414,39 @@ public final class StreamProxyService extends Service {
         });
     }
 
+    private static Bitmap decodeScaledBitmap(InputStream in, int maxDim) {
+        try (InputStream stream = in) {
+            java.io.ByteArrayOutputStream buf = new java.io.ByteArrayOutputStream();
+            byte[] chunk = new byte[8192];
+            int n;
+            int total = 0;
+            while ((n = stream.read(chunk)) != -1) {
+                total += n;
+                if (total > 3 * 1024 * 1024) return null;
+                buf.write(chunk, 0, n);
+            }
+            byte[] bytes = buf.toByteArray();
+            BitmapFactory.Options opts = new BitmapFactory.Options();
+            opts.inJustDecodeBounds = true;
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.length, opts);
+            int sample = 1;
+            int w = opts.outWidth;
+            int h = opts.outHeight;
+            while (w / sample > maxDim * 2 || h / sample > maxDim * 2) {
+                sample *= 2;
+            }
+            BitmapFactory.Options decodeOpts = new BitmapFactory.Options();
+            decodeOpts.inSampleSize = sample;
+            return BitmapFactory.decodeByteArray(bytes, 0, bytes.length, decodeOpts);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
     @Override
     public void onDestroy() {
         activeService = null;
+        mainHandler.removeCallbacksAndMessages(null);
         artExecutor.shutdownNow();
         if (mediaSession != null) {
             mediaSession.setActive(false);

@@ -223,6 +223,8 @@ public final class CastController {
             CastSession existing = sessionManager.getCurrentCastSession();
             if (existing != null && existing.isConnected()) {
                 attachSession(existing);
+            } else if (currentSession != null) {
+                detachSession();
             }
         }
         emitState();
@@ -308,6 +310,7 @@ public final class CastController {
                     streamUrlToCast = proxy.registerStream(cfg, mime.contains("mpegurl") ? ".m3u8" : ".mp4");
                 }
 
+                long matchedActiveTrackId = -1L;
                 if (req.subtitlesJson != null && !req.subtitlesJson.isEmpty()) {
                     try {
                         JSONArray arr = new JSONArray(req.subtitlesJson);
@@ -327,7 +330,8 @@ public final class CastController {
                                 );
                                 castSubUrl = LocalStreamProxy.getInstance().registerStream(subCfg, ".vtt");
                             }
-                            MediaTrack track = new MediaTrack.Builder(i + 1, MediaTrack.TYPE_TEXT)
+                            long trackId = i + 1L;
+                            MediaTrack track = new MediaTrack.Builder(trackId, MediaTrack.TYPE_TEXT)
                                 .setName(label)
                                 .setSubtype(MediaTrack.SUBTYPE_SUBTITLES)
                                 .setContentId(castSubUrl)
@@ -335,6 +339,9 @@ public final class CastController {
                                 .setLanguage(lang)
                                 .build();
                             tracks.add(track);
+                            if (i == req.activeSubtitleIndex) {
+                                matchedActiveTrackId = trackId;
+                            }
                         }
                     } catch (Exception ignored) {
                     }
@@ -364,15 +371,15 @@ public final class CastController {
                 if (req.resumeSec > 5.0) {
                     loadOpts.setPlayPosition((long) (req.resumeSec * 1000.0));
                 }
-                if (req.activeSubtitleIndex >= 0 && req.activeSubtitleIndex < tracks.size()) {
-                    loadOpts.setActiveTrackIds(new long[]{req.activeSubtitleIndex + 1L});
+                if (matchedActiveTrackId > 0L) {
+                    loadOpts.setActiveTrackIds(new long[]{matchedActiveTrackId});
                 }
 
-                lastTitle = req.title == null ? "" : req.title;
-                lastSubtitle = req.subtitle == null ? "" : req.subtitle;
-                lastPosterUrl = req.posterUrl == null ? "" : req.posterUrl;
-                lastStreamUrl = req.url;
-                lastHasNext = req.hasNext;
+                final String nextTitle = req.title == null ? "" : req.title;
+                final String nextSubtitle = req.subtitle == null ? "" : req.subtitle;
+                final String nextPoster = req.posterUrl == null ? "" : req.posterUrl;
+                final String nextStream = req.url;
+                final boolean nextHasNext = req.hasNext;
 
                 activity.runOnUiThread(() -> {
                     RemoteMediaClient client = getRemoteMediaClient();
@@ -380,6 +387,11 @@ public final class CastController {
                         listener.onCastEvent("error", "Lost connection to TV.");
                         return;
                     }
+                    lastTitle = nextTitle;
+                    lastSubtitle = nextSubtitle;
+                    lastPosterUrl = nextPoster;
+                    lastStreamUrl = nextStream;
+                    lastHasNext = nextHasNext;
                     client.load(mediaInfo, loadOpts.build()).setResultCallback(result -> {
                         if (result.getStatus().isSuccess()) {
                             listener.onCastEvent("casting", "Playing on " + getDeviceName(currentSession));

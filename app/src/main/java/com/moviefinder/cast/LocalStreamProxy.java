@@ -87,6 +87,7 @@ public final class LocalStreamProxy {
         }
     );
     private final ExecutorService workers = Executors.newCachedThreadPool();
+    private final Map<String, java.util.Set<String>> allowedSegmentUrls = new java.util.concurrent.ConcurrentHashMap<>();
     private volatile File allowedLocalRoot;
     private volatile ServerSocket serverSocket;
     private volatile boolean running;
@@ -98,15 +99,49 @@ public final class LocalStreamProxy {
         this.allowedLocalRoot = root;
     }
 
+    static boolean isPrivateOrLocalHost(String host) {
+        if (host == null || host.isEmpty()) return true;
+        String h = host.toLowerCase(Locale.ROOT);
+        if (h.startsWith("[") && h.endsWith("]")) h = h.substring(1, h.length() - 1);
+        if ("localhost".equals(h) || h.endsWith(".localhost") || h.endsWith(".local") || "::1".equals(h)) {
+            return true;
+        }
+        // IPv4 literal check (loopback 127/8, 10/8, 172.16/12, 192.168/16, 169.254/16, 0/8)
+        String[] octets = h.split("\\.");
+        if (octets.length == 4) {
+            try {
+                int a = Integer.parseInt(octets[0]);
+                int b = Integer.parseInt(octets[1]);
+                int c = Integer.parseInt(octets[2]);
+                int d = Integer.parseInt(octets[3]);
+                if (a >= 0 && a <= 255 && b >= 0 && b <= 255 && c >= 0 && c <= 255 && d >= 0 && d <= 255) {
+                    if (a == 0 || a == 10 || a == 127) return true;
+                    if (a == 169 && b == 254) return true;
+                    if (a == 192 && b == 168) return true;
+                    if (a == 172 && b >= 16 && b <= 31) return true;
+                }
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        return false;
+    }
+
     static boolean isAllowedProxyTarget(boolean isSegmentEndpoint, String targetUrl) {
         if (targetUrl == null || targetUrl.isEmpty()) return false;
-        if (targetUrl.startsWith("http://") || targetUrl.startsWith("https://")) return true;
+        if (targetUrl.startsWith("http://") || targetUrl.startsWith("https://")) {
+            try {
+                URL parsed = new URL(targetUrl);
+                if (isPrivateOrLocalHost(parsed.getHost())) return false;
+                return true;
+            } catch (Exception e) {
+                return false;
+            }
+        }
         return !isSegmentEndpoint && targetUrl.startsWith("file://");
     }
 
     static boolean isFileUnderRoot(File file, File root) {
-        if (file == null) return false;
-        if (root == null) return true;
+        if (file == null || root == null) return false;
         try {
             String canonFile = file.getCanonicalPath();
             String canonRoot = root.getCanonicalPath();
@@ -117,6 +152,18 @@ public final class LocalStreamProxy {
         } catch (IOException e) {
             return false;
         }
+    }
+
+    static String sanitizeHeaderValue(String v) {
+        if (v == null) return "";
+        return v.replace('\r', ' ').replace('\n', ' ').trim();
+    }
+
+    private static boolean hostsShareDomain(String hostA, String hostB) {
+        if (hostA == null || hostB == null || hostA.isEmpty() || hostB.isEmpty()) return false;
+        String a = hostA.toLowerCase(Locale.ROOT);
+        String b = hostB.toLowerCase(Locale.ROOT);
+        return a.equals(b) || a.endsWith("." + b) || b.endsWith("." + a);
     }
 
     public static LocalStreamProxy getInstance() {
@@ -137,13 +184,15 @@ public final class LocalStreamProxy {
         serverSocket = new ServerSocket(0);
         port = serverSocket.getLocalPort();
         running = true;
-        workers.execute(this::acceptLoop);
+        final ServerSocket bound = serverSocket;
+        workers.execute(() -> acceptLoop(bound));
         Log.i(TAG, "Proxy started on port " + port);
     }
 
     public synchronized void stop() {
         running = false;
         sessions.clear();
+        allowedSegmentUrls.clear();
         if (serverSocket != null) {
             try {
                 serverSocket.close();
@@ -174,13 +223,13 @@ public final class LocalStreamProxy {
         return "http://" + ip + ":" + port + "/s/" + token + "/media" + ext;
     }
 
-    private void acceptLoop() {
-        while (running) {
+    private void acceptLoop(ServerSocket bound) {
+        while (running && serverSocket == bound && !bound.isClosed()) {
             try {
-                Socket client = serverSocket.accept();
+                Socket client = bound.accept();
                 workers.execute(() -> handleClient(client));
             } catch (IOException e) {
-                if (running) {
+                if (running && serverSocket == bound) {
                     Log.w(TAG, "Accept error: " + e.getMessage());
                 }
             }
@@ -259,6 +308,13 @@ public final class LocalStreamProxy {
                 sendSimpleError(out, 404, "Stream Not Found");
                 return;
             }
+            if (isSegmentEndpoint) {
+                java.util.Set<String> allowed = allowedSegmentUrls.get(token);
+                if (allowed == null || !allowed.contains(targetUrl)) {
+                    sendSimpleError(out, 403, "Forbidden");
+                    return;
+                }
+            }
 
             if (targetUrl.startsWith("file://")) {
                 serveLocalFile(method, targetUrl, cfg, reqHeaders, out);
@@ -321,6 +377,7 @@ public final class LocalStreamProxy {
         long start = 0L;
         long end = fileLen - 1L;
         boolean partial = false;
+        boolean invalidRange = false;
         String rangeHeader = clientHeaders.get("range");
         if (rangeHeader != null && rangeHeader.startsWith("bytes=")) {
             String spec = rangeHeader.substring(6).trim();
@@ -338,12 +395,27 @@ public final class LocalStreamProxy {
                         long suffix = Long.parseLong(ePart);
                         start = Math.max(0L, fileLen - suffix);
                     }
-                    if (start < 0) start = 0;
-                    if (end >= fileLen) end = fileLen - 1L;
-                    if (start <= end) partial = true;
+                    if (start < 0 || start >= fileLen || start > end) {
+                        invalidRange = true;
+                    } else {
+                        if (end >= fileLen) end = fileLen - 1L;
+                        partial = true;
+                    }
                 } catch (Exception ignored) {
+                    invalidRange = true;
                 }
             }
+        }
+
+        if (invalidRange) {
+            String resp = "HTTP/1.1 416 Range Not Satisfiable\r\n"
+                + "Content-Range: bytes */" + fileLen + "\r\n"
+                + "Content-Length: 0\r\n"
+                + "Access-Control-Allow-Origin: *\r\n"
+                + "Connection: close\r\n\r\n";
+            out.write(resp.getBytes(StandardCharsets.US_ASCII));
+            out.flush();
+            return;
         }
 
         long contentLen = Math.max(0L, end - start + 1L);
@@ -436,18 +508,18 @@ public final class LocalStreamProxy {
             }
 
             StringBuilder sb = new StringBuilder();
-            sb.append("HTTP/1.1 ").append(code).append(' ').append(msg).append("\r\n");
-            sb.append("Content-Type: ").append(contentType).append("\r\n");
+            sb.append("HTTP/1.1 ").append(code).append(' ').append(sanitizeHeaderValue(msg)).append("\r\n");
+            sb.append("Content-Type: ").append(sanitizeHeaderValue(contentType)).append("\r\n");
             String contentLength = conn.getHeaderField("Content-Length");
-            if (contentLength != null) {
-                sb.append("Content-Length: ").append(contentLength).append("\r\n");
+            if (contentLength != null && !(isSub && "HEAD".equals(method))) {
+                sb.append("Content-Length: ").append(sanitizeHeaderValue(contentLength)).append("\r\n");
             }
             String contentRange = conn.getHeaderField("Content-Range");
             if (contentRange != null) {
-                sb.append("Content-Range: ").append(contentRange).append("\r\n");
+                sb.append("Content-Range: ").append(sanitizeHeaderValue(contentRange)).append("\r\n");
             }
             String acceptRanges = conn.getHeaderField("Accept-Ranges");
-            sb.append("Accept-Ranges: ").append(acceptRanges != null ? acceptRanges : "bytes").append("\r\n");
+            sb.append("Accept-Ranges: ").append(acceptRanges != null ? sanitizeHeaderValue(acceptRanges) : "bytes").append("\r\n");
             sb.append("Access-Control-Allow-Origin: *\r\n");
             sb.append("Access-Control-Expose-Headers: Content-Length, Content-Range\r\n");
             sb.append("Connection: close\r\n\r\n");
@@ -477,8 +549,18 @@ public final class LocalStreamProxy {
         Map<String, String> clientHeaders
     ) throws IOException {
         String current = startUrl;
+        String initialHost = "";
+        String refererHost = "";
+        try { initialHost = new URL(cfg.targetUrl).getHost(); } catch (Exception ignored) {}
+        try { if (!cfg.referer.isEmpty()) refererHost = new URL(cfg.referer).getHost(); } catch (Exception ignored) {}
+
         for (int hops = 0; hops < 6; hops++) {
-            HttpURLConnection conn = (HttpURLConnection) new URL(current).openConnection();
+            if (!isAllowedProxyTarget(true, current)) {
+                throw new IOException("Blocked proxy target");
+            }
+            URL reqUrl = new URL(current);
+            String reqHost = reqUrl.getHost();
+            HttpURLConnection conn = (HttpURLConnection) reqUrl.openConnection();
             conn.setRequestMethod(method);
             conn.setInstanceFollowRedirects(false);
             conn.setConnectTimeout(CONNECT_TIMEOUT_MS);
@@ -491,7 +573,7 @@ public final class LocalStreamProxy {
             if (!cfg.origin.isEmpty()) {
                 conn.setRequestProperty("Origin", cfg.origin);
             }
-            if (!cfg.cookie.isEmpty()) {
+            if (!cfg.cookie.isEmpty() && (hostsShareDomain(reqHost, initialHost) || hostsShareDomain(reqHost, refererHost))) {
                 conn.setRequestProperty("Cookie", cfg.cookie);
             }
             String range = clientHeaders.get("range");
@@ -505,7 +587,7 @@ public final class LocalStreamProxy {
                 if (location == null || location.isEmpty()) {
                     throw new IOException("Redirect without Location header");
                 }
-                current = URI.create(current).resolve(location).toString();
+                current = resolveUrl(current, location);
                 continue;
             }
             return conn;
@@ -516,6 +598,7 @@ public final class LocalStreamProxy {
     private String rewriteHlsPlaylist(String playlist, String baseUrl, String token) {
         String lanIp = getLanIpAddress();
         String proxyPrefix = "http://" + (lanIp != null ? lanIp : "127.0.0.1") + ":" + port + "/p?t=" + token + "&u=";
+        java.util.Set<String> allowed = allowedSegmentUrls.computeIfAbsent(token, k -> java.util.concurrent.ConcurrentHashMap.newKeySet());
         StringBuilder out = new StringBuilder(playlist.length() + 512);
         String[] lines = playlist.split("\\r?\\n");
         for (String rawLine : lines) {
@@ -530,6 +613,7 @@ public final class LocalStreamProxy {
                     StringBuffer sb = new StringBuffer();
                     while (m.find()) {
                         String resolved = resolveUrl(baseUrl, m.group(1));
+                        allowed.add(resolved);
                         String encoded = Base64.encodeToString(resolved.getBytes(StandardCharsets.UTF_8), Base64.URL_SAFE | Base64.NO_WRAP);
                         m.appendReplacement(sb, Matcher.quoteReplacement("URI=\"" + proxyPrefix + encoded + "\""));
                     }
@@ -540,6 +624,7 @@ public final class LocalStreamProxy {
                 }
             } else {
                 String resolved = resolveUrl(baseUrl, trimmed);
+                allowed.add(resolved);
                 String encoded = Base64.encodeToString(resolved.getBytes(StandardCharsets.UTF_8), Base64.URL_SAFE | Base64.NO_WRAP);
                 out.append(proxyPrefix).append(encoded).append('\n');
             }
@@ -587,7 +672,11 @@ public final class LocalStreamProxy {
         try {
             return URI.create(baseUrl).resolve(rel).toString();
         } catch (Exception e) {
-            return rel;
+            try {
+                return new URL(new URL(baseUrl), rel).toString();
+            } catch (Exception e2) {
+                return rel;
+            }
         }
     }
 

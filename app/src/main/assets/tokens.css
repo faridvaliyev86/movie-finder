@@ -25,6 +25,8 @@
   --nf-btn-primary-ink: #000000;
   --nf-green: #46d369;
   --nf-gold: #f5c518;
+  --nf-scrim-gold: #f5c518;
+  --nf-scrim-text: rgba(255, 255, 255, 0.88);
   --nf-gold-bg: rgba(245, 197, 24, 0.18);
   --nf-awards-ink: #f3e2a9;
   --nf-sky: #60a5fa;

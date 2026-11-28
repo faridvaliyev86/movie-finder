@@ -522,7 +522,7 @@
   padding: 2px 6px;
   border-radius: 3px;
   background: rgba(0, 0, 0, 0.8);
-  color: var(--nf-text-2);
+  color: var(--nf-scrim-text);
   font-size: 10px;
   font-weight: 600;
 }
@@ -1442,11 +1442,13 @@
 }
 
 .volume-pct {
-  width: 38px;
+  min-width: 38px;
+  width: auto;
   text-align: right;
   font-size: var(--fs-meta);
   color: var(--nf-text-2);
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .remote-footer-actions {

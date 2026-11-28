@@ -65,7 +65,7 @@
 
         <activity
             android:name=".PhonePlayerActivity"
-            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode"
             android:exported="false"
             android:resizeableActivity="true"
             android:supportsPictureInPicture="true"
