@@ -448,6 +448,12 @@ public final class MainActivity extends AppCompatActivity {
                 if (dlnaController != null && dlnaController.isConnected()) dlnaController.setVolume(level);
                 else if (castController != null) castController.setVolume(level);
             }
+
+            @Override
+            public void onToggleMute() {
+                if (dlnaController != null && dlnaController.isConnected()) dlnaController.toggleMute();
+                else if (castController != null) castController.toggleMute();
+            }
         });
 
         handleIncomingIntent(getIntent());
@@ -1351,6 +1357,7 @@ public final class MainActivity extends AppCompatActivity {
                     (long) (state.optDouble("positionSec", 0.0) * 1000.0),
                     (long) (state.optDouble("durationSec", 0.0) * 1000.0),
                     state.optDouble("volume", 0.5),
+                    state.optBoolean("muted", false),
                     state.optBoolean("hasNext", false)
                 );
             } else if (StreamProxyService.isRunning()
@@ -1605,7 +1612,7 @@ public final class MainActivity extends AppCompatActivity {
     private final class UiBridge {
         @JavascriptInterface
         public String getAppVersion() {
-            return "5.6.3";
+            return "5.6.4";
         }
 
         @JavascriptInterface

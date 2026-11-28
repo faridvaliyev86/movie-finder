@@ -52,11 +52,13 @@ public final class StreamProxyService extends Service {
     public static final String EXTRA_POS_MS = "posMs";
     public static final String EXTRA_DUR_MS = "durMs";
     public static final String EXTRA_VOLUME = "volume";
+    public static final String EXTRA_MUTED = "muted";
     public static final String EXTRA_HAS_NEXT = "hasNext";
 
     private static final String CHANNEL_ID = "movie_finder_cast_proxy";
     private static final int NOTIFICATION_ID = 4201;
     private static final String CUSTOM_OPEN_REMOTE = "com.moviefinder.cast.CUSTOM_OPEN_REMOTE";
+    private static final String CUSTOM_TOGGLE_MUTE = "com.moviefinder.cast.CUSTOM_TOGGLE_MUTE";
     private static final String CUSTOM_NEXT_EP = "com.moviefinder.cast.CUSTOM_NEXT_EP";
     private static final String CUSTOM_STOP_CAST = "com.moviefinder.cast.CUSTOM_STOP_CAST";
 
@@ -68,6 +70,7 @@ public final class StreamProxyService extends Service {
         void onNextEpisode();
         void onAdjustVolume(double delta);
         void onSetVolume(double level);
+        void onToggleMute();
     }
 
     private static volatile RemoteActionHandler actionHandler;
@@ -87,6 +90,7 @@ public final class StreamProxyService extends Service {
     private long currentPosMs = 0L;
     private long currentDurMs = 0L;
     private double currentVolume = 0.5;
+    private boolean currentMuted = false;
     private boolean currentHasNext = false;
     private long lastNotifUpdateMs = 0L;
 
@@ -120,11 +124,11 @@ public final class StreamProxyService extends Service {
 
     public static void updateRemoteState(
         Context context, String title, String deviceName, String posterUrl,
-        boolean playing, long posMs, long durMs, double volume, boolean hasNext
+        boolean playing, long posMs, long durMs, double volume, boolean muted, boolean hasNext
     ) {
         StreamProxyService svc = activeService;
         if (svc != null) {
-            svc.applyStateUpdate(title, deviceName, posterUrl, playing, posMs, durMs, volume, hasNext);
+            svc.applyStateUpdate(title, deviceName, posterUrl, playing, posMs, durMs, volume, muted, hasNext);
             return;
         }
         if (title != null && !title.isEmpty()) {
@@ -137,6 +141,7 @@ public final class StreamProxyService extends Service {
             intent.putExtra(EXTRA_POS_MS, posMs);
             intent.putExtra(EXTRA_DUR_MS, durMs);
             intent.putExtra(EXTRA_VOLUME, volume);
+            intent.putExtra(EXTRA_MUTED, muted);
             intent.putExtra(EXTRA_HAS_NEXT, hasNext);
             try {
                 context.startForegroundService(intent);
@@ -199,6 +204,7 @@ public final class StreamProxyService extends Service {
             currentPosMs = intent.getLongExtra(EXTRA_POS_MS, 0L);
             currentDurMs = intent.getLongExtra(EXTRA_DUR_MS, 0L);
             currentVolume = intent.getDoubleExtra(EXTRA_VOLUME, 0.5);
+            currentMuted = intent.getBooleanExtra(EXTRA_MUTED, false);
             currentHasNext = intent.getBooleanExtra(EXTRA_HAS_NEXT, false);
             maybeFetchPoster(intent.getStringExtra(EXTRA_POSTER));
         }
@@ -220,12 +226,13 @@ public final class StreamProxyService extends Service {
 
     private void applyStateUpdate(
         String title, String deviceName, String posterUrl,
-        boolean playing, long posMs, long durMs, double volume, boolean hasNext
+        boolean playing, long posMs, long durMs, double volume, boolean muted, boolean hasNext
     ) {
         mainHandler.post(() -> {
             if (activeService != this) return;
             boolean importantChanged = !safeOr(title, "").equals(currentTitle)
                 || playing != currentPlaying
+                || muted != currentMuted
                 || hasNext != currentHasNext
                 || !safeOr(deviceName, "TV").equals(currentDevice);
 
@@ -235,6 +242,7 @@ public final class StreamProxyService extends Service {
             currentPosMs = Math.max(0L, posMs);
             currentDurMs = Math.max(0L, durMs);
             currentVolume = Math.max(0.0, Math.min(1.0, volume));
+            currentMuted = muted;
             currentHasNext = hasNext;
             maybeFetchPoster(posterUrl);
 
@@ -304,11 +312,23 @@ public final class StreamProxyService extends Service {
             @Override
             public void onCustomAction(String action, Bundle extras) {
                 RemoteActionHandler h = actionHandler;
-                if (CUSTOM_OPEN_REMOTE.equals(action)) {
+                if (CUSTOM_TOGGLE_MUTE.equals(action)) {
+                    if (h != null) h.onToggleMute();
+                } else if (CUSTOM_OPEN_REMOTE.equals(action)) {
                     Intent open = new Intent(StreamProxyService.this, MainActivity.class);
                     open.putExtra(MainActivity.EXTRA_OPEN_REMOTE, true);
                     open.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-                    startActivity(open);
+                    try {
+                        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                            android.app.ActivityOptions opts = android.app.ActivityOptions.makeBasic()
+                                .setPendingIntentBackgroundActivityStartMode(
+                                    android.app.ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
+                                );
+                            startActivity(open, opts.toBundle());
+                        } else {
+                            startActivity(open);
+                        }
+                    } catch (Exception ignored) {}
                 } else if (CUSTOM_NEXT_EP.equals(action)) {
                     if (h != null) h.onNextEpisode();
                 } else if (CUSTOM_STOP_CAST.equals(action)) {
@@ -316,6 +336,8 @@ public final class StreamProxyService extends Service {
                 }
             }
         });
+
+        mediaSession.setSessionActivity(buildOpenRemotePendingIntent());
 
         volumeProvider = new VolumeProviderCompat(VolumeProviderCompat.VOLUME_CONTROL_ABSOLUTE, 100, 50) {
             @Override
@@ -356,7 +378,8 @@ public final class StreamProxyService extends Service {
         mediaSession.setMetadata(meta.build());
 
         // Android 13-15 / One UI maps the 5 lock-screen widget slots from PlaybackStateCompat:
-        // [Remote/Next] [-10s] [Play/Pause] [+10s] [Stop]
+        // [Mute/Next] [-10s] [Play/Pause] [+10s] [Stop]
+        // Tapping the card title/artwork launches sessionActivity -> TV Remote tab cleanly without BAL blocks.
         long actions = PlaybackStateCompat.ACTION_PLAY
             | PlaybackStateCompat.ACTION_PAUSE
             | PlaybackStateCompat.ACTION_PLAY_PAUSE
@@ -376,7 +399,9 @@ public final class StreamProxyService extends Service {
             ).build());
         } else {
             stateBuilder.addCustomAction(new PlaybackStateCompat.CustomAction.Builder(
-                CUSTOM_OPEN_REMOTE, "Remote", R.drawable.ic_media_remote
+                CUSTOM_TOGGLE_MUTE,
+                currentMuted ? "Unmute" : "Mute",
+                currentMuted ? R.drawable.ic_media_mute : R.drawable.ic_media_volume
             ).build());
         }
         stateBuilder.addCustomAction(new PlaybackStateCompat.CustomAction.Builder(
@@ -508,13 +533,17 @@ public final class StreamProxyService extends Service {
         return PendingIntent.getService(this, reqCode, i, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
     }
 
-    private Notification buildNotification() {
+    private PendingIntent buildOpenRemotePendingIntent() {
         Intent openIntent = new Intent(this, MainActivity.class);
         openIntent.putExtra(MainActivity.EXTRA_OPEN_REMOTE, true);
-        openIntent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-        PendingIntent contentIntent = PendingIntent.getActivity(
+        openIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        return PendingIntent.getActivity(
             this, 0, openIntent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
         );
+    }
+
+    private Notification buildNotification() {
+        PendingIntent contentIntent = buildOpenRemotePendingIntent();
 
         String titleText = currentTitle.isEmpty() ? "Movie Finder" : currentTitle;
         String subText = "Movie Finder • " + currentDevice;
