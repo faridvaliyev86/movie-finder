@@ -295,6 +295,9 @@
     const byTypeNameNoYear = new Map();
     const byNameYear = new Set();
     const byNameOnly = new Set();
+    // Same as above but prefixed with "movie|" / "series|", so rating the Fargo film doesn't hide the Fargo show.
+    const typedNameYear = new Set();
+    const typedNameOnly = new Set();
     if (ratingsMap && typeof ratingsMap === 'object') {
       for (const k of Object.keys(ratingsMap)) {
         const r = ratingsMap[k];
@@ -316,9 +319,11 @@
             byNameYear.add(n + ':' + y);
             byNameYear.add(n + ':' + (y - 1));
             byNameYear.add(n + ':' + (y + 1));
+            for (const dy of [0, -1, 1]) typedNameYear.add(type + '|' + n + ':' + (y + dy));
           } else {
             if (!byTypeNameNoYear.has(kNoYr)) byTypeNameNoYear.set(kNoYr, hit);
             byNameOnly.add(n);
+            typedNameOnly.add(type + '|' + n);
           }
         }
       }
@@ -350,7 +355,7 @@
       }
       return null;
     };
-    return { byTypeNameYear: byTypeNameExactYear, byTypeName, byNameYear, byNameOnly, find };
+    return { byTypeNameYear: byTypeNameExactYear, byTypeName, byNameYear, byNameOnly, typedNameYear, typedNameOnly, find };
   }
 
   function findRatingForItem(item, ratingsMap, prebuiltIndex) {

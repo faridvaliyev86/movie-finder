@@ -165,7 +165,9 @@ public final class CastController {
         public void run() {
             if (!polling) return;
             emitState();
-            handler.postDelayed(this, 1000L);
+            // Slow down (not stop) while the app is in the background: lock-screen card and resume
+            // position still need occasional updates, but 1s polling wastes battery when nobody looks.
+            handler.postDelayed(this, activityVisible ? 1000L : 10_000L);
         }
     };
 
@@ -284,6 +286,14 @@ public final class CastController {
         } catch (Exception ignored) {}
     }
 
+    public MediaRouteSelector getRouteSelector() {
+        try {
+            return castContext != null ? castContext.getMergedSelector() : null;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
     public JSONArray getDiscoveredRoutesJson() {
         JSONArray arr = new JSONArray();
         if (castContext == null) return arr;
@@ -326,11 +336,9 @@ public final class CastController {
 
     public void setActivityVisible(boolean visible) {
         activityVisible = visible;
-        if (visible && isConnected()) {
-            startPolling();
-            emitState();
-        } else if (!visible) {
-            stopPolling();
+        if (visible && polling) {
+            handler.removeCallbacks(pollTask);
+            handler.post(pollTask);
         }
     }
 
@@ -873,7 +881,7 @@ public final class CastController {
     }
 
     private void startPolling() {
-        if (polling || !activityVisible) return;
+        if (polling) return;
         polling = true;
         handler.removeCallbacks(pollTask);
         handler.postDelayed(pollTask, 1000L);

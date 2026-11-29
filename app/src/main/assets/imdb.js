@@ -251,6 +251,7 @@
       fallbackPoster: m.large_cover_image || m.medium_cover_image || '',
       backdropUrl: hdBackdropUrl(imdbId, m.background_image_original || m.background_image || ''),
       description: m.synopsis || m.summary || '',
+      runtimeMin: parseRuntimeMinutes(m.runtime),
       popularity: (Number(m.like_count) || 0) + (Number(m.download_count) || 0) * 0.01
     };
   }
@@ -278,6 +279,7 @@
       fallbackPoster: m.poster || '',
       backdropUrl: hdBackdropUrl(imdbId, m.background || ''),
       description: m.description || '',
+      runtimeMin: parseRuntimeMinutes(m.runtime),
       popularity: pop
     };
   }
@@ -418,11 +420,14 @@
       if (filters.sort === 'rating' && !filters.query && it.rating <= 0) continue;
       if (wantGenre && !it.genres.some(g => String(g).toLowerCase() === wantGenre)) continue;
       if (!matchesYearFilter(it.year, filters.year)) continue;
+      if (filters.runtime && !matchesRuntimeFilter(it.runtimeMin, filters.runtime)) continue;
 
       out.push(it);
     }
 
-    if (filters.sort === 'newest') {
+    if (filters.sort === 'keep') {
+      // Caller's order is meaningful (e.g. "Picked for You" taste ranking): filter only.
+    } else if (filters.sort === 'newest') {
       out.sort((a, b) => (b.year - a.year) || (b.rating - a.rating));
     } else if (filters.sort === 'popular') {
       out.sort((a, b) => (b.popularity - a.popularity) || (b.rating - a.rating));
@@ -432,21 +437,31 @@
     return out;
   }
 
-  function pickBestRezkaMatch(hits, targetTitle, targetYear, targetType) {
+  function pickBestRezkaMatch(hits, targetTitle, targetYear, targetType, targetGenres) {
     if (!Array.isArray(hits) || hits.length === 0) return null;
     const wantYear = String(targetYear || '');
     const wantSeries = targetType === 'series';
     const normTitle = String(targetTitle || '').toLowerCase().replace(/[^a-z0-9а-яё]+/gi, ' ').trim();
+    // Rezka files animation under "Cartoon" / "Anime", not "Film" / "Series".
+    const genreText = (Array.isArray(targetGenres) ? targetGenres.join(' ') : String(targetGenres || '')).toLowerCase();
+    const wantAnimated = /animation|anime|мульт|аниме/.test(genreText);
 
     let best = hits[0];
     let bestScore = -1;
     for (let i = 0; i < hits.length; i++) {
       const h = hits[i];
       let score = 0;
+      const animatedHit = h.kind === 'Cartoon' || h.kind === 'Anime';
       if (wantYear && String(h.meta || '').includes(wantYear)) score += 50;
-      if (wantSeries && h.kind === 'Series') score += 35;
-      if (!wantSeries && h.kind === 'Film') score += 20;
+      if (wantAnimated) {
+        if (animatedHit) score += 35;
+      } else {
+        if (wantSeries && h.kind === 'Series') score += 35;
+        if (!wantSeries && h.kind === 'Film') score += 20;
+      }
       const hTitle = String(h.title || '').toLowerCase();
+      const hNorm = hTitle.replace(/[^a-z0-9а-яё]+/gi, ' ').trim();
+      if (normTitle && hNorm === normTitle) score += 10;
       if (normTitle && hTitle.includes(normTitle)) score += 25;
       if (i === 0) score += 10;
       if (score > bestScore) {
@@ -864,6 +879,13 @@
     const scored = [];
     const exclude = excludeKeysSet instanceof Set ? excludeKeysSet : new Set();
     const excludeTitles = excludeTitleYearsSet instanceof Set ? excludeTitleYearsSet : null;
+    // Entries may be typed ("movie|fargo:1996"); then only the same type is excluded.
+    let typedExcludes = false;
+    if (excludeTitles) {
+      for (const k of excludeTitles) {
+        if (String(k).includes('|')) { typedExcludes = true; break; }
+      }
+    }
 
     const normSimple = (s) => String(s || '')
       .toLowerCase()
@@ -883,8 +905,10 @@
       if (seen.has(dedupeKey)) continue;
       if ((imdbKey && exclude.has(imdbKey)) || (raw.url && exclude.has(raw.url)) || exclude.has(dedupeKey)) continue;
       if (excludeTitles && nt) {
-        if ((yr > 0 && (excludeTitles.has(nt + ':' + yr) || excludeTitles.has(nt + ':' + (yr - 1)) || excludeTitles.has(nt + ':' + (yr + 1))))
-          || excludeTitles.has(nt)) {
+        const pre = typedExcludes ? ((raw.type === 'series' ? 'series' : 'movie') + '|') : '';
+        const k = pre + nt;
+        if ((yr > 0 && (excludeTitles.has(k + ':' + yr) || excludeTitles.has(k + ':' + (yr - 1)) || excludeTitles.has(k + ':' + (yr + 1))))
+          || excludeTitles.has(k)) {
           continue;
         }
       }
@@ -933,8 +957,162 @@
     return pool;
   }
 
+  // ---- v6.0.0: runtime filter, franchise order, directors you love, fresh seeds, rating stats ----
+
+  const RUNTIMES = [
+    { value: '', label: 'Any length' },
+    { value: 'short', label: 'Under 100 min' },
+    { value: 'mid', label: '100-130 min' },
+    { value: 'long', label: 'Over 2 hours' }
+  ];
+
+  // "142 min", "2h 22m", 142 -> minutes (0 when unknown)
+  function parseRuntimeMinutes(raw) {
+    if (typeof raw === 'number') return raw > 0 ? Math.round(raw) : 0;
+    const str = String(raw || '').toLowerCase();
+    if (!str) return 0;
+    const hm = str.match(/(\d+)\s*h(?:ours?)?\s*(\d+)?/);
+    if (hm) return Number(hm[1]) * 60 + (Number(hm[2]) || 0);
+    const m = str.match(/(\d+)/);
+    return m ? Number(m[1]) : 0;
+  }
+
+  // Titles with unknown length never match a length filter.
+  function matchesRuntimeFilter(minutes, filterVal) {
+    const m = Number(minutes) || 0;
+    if (!filterVal) return true;
+    if (m <= 0) return false;
+    if (filterVal === 'short') return m < 100;
+    if (filterVal === 'mid') return m >= 100 && m <= 130;
+    if (filterVal === 'long') return m >= 120;
+    return true;
+  }
+
+  function sparqlUrl(query) {
+    return 'https://query.wikidata.org/sparql?format=json&query=' + encodeURIComponent(query);
+  }
+
+  // Other films of the same series (Wikidata "part of the series", P179), oldest first.
+  function buildWikidataFranchiseUrl(imdbId) {
+    if (!imdbId || !/^tt\d+$/i.test(imdbId)) return '';
+    return sparqlUrl('SELECT ?imdb ?title (YEAR(MIN(?d)) AS ?yr) WHERE { '
+      + '?me wdt:P345 "' + imdbId + '" . ?me wdt:P179 ?series . '
+      + '?item wdt:P179 ?series . ?item wdt:P345 ?imdb . FILTER(STRSTARTS(?imdb,"tt")) . '
+      + '?item rdfs:label ?title . FILTER(LANG(?title)="en") . '
+      + 'OPTIONAL { ?item wdt:P577 ?d } '
+      + '} GROUP BY ?imdb ?title LIMIT 25');
+  }
+
+  function parseWikidataFranchise(json, selfImdbId) {
+    const rows = json && json.results && Array.isArray(json.results.bindings) ? json.results.bindings : [];
+    const seen = new Set();
+    const out = [];
+    for (const row of rows) {
+      const imdbId = row.imdb && row.imdb.value ? String(row.imdb.value) : '';
+      const title = row.title && row.title.value ? String(row.title.value) : '';
+      if (!imdbId || !title || seen.has(imdbId)) continue;
+      seen.add(imdbId);
+      const yr = row.yr && row.yr.value ? Number(row.yr.value) : 0;
+      out.push({
+        imdbId, title, year: yr, yearText: yr ? String(yr) : '', rating: 0, ratingText: '', genres: [],
+        type: 'movie', kind: 'Movie', posterUrl: hdPosterUrl(imdbId, ''), fallbackPoster: '',
+        backdropUrl: hdBackdropUrl(imdbId, ''), description: '', popularity: 0,
+        isSelf: Boolean(selfImdbId && imdbId.toLowerCase() === String(selfImdbId).toLowerCase())
+      });
+    }
+    out.sort((a, b) => (a.year || 9999) - (b.year || 9999));
+    // A "franchise" of one is just the movie itself.
+    return out.length >= 2 ? out : [];
+  }
+
+  // Feature films by the directors of the given (loved) titles.
+  function buildWikidataDirectorsUrl(imdbIds) {
+    const ids = (Array.isArray(imdbIds) ? imdbIds : []).filter(x => /^tt\d+$/i.test(x)).slice(0, 60);
+    if (!ids.length) return '';
+    const values = ids.map(x => '"' + x + '"').join(' ');
+    return sparqlUrl('SELECT ?imdb ?title (SAMPLE(?dn) AS ?dirName) (YEAR(MIN(?d)) AS ?yr) (SAMPLE(?sl) AS ?pop) WHERE { '
+      + 'VALUES ?seed { ' + values + ' } ?seedItem wdt:P345 ?seed . ?seedItem wdt:P57 ?dir . '
+      + '?item wdt:P57 ?dir . ?item wdt:P31 wd:Q11424 . ?item wdt:P345 ?imdb . FILTER(STRSTARTS(?imdb,"tt")) . '
+      + '?item rdfs:label ?title . FILTER(LANG(?title)="en") . '
+      + '?dir rdfs:label ?dn . FILTER(LANG(?dn)="en") . '
+      + 'OPTIONAL { ?item wdt:P577 ?d } OPTIONAL { ?item wikibase:sitelinks ?sl } '
+      + '} GROUP BY ?imdb ?title ORDER BY DESC(?pop) LIMIT 150');
+  }
+
+  function parseWikidataDirectorFilms(json) {
+    const rows = json && json.results && Array.isArray(json.results.bindings) ? json.results.bindings : [];
+    const seen = new Set();
+    const out = [];
+    for (const row of rows) {
+      const imdbId = row.imdb && row.imdb.value ? String(row.imdb.value) : '';
+      const title = row.title && row.title.value ? String(row.title.value) : '';
+      if (!imdbId || !title || seen.has(imdbId)) continue;
+      seen.add(imdbId);
+      const yr = row.yr && row.yr.value ? Number(row.yr.value) : 0;
+      out.push({
+        imdbId, title, year: yr, yearText: yr ? String(yr) : '', rating: 0, ratingText: '', genres: [],
+        type: 'movie', kind: 'Movie', posterUrl: hdPosterUrl(imdbId, ''), fallbackPoster: '',
+        backdropUrl: hdBackdropUrl(imdbId, ''), description: '',
+        director: row.dirName && row.dirName.value ? String(row.dirName.value) : '',
+        popularity: row.pop && row.pop.value ? Number(row.pop.value) : 0
+      });
+    }
+    return out;
+  }
+
+  // "Fresh Picks": a different handful of 8-10 star favourites each time instead of always the top 3.
+  function pickRotatingSeeds(seeds, count, randomFn) {
+    const pool = (Array.isArray(seeds) ? seeds : []).slice();
+    const rnd = typeof randomFn === 'function' ? randomFn : Math.random;
+    for (let i = pool.length - 1; i > 0; i--) {
+      const j = Math.floor(rnd() * (i + 1));
+      const tmp = pool[i];
+      pool[i] = pool[j];
+      pool[j] = tmp;
+    }
+    return pool.slice(0, Math.max(0, count));
+  }
+
+  function computeRatingStats(ratingsMap, nowYear) {
+    const entries = Object.keys(ratingsMap || {}).map(k => Object.assign({ key: k }, ratingsMap[k]))
+      .filter(r => r && Number(r.score) > 0);
+    const byScore = {};
+    const genreCount = {};
+    let sum = 0;
+    let thisYear = 0;
+    const yr = Number(nowYear) || new Date().getFullYear();
+    for (const r of entries) {
+      const sc = Math.round(Number(r.score));
+      byScore[sc] = (byScore[sc] || 0) + 1;
+      sum += Number(r.score);
+      for (const g of (Array.isArray(r.genres) ? r.genres : [])) genreCount[g] = (genreCount[g] || 0) + 1;
+      const rated = String(r.ratedOn || '');
+      if (rated.startsWith(String(yr))) thisYear++;
+      else if (!rated && r.updatedAt && new Date(r.updatedAt).getFullYear() === yr) thisYear++;
+    }
+    const topGenres = Object.keys(genreCount).sort((a, b) => genreCount[b] - genreCount[a]).slice(0, 5)
+      .map(g => ({ genre: g, count: genreCount[g] }));
+    return {
+      count: entries.length,
+      average: entries.length ? Math.round((sum / entries.length) * 10) / 10 : 0,
+      byScore,
+      topGenres,
+      ratedThisYear: thisYear,
+      entries
+    };
+  }
+
   return {
     TYPES,
+    RUNTIMES,
+    parseRuntimeMinutes,
+    matchesRuntimeFilter,
+    buildWikidataFranchiseUrl,
+    parseWikidataFranchise,
+    buildWikidataDirectorsUrl,
+    parseWikidataDirectorFilms,
+    pickRotatingSeeds,
+    computeRatingStats,
     SORTS,
     RATINGS,
     GENRES,

@@ -349,7 +349,8 @@
     if (!raw || typeof raw !== 'string') return [];
     const unescaped = unescapeUnicode(raw);
     const results = [];
-    const parts = unescaped.split(',');
+    // Split only on commas that start a new "[Label]url" entry: labels like "English, SDH" contain commas.
+    const parts = unescaped.split(/,(?=\s*\[)/);
     for (let i = 0; i < parts.length; i++) {
       const part = parts[i].trim();
       if (!part) continue;

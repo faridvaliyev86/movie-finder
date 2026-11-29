@@ -230,8 +230,13 @@ public final class MainActivity extends AppCompatActivity {
         rootView = root;
         root.setBackgroundColor(isSystemNightMode() ? Color.BLACK : Color.parseColor("#F6F6F7"));
         ViewCompat.setOnApplyWindowInsetsListener(root, (view, windowInsets) -> {
-            Insets bars = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars());
-            view.setPadding(bars.left, bars.top, bars.right, bars.bottom);
+            // targetSdk 35 forces edge-to-edge: the window no longer resizes for the keyboard, so pad
+            // for the IME and the camera cutout ourselves or bottom inputs end up under the keyboard.
+            Insets bars = windowInsets.getInsets(
+                WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout()
+            );
+            Insets ime = windowInsets.getInsets(WindowInsetsCompat.Type.ime());
+            view.setPadding(bars.left, bars.top, bars.right, Math.max(bars.bottom, ime.bottom));
             return windowInsets;
         });
 
@@ -574,6 +579,24 @@ public final class MainActivity extends AppCompatActivity {
     }
 
     @Override
+    protected void onStart() {
+        super.onStart();
+        if (castController != null) castController.setActivityVisible(true);
+        if (uiReady && uiWebView != null) {
+            uiWebView.evaluateJavascript("window.__onAppVisibility && window.__onAppVisibility(true)", null);
+        }
+    }
+
+    @Override
+    protected void onStop() {
+        if (castController != null) castController.setActivityVisible(false);
+        if (uiReady && uiWebView != null) {
+            uiWebView.evaluateJavascript("window.__onAppVisibility && window.__onAppVisibility(false)", null);
+        }
+        super.onStop();
+    }
+
+    @Override
     protected void onDestroy() {
         PhonePlayerActivity.setStreamSwitchListener(null);
         StreamProxyService.setRemoteActionHandler(null);
@@ -652,6 +675,10 @@ public final class MainActivity extends AppCompatActivity {
                 payload.put("subtitleOffsetMs", subOffsetMs);
                 payload.put("addedSubJson", addedSubJson == null ? "" : addedSubJson);
                 payload.put("completed", completed);
+                String resImdb = data.getStringExtra(PhonePlayerActivity.RESULT_IMDB_ID);
+                String resTitle = data.getStringExtra(PhonePlayerActivity.RESULT_TITLE);
+                payload.put("imdbId", resImdb == null ? "" : resImdb);
+                payload.put("title", resTitle == null ? "" : resTitle);
                 uiWebView.evaluateJavascript(
                     "window.__phonePlayerAction && window.__phonePlayerAction("
                         + JSONObject.quote(action) + "," + JSONObject.quote(payload.toString()) + ")",
@@ -1453,46 +1480,197 @@ public final class MainActivity extends AppCompatActivity {
         });
     }
 
+    private static final class TvRow {
+        final String kind; // reconnect | cast | dlna | castpicker | info
+        final String id;
+        final String label;
+        TvRow(String kind, String id, String label) {
+            this.kind = kind;
+            this.id = id;
+            this.label = label;
+        }
+    }
+
+    private static final String PREFS_TV_CACHE = "mf_tv_cache";
+
+    private JSONObject readLastTvJson() {
+        JSONObject o = new JSONObject();
+        try {
+            SharedPreferences sp = getSharedPreferences(PREFS_TV_CACHE, MODE_PRIVATE);
+            o.put("protocol", sp.getString("last_protocol", ""));
+            o.put("name", sp.getString("last_name", ""));
+        } catch (Exception ignored) {}
+        return o;
+    }
+
+    /** Reconnects to the last used TV (Cast route or DLNA device) without the picker. */
+    private void reconnectLastTv(boolean openPickerOnFail) {
+        runOnUiThread(() -> {
+            SharedPreferences sp = getSharedPreferences(PREFS_TV_CACHE, MODE_PRIVATE);
+            String protocol = sp.getString("last_protocol", "");
+            String name = sp.getString("last_name", "TV");
+            CastController.PendingCastRequest req = pendingUnifiedCast;
+            pendingUnifiedCast = null;
+            if ("dlna".equals(protocol) && dlnaController != null) {
+                String loc = sp.getString("last_dlna_location", "");
+                emitEventToUi("info", "Reconnecting to " + name + "...");
+                dlnaController.quickConnectCachedLocation(loc, () -> {
+                    if (castController != null && castController.isConnected()) castController.disconnect();
+                    if (req != null) dlnaController.castMedia(req);
+                }, () -> {
+                    emitEventToUi("error", name + " not found on Wi-Fi. Is the TV on?");
+                    if (openPickerOnFail) {
+                        pendingUnifiedCast = req;
+                        showUnifiedChooserDialog();
+                    }
+                });
+            } else if ("cast".equals(protocol) && castController != null) {
+                String routeId = sp.getString("last_cast_route_id", "");
+                if (dlnaController != null && dlnaController.isConnected()) dlnaController.disconnect();
+                if (castController.connectToRouteId(routeId, req)) {
+                    emitEventToUi("info", "Reconnecting to " + name + "...");
+                } else {
+                    emitEventToUi("error", name + " not found yet. Pick it from the list.");
+                    if (openPickerOnFail) {
+                        pendingUnifiedCast = req;
+                        showUnifiedChooserDialog();
+                    }
+                }
+            } else if (openPickerOnFail) {
+                pendingUnifiedCast = req;
+                showUnifiedChooserDialog();
+            }
+        });
+    }
+
+    /** One list with Google TV / Chromecast routes and DLNA TVs together, plus a 1-tap reconnect row. */
     private void showUnifiedChooserDialog() {
         if (isFinishing() || isDestroyed()) return;
+        List<TvRow> rows = new ArrayList<>();
         List<String> labels = new ArrayList<>();
-        List<DlnaController.DlnaDevice> dlnaDevices = new ArrayList<>();
-        labels.add("Google TV / Chromecast…");
-        labels.add("Scanning Wi-Fi for DLNA Smart TVs…");
+        List<TvRow> castRows = new ArrayList<>();
+        List<TvRow> dlnaRows = new ArrayList<>();
+        final boolean[] dlnaScanDone = {false};
+        SharedPreferences tvSp = getSharedPreferences(PREFS_TV_CACHE, MODE_PRIVATE);
+        final String lastName = tvSp.getString("last_name", "");
+        final String lastProtocol = tvSp.getString("last_protocol", "");
 
         android.widget.ArrayAdapter<String> adapter = new android.widget.ArrayAdapter<>(
             this, android.R.layout.simple_list_item_1, labels
         );
 
+        Runnable rebuild = () -> {
+            rows.clear();
+            if (!lastName.isEmpty() && !lastProtocol.isEmpty()) {
+                rows.add(new TvRow("reconnect", "", "↻  Reconnect " + lastName));
+            }
+            rows.addAll(castRows);
+            rows.addAll(dlnaRows);
+            if (!dlnaScanDone[0]) {
+                rows.add(new TvRow("info", "", "Scanning Wi-Fi for TVs…"));
+            } else if (castRows.isEmpty() && dlnaRows.isEmpty()) {
+                rows.add(new TvRow("info", "", "No TVs found. Check the TV is on and on the same Wi-Fi."));
+            }
+            rows.add(new TvRow("castpicker", "", "Other Google TV / Chromecast…"));
+            labels.clear();
+            for (TvRow r : rows) labels.add(r.label);
+            adapter.notifyDataSetChanged();
+        };
+
+        Runnable refreshCast = () -> {
+            castRows.clear();
+            if (castController == null) return;
+            try {
+                JSONArray arr = castController.getDiscoveredRoutesJson();
+                for (int i = 0; i < arr.length(); i++) {
+                    JSONObject o = arr.getJSONObject(i);
+                    castRows.add(new TvRow("cast", o.optString("id"),
+                        o.optString("name", "Google TV") + "  ·  Google Cast"));
+                }
+            } catch (Exception ignored) {}
+        };
+        refreshCast.run();
+
+        androidx.mediarouter.media.MediaRouter router = null;
+        androidx.mediarouter.media.MediaRouter.Callback routerCallback = null;
+        androidx.mediarouter.media.MediaRouteSelector selector =
+            castController != null ? castController.getRouteSelector() : null;
+        if (selector != null) {
+            try {
+                router = androidx.mediarouter.media.MediaRouter.getInstance(this);
+                routerCallback = new androidx.mediarouter.media.MediaRouter.Callback() {
+                    @Override
+                    public void onRouteAdded(@androidx.annotation.NonNull androidx.mediarouter.media.MediaRouter r,
+                                             @androidx.annotation.NonNull androidx.mediarouter.media.MediaRouter.RouteInfo route) {
+                        refreshCast.run();
+                        rebuild.run();
+                    }
+
+                    @Override
+                    public void onRouteRemoved(@androidx.annotation.NonNull androidx.mediarouter.media.MediaRouter r,
+                                               @androidx.annotation.NonNull androidx.mediarouter.media.MediaRouter.RouteInfo route) {
+                        refreshCast.run();
+                        rebuild.run();
+                    }
+
+                    @Override
+                    public void onRouteChanged(@androidx.annotation.NonNull androidx.mediarouter.media.MediaRouter r,
+                                               @androidx.annotation.NonNull androidx.mediarouter.media.MediaRouter.RouteInfo route) {
+                        refreshCast.run();
+                        rebuild.run();
+                    }
+                };
+                router.addCallback(selector, routerCallback,
+                    androidx.mediarouter.media.MediaRouter.CALLBACK_FLAG_PERFORM_ACTIVE_SCAN);
+            } catch (Exception ignored) {
+                router = null;
+                routerCallback = null;
+            }
+        }
+        rebuild.run();
+
+        final androidx.mediarouter.media.MediaRouter finalRouter = router;
+        final androidx.mediarouter.media.MediaRouter.Callback finalCallback = routerCallback;
         AlertDialog dialog = new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
             .setTitle("Connect to TV")
             .setAdapter(adapter, null)
             .setNegativeButton("Cancel", (d, w) -> pendingUnifiedCast = null)
             .setOnCancelListener(d -> pendingUnifiedCast = null)
             .create();
+        dialog.setOnDismissListener(d -> {
+            if (finalRouter != null && finalCallback != null) {
+                try { finalRouter.removeCallback(finalCallback); } catch (Exception ignored) {}
+            }
+        });
         dialog.show();
 
         android.widget.ListView listView = dialog.getListView();
         if (listView != null) {
             listView.setOnItemClickListener((parent, view, which, id) -> {
-                if (which == 0) {
-                    CastController.PendingCastRequest req = pendingUnifiedCast;
-                    pendingUnifiedCast = null;
+                if (which < 0 || which >= rows.size()) return;
+                TvRow row = rows.get(which);
+                if ("info".equals(row.kind)) return;
+                if ("reconnect".equals(row.kind)) {
                     dialog.dismiss();
-                    if (castController != null) {
+                    reconnectLastTv(true);
+                    return;
+                }
+                CastController.PendingCastRequest req = pendingUnifiedCast;
+                pendingUnifiedCast = null;
+                dialog.dismiss();
+                if ("castpicker".equals(row.kind) || "cast".equals(row.kind)) {
+                    if (dlnaController != null && dlnaController.isConnected()) dlnaController.disconnect();
+                    if (castController == null) return;
+                    boolean direct = "cast".equals(row.kind) && castController.connectToRouteId(row.id, req);
+                    if (!direct) {
                         if (req != null) castController.castMedia(req);
                         else castController.openCastPicker();
                     }
-                } else {
-                    int dlnaIdx = which - 1;
-                    if (dlnaIdx < 0 || dlnaIdx >= dlnaDevices.size() || dlnaController == null) {
-                        return; // Ignore taps on "Scanning..." / "No DLNA TVs" placeholder rows
-                    }
-                    CastController.PendingCastRequest req = pendingUnifiedCast;
-                    pendingUnifiedCast = null;
-                    dialog.dismiss();
+                } else if ("dlna".equals(row.kind) && dlnaController != null) {
+                    DlnaController.DlnaDevice dev = dlnaController.getKnownDevice(row.id);
+                    if (dev == null) return;
                     if (castController != null && castController.isConnected()) castController.disconnect();
-                    dlnaController.connect(dlnaDevices.get(dlnaIdx));
+                    dlnaController.connect(dev);
                     if (req != null) dlnaController.castMedia(req);
                 }
             });
@@ -1501,19 +1679,17 @@ public final class MainActivity extends AppCompatActivity {
         if (dlnaController != null) {
             dlnaController.discoverDevices(found -> {
                 if (isFinishing() || isDestroyed() || !dialog.isShowing()) return;
-                labels.clear();
-                dlnaDevices.clear();
-                labels.add("Google TV / Chromecast…");
-                if (found.isEmpty()) {
-                    labels.add("No DLNA TVs found on Wi-Fi");
-                } else {
-                    for (DlnaController.DlnaDevice dev : found) {
-                        dlnaDevices.add(dev);
-                        labels.add(dev.friendlyName + " (DLNA)");
-                    }
+                dlnaScanDone[0] = true;
+                dlnaRows.clear();
+                for (DlnaController.DlnaDevice dev : found) {
+                    dlnaRows.add(new TvRow("dlna", dev.udn, dev.friendlyName + "  ·  Samsung / DLNA"));
                 }
-                adapter.notifyDataSetChanged();
+                refreshCast.run();
+                rebuild.run();
             });
+        } else {
+            dlnaScanDone[0] = true;
+            rebuild.run();
         }
     }
 
@@ -1645,7 +1821,87 @@ public final class MainActivity extends AppCompatActivity {
     private final class UiBridge {
         @JavascriptInterface
         public String getAppVersion() {
-            return "5.6.7";
+            try {
+                return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+            } catch (Exception e) {
+                return "";
+            }
+        }
+
+        @JavascriptInterface
+        public boolean isDownloadsWifiOnly() {
+            return downloadManager != null && downloadManager.isWifiOnly();
+        }
+
+        @JavascriptInterface
+        public void setDownloadsWifiOnly(boolean on) {
+            if (downloadManager != null) downloadManager.setWifiOnly(on);
+        }
+
+        /** Smart Play: id of a finished download for this mediaKey, or "" to stream. */
+        @JavascriptInterface
+        public String findCompletedDownload(String mediaKey) {
+            if (downloadManager == null || mediaKey == null || mediaKey.isEmpty()) return "";
+            OfflineDownloadManager.DownloadItem it = downloadManager.findCompletedByMediaKey(mediaKey);
+            return it == null ? "" : it.id;
+        }
+
+        @JavascriptInterface
+        public boolean refreshDownloadUrlV2(String id, String newUrl, String referer, String quality) {
+            if (downloadManager == null || id == null || newUrl == null || newUrl.isEmpty()) return false;
+            String cookie = referer != null && !referer.isEmpty()
+                ? CookieManager.getInstance().getCookie(referer) : "";
+            return downloadManager.refreshDownloadUrlAndResume(id, newUrl, referer, cookie, quality == null ? "" : quality);
+        }
+
+        @JavascriptInterface
+        public String getLastTvJson() {
+            return readLastTvJson().toString();
+        }
+
+        @JavascriptInterface
+        public void reconnectLastTv() {
+            MainActivity.this.reconnectLastTv(true);
+        }
+
+        @JavascriptInterface
+        public String getTvSubtitleStyleJson() {
+            return castController != null ? castController.getSubtitleStyleJson() : "{}";
+        }
+
+        @JavascriptInterface
+        public void setTvSubtitleStyle(double fontScale, int colorMode, int bgMode) {
+            if (castController != null) castController.setSubtitleStyle((float) fontScale, colorMode, bgMode);
+        }
+
+        @JavascriptInterface
+        public void setTvPlaybackRate(double rate) {
+            if (castController != null && castController.isConnected()) castController.setPlaybackRate(rate);
+        }
+
+        @JavascriptInterface
+        public void setTvSleepTimer(int mins, boolean endOfMedia) {
+            StreamProxyService.setSleepTimer(mins, endOfMedia);
+        }
+
+        @JavascriptInterface
+        public String getTvSleepTimerJson() {
+            return StreamProxyService.getSleepTimerStateJson();
+        }
+
+        @JavascriptInterface
+        public boolean consumeEndOfMediaSleep() {
+            return StreamProxyService.consumeEndOfMediaSleep();
+        }
+
+        @JavascriptInterface
+        public void setAutoPauseOnCall(boolean enabled) {
+            StreamProxyService.setAutoPauseOnCall(MainActivity.this, enabled);
+        }
+
+        @JavascriptInterface
+        public boolean getAutoPauseOnCall() {
+            return getSharedPreferences("mf_proxy_prefs", MODE_PRIVATE).getBoolean("auto_pause_call", false);
         }
 
         @JavascriptInterface

@@ -13,6 +13,8 @@ import android.os.IBinder;
 import androidx.annotation.Nullable;
 import androidx.core.app.NotificationCompat;
 
+import java.util.function.IntSupplier;
+
 /**
  * Foreground dataSync service that keeps offline movie downloads running cleanly in the background.
  */
@@ -27,10 +29,18 @@ public final class DownloadService extends Service {
 
     private static volatile DownloadService active;
     private static volatile Runnable timeoutCallback;
+    private static volatile IntSupplier activeCountSupplier;
+    /** Set once a stop was sent and cleared in onCreate, so a start racing a pending stop re-launches the service. */
+    private static volatile boolean stopping;
     private static final android.os.Handler mainHandler = new android.os.Handler(android.os.Looper.getMainLooper());
 
     public static void setTimeoutCallback(Runnable cb) {
         timeoutCallback = cb;
+    }
+
+    /** Live count of active downloads; a stop request is ignored while it is above zero. */
+    public static void setActiveCountSupplier(IntSupplier supplier) {
+        activeCountSupplier = supplier;
     }
 
     public static void start(Context context, String title, int pct) {
@@ -38,7 +48,7 @@ public final class DownloadService extends Service {
     }
 
     public static void start(Context context, String title, int pct, int activeCount) {
-        if (active != null) {
+        if (active != null && !stopping) {
             updateProgress(context, title, pct, Math.max(1, activeCount));
             return;
         }
@@ -70,17 +80,30 @@ public final class DownloadService extends Service {
     }
 
     public static void stop(Context context) {
-        try {
-            Intent i = new Intent(context, DownloadService.class);
-            i.setAction(ACTION_STOP);
-            context.stopService(i);
-        } catch (Exception ignored) {
-        }
+        final Context app = context.getApplicationContext();
+        // Serialize on the main thread and re-check: a download enqueued meanwhile keeps the service alive
+        mainHandler.post(() -> {
+            IntSupplier supplier = activeCountSupplier;
+            if (supplier != null) {
+                try {
+                    if (supplier.getAsInt() > 0) return;
+                } catch (Exception ignored) {
+                }
+            }
+            stopping = true;
+            try {
+                Intent i = new Intent(app, DownloadService.class);
+                i.setAction(ACTION_STOP);
+                app.stopService(i);
+            } catch (Exception ignored) {
+            }
+        });
     }
 
     @Override
     public void onCreate() {
         super.onCreate();
+        stopping = false;
         active = this;
         ensureChannel();
     }

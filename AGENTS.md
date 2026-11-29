@@ -12,7 +12,7 @@
 - `app/src/main/assets/`: `index.html`, `style.css` (imports `tokens.css`, `components.css`, `screens.css`), `app.js`, `imdb.js`, and `rezka.js`.
 - `DESIGN_SYSTEM.md`: Standardized Netflix-inspired tokens (`--nf-*`), UI primitives (`.nf-*`), and screen layout rules.
 - `tests/rezka.test.js`: Node unit tests for `rezka.js` and `imdb.js`.
-- `app/src/test/java/com/moviefinder/cast/`: JUnit tests for `LocalStreamProxy` and `StreamDetector`.
+- `app/src/test/java/com/moviefinder/cast/`: JUnit tests for `LocalStreamProxy`, `StreamDetector` and offline download helpers.
 
 ## Commands
 - `npm run check` runs JS catalog tests.

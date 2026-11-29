@@ -86,6 +86,11 @@ public final class PhonePlaybackService extends Service {
     private boolean currentHasNext = false;
     private float currentSpeed = 1.0f;
     private long lastNotifUpdateMs = 0L;
+    // Last metadata pushed to the MediaSession; the player ticks 4x/s, so only re-send on change.
+    private String lastMetaTitle = null;
+    private String lastMetaSubtitle = null;
+    private long lastMetaDurMs = -1L;
+    private Bitmap lastMetaPoster = null;
 
     public static void setCommandListener(PlaybackCommandListener listener) {
         commandListener = listener;
@@ -294,17 +299,27 @@ public final class PhonePlaybackService extends Service {
 
     private void updateSessionMetadataAndState() {
         if (mediaSession == null) return;
-        MediaMetadataCompat.Builder meta = new MediaMetadataCompat.Builder()
-            .putString(MediaMetadataCompat.METADATA_KEY_TITLE, currentTitle)
-            .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, currentSubtitle)
-            .putString(MediaMetadataCompat.METADATA_KEY_DISPLAY_TITLE, currentTitle)
-            .putString(MediaMetadataCompat.METADATA_KEY_DISPLAY_SUBTITLE, currentSubtitle)
-            .putLong(MediaMetadataCompat.METADATA_KEY_DURATION, currentDurMs);
-        if (currentPosterBitmap != null) {
-            meta.putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, currentPosterBitmap);
-            meta.putBitmap(MediaMetadataCompat.METADATA_KEY_ART, currentPosterBitmap);
+        boolean metaChanged = !currentTitle.equals(lastMetaTitle)
+            || !currentSubtitle.equals(lastMetaSubtitle)
+            || currentDurMs != lastMetaDurMs
+            || currentPosterBitmap != lastMetaPoster;
+        if (metaChanged) {
+            lastMetaTitle = currentTitle;
+            lastMetaSubtitle = currentSubtitle;
+            lastMetaDurMs = currentDurMs;
+            lastMetaPoster = currentPosterBitmap;
+            MediaMetadataCompat.Builder meta = new MediaMetadataCompat.Builder()
+                .putString(MediaMetadataCompat.METADATA_KEY_TITLE, currentTitle)
+                .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, currentSubtitle)
+                .putString(MediaMetadataCompat.METADATA_KEY_DISPLAY_TITLE, currentTitle)
+                .putString(MediaMetadataCompat.METADATA_KEY_DISPLAY_SUBTITLE, currentSubtitle)
+                .putLong(MediaMetadataCompat.METADATA_KEY_DURATION, currentDurMs);
+            if (currentPosterBitmap != null) {
+                meta.putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, currentPosterBitmap);
+                meta.putBitmap(MediaMetadataCompat.METADATA_KEY_ART, currentPosterBitmap);
+            }
+            mediaSession.setMetadata(meta.build());
         }
-        mediaSession.setMetadata(meta.build());
 
         // Android 13-15 / One UI maps the 5 lock-screen widget buttons directly from PlaybackStateCompat:
         // [Custom1 (-10s or Next)] [Prev (-10s)] [Play/Pause] [Next (+10s)] [Custom2 (Stop)]

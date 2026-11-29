@@ -600,3 +600,38 @@ test('v5.7.0 regressions: pre1950/classic Cinemeta URLs, guessLangCode unknown, 
   assert.ok(!recOut.some(x => x.title === 'Arthur 2' || x.title === 'Gnomeo'), 'Low-rated junk must be filtered out');
   assert.equal(recOut[0].title, 'The Silence of the Lambs');
 });
+
+test('v6.0.0 regressions: subtitle labels with commas, animated rezka match, typed title excludes, keep-order filter', () => {
+  const mdsync = require('../app/src/main/assets/mdsync.js');
+
+  // 1. "English, SDH" must not be split into a broken entry
+  const subs = rezka.parseSubtitlesString('[Русский]https://a.example/ru.vtt,[English, SDH]https://a.example/en.vtt');
+  assert.equal(subs.length, 2);
+  assert.equal(subs[1].label, 'English, SDH');
+  assert.equal(subs[1].url, 'https://a.example/en.vtt');
+
+  // 2. Animated targets prefer Cartoon/Anime hits over a same-year live-action film
+  const hits = [
+    { title: 'The Lion King', kind: 'Film', meta: '2019', url: 'live' },
+    { title: 'The Lion King', kind: 'Cartoon', meta: '1994', url: 'cartoon' }
+  ];
+  assert.equal(imdb.pickBestRezkaMatch(hits, 'The Lion King', 1994, 'movie', ['Animation', 'Family']).url, 'cartoon');
+  assert.equal(imdb.pickBestRezkaMatch(hits, 'The Lion King', 2019, 'movie', ['Drama']).url, 'live');
+
+  // 3. Rating the Fargo film excludes only the film, not the Fargo series
+  const idx = mdsync.buildTitleYearIndex({ fargo: { score: 9, title: 'Fargo', year: 1996, type: 'movie' } });
+  const excl = new Set([...idx.typedNameYear, ...idx.typedNameOnly]);
+  const profile = { hasSignal: true, genreWeights: { Crime: 2 }, decadeWeights: {} };
+  const recs = imdb.scoreRecommendations([
+    { title: 'Fargo', year: 1996, type: 'movie', rating: 8.1, genres: ['Crime'] },
+    { title: 'Fargo', year: 2014, type: 'series', rating: 8.9, genres: ['Crime'] }
+  ], profile, new Set(), excl);
+  assert.deepEqual(recs.map(r => r.type), ['series']);
+
+  // 4. sort "keep" filters without reordering
+  const ordered = [
+    { title: 'B', year: 2001, rating: 7.1, popularity: 1, genres: ['Drama'], type: 'movie' },
+    { title: 'A', year: 2002, rating: 9.0, popularity: 99, genres: ['Drama'], type: 'movie' }
+  ];
+  assert.deepEqual(imdb.applyFiltersAndSort(ordered, { genre: 'Drama', sort: 'keep' }).map(x => x.title), ['B', 'A']);
+});

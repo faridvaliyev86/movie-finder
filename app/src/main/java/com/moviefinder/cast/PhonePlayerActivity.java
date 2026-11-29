@@ -44,6 +44,9 @@ import androidx.activity.OnBackPressedCallback;
 import androidx.annotation.NonNull;
 import androidx.annotation.OptIn;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
 import androidx.media3.common.AudioAttributes;
 import androidx.media3.common.C;
 import androidx.media3.common.MediaItem;
@@ -145,6 +148,8 @@ public final class PhonePlayerActivity extends AppCompatActivity {
     public static final String RESULT_SUBTITLE_OFFSET_MS = "subtitleOffsetMs";
     public static final String RESULT_ADDED_SUB_JSON = "addedSubJson";
     public static final String RESULT_COMPLETED = "completed";
+    public static final String RESULT_IMDB_ID = "imdbId";
+    public static final String RESULT_TITLE = "title";
 
     private static final String PREF_SUB_SIZE_SP = "pref_sub_size_sp";
     private static final String PREF_SUB_COLOR = "pref_sub_color";
@@ -238,6 +243,15 @@ public final class PhonePlayerActivity extends AppCompatActivity {
     private long lastSensorRotateMs = 0L;
     private LinearLayout nextUpBanner;
     private TextView nextUpLabel;
+    private LinearLayout skipIntroBar;
+    private boolean skipIntroDone = false;
+    private static final long SKIP_INTRO_FROM_MS = 15_000L;
+    private static final long SKIP_INTRO_UNTIL_MS = 300_000L;
+    private static final long SKIP_INTRO_JUMP_MS = 85_000L;
+    // Last applied system-bar + display-cutout insets (Android 15 edge-to-edge)
+    private int insetTop = 0;
+    private int insetRight = 0;
+    private int insetBottom = 0;
 
     private String streamUrl = "";
     private String fallbackUrl = "";
@@ -368,6 +382,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
                     }
                 }
                 updateSubtitleOverlay((int) pos);
+                updateSkipIntroVisibility(pos, dur);
                 updatePlayPauseLabel();
                 syncPlaybackNotification();
             }
@@ -384,8 +399,14 @@ public final class PhonePlayerActivity extends AppCompatActivity {
             finish();
             return;
         }
+        // MainActivity launches via startActivityForResult, so singleTop never reuses an instance
+        // sitting in its own PiP task: a second player gets created. Close the old one first
+        // (saves its progress, reports it to JS) so only the newly picked title plays.
+        PhonePlayerActivity previous = activeInstance;
+        if (previous != null && previous != this && !previous.isFinishing() && !previous.isDestroyed()) {
+            previous.finishWithAction("closed");
+        }
         activeInstance = this;
-        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         audioManager = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
         if (audioManager != null) {
             maxVolume = Math.max(1, audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC));
@@ -515,7 +536,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
 
         playerView = new PlayerView(this);
         playerView.setUseController(false);
-        playerView.setKeepScreenOn(true);
+        playerView.setKeepScreenOn(false);
         playerView.setResizeMode(RESIZE_MODES[resizeModeIndex]);
         root.addView(playerView, new FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT,
@@ -629,6 +650,45 @@ public final class PhonePlayerActivity extends AppCompatActivity {
             FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER
         ));
 
+        buildControlsOverlay(root);
+        buildSkipIntroBar(root);
+        applyInsetsToRoot(root);
+        return root;
+    }
+
+    private void buildSkipIntroBar(FrameLayout root) {
+        // Skip Intro (series episodes only, 0:15-5:00, once per episode). Added above the
+        // controls overlay so it stays tappable while controls are shown.
+        skipIntroBar = new LinearLayout(this);
+        skipIntroBar.setOrientation(LinearLayout.HORIZONTAL);
+        skipIntroBar.setGravity(Gravity.CENTER_VERTICAL);
+        skipIntroBar.setVisibility(View.GONE);
+        TextView skipIntroBtn = makePillButton(tr("Skip intro", "Пропустить заставку"), true, v -> {
+            skipIntroDone = true;
+            skipIntroBar.setVisibility(View.GONE);
+            seekByMs(SKIP_INTRO_JUMP_MS);
+            showHud(tr("Intro skipped", "Заставка пропущена"));
+        });
+        skipIntroBar.addView(skipIntroBtn);
+        ImageView skipIntroCloseBtn = makeIconPillButton(R.drawable.ic_player_close, v -> {
+            skipIntroDone = true;
+            skipIntroBar.setVisibility(View.GONE);
+        });
+        LinearLayout.LayoutParams skipCloseLp = new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        );
+        skipCloseLp.leftMargin = dp(6);
+        skipIntroBar.addView(skipIntroCloseBtn, skipCloseLp);
+        FrameLayout.LayoutParams skipLp = new FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
+            Gravity.BOTTOM | Gravity.END
+        );
+        skipLp.bottomMargin = dp(140);
+        skipLp.rightMargin = dp(18);
+        root.addView(skipIntroBar, skipLp);
+    }
+
+    private void buildControlsOverlay(FrameLayout root) {
         // Netflix-style pure black gradient controls overlay
         overlay = new FrameLayout(this);
         overlay.setOnClickListener(v -> setControlsVisible(false));
@@ -831,8 +891,40 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         root.addView(overlay, new FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT
         ));
+    }
 
-        return root;
+    /**
+     * Android 15 (targetSdk 35) draws edge-to-edge, so the front-camera cutout and transient
+     * system bars can cover player buttons. Pad the controls overlay (never the video surface)
+     * and shift floating pills by the same insets.
+     */
+    private void applyInsetsToRoot(FrameLayout root) {
+        ViewCompat.setOnApplyWindowInsetsListener(root, (view, windowInsets) -> {
+            Insets safe = windowInsets.getInsets(
+                WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout()
+            );
+            int dt = safe.top - insetTop;
+            int dr = safe.right - insetRight;
+            int db = safe.bottom - insetBottom;
+            insetTop = safe.top;
+            insetRight = safe.right;
+            insetBottom = safe.bottom;
+            if (overlay != null) overlay.setPadding(safe.left, safe.top, safe.right, safe.bottom);
+            shiftMargins(unlockBtn, dt, 0, 0);
+            shiftMargins(nextUpBanner, 0, dr, db);
+            shiftMargins(skipIntroBar, 0, dr, db);
+            return windowInsets;
+        });
+    }
+
+    private static void shiftMargins(View v, int dt, int dr, int db) {
+        if (v == null || (dt == 0 && dr == 0 && db == 0)) return;
+        if (!(v.getLayoutParams() instanceof FrameLayout.LayoutParams)) return;
+        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) v.getLayoutParams();
+        lp.topMargin += dt;
+        lp.rightMargin += dr;
+        lp.bottomMargin += db;
+        v.setLayoutParams(lp);
     }
 
     private void setScreenLocked(boolean locked) {
@@ -1080,6 +1172,8 @@ public final class PhonePlayerActivity extends AppCompatActivity {
             .setMediaSourceFactory(new DefaultMediaSourceFactory(dataSourceFactory))
             .setAudioAttributes(audioAttrs, true)
             .setHandleAudioBecomingNoisy(true)
+            // Hold CPU + Wi-Fi locks while playing so background / screen-off playback doesn't stutter.
+            .setWakeMode(C.WAKE_MODE_NETWORK)
             .build();
         playerView.setPlayer(player);
 
@@ -1169,8 +1263,14 @@ public final class PhonePlayerActivity extends AppCompatActivity {
                         setControlsVisible(true);
                     }
                 }
+                updateKeepScreenOn();
                 updatePlayPauseLabel();
                 syncPlaybackNotification();
+            }
+
+            @Override
+            public void onPlayWhenReadyChanged(boolean playWhenReady, int reason) {
+                updateKeepScreenOn();
             }
 
             @Override
@@ -1207,6 +1307,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
                 String msg = error.getMessage() != null ? error.getMessage() : "Stream error";
                 Toast.makeText(PhonePlayerActivity.this, tr("Playback failed: ", "Ошибка воспроизведения: ") + msg, Toast.LENGTH_LONG).show();
                 setControlsVisible(true);
+                updateKeepScreenOn();
             }
         });
 
@@ -1217,6 +1318,17 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         }
         syncPlaybackNotification();
         handler.post(tickTask);
+    }
+
+    /** Keep the screen awake only while playing or buffering-to-play; off when paused, ended or errored. */
+    private void updateKeepScreenOn() {
+        if (playerView == null) return;
+        boolean keep = false;
+        if (player != null && player.getPlayWhenReady() && player.getPlayerError() == null) {
+            int st = player.getPlaybackState();
+            keep = st == Player.STATE_READY || st == Player.STATE_BUFFERING;
+        }
+        if (playerView.getKeepScreenOn() != keep) playerView.setKeepScreenOn(keep);
     }
 
     private void syncPlaybackNotification() {
@@ -1278,6 +1390,8 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         saveCurrentProgress(completedSent);
         handler.removeCallbacks(autoNextTick);
         if (nextUpBanner != null) nextUpBanner.setVisibility(View.GONE);
+        long fromPosSec = player != null ? Math.max(0L, player.getCurrentPosition() / 1000L) : 0L;
+        long fromDurSec = player != null && player.getDuration() > 0 ? player.getDuration() / 1000L : 0L;
         String reqId = "sw" + (switchSeq++);
         pendingSwitchReqId = reqId;
         spinner.setVisibility(View.VISIBLE);
@@ -1286,6 +1400,13 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         try {
             JSONObject payload = new JSONObject();
             payload.put("positionSec", 0);
+            // The episode being left (lets JS mark it watched / prompt a rating on in-player switches)
+            payload.put("fromMediaKey", mediaKey);
+            payload.put("fromImdbId", imdbId);
+            payload.put("fromTitle", title);
+            payload.put("fromCompleted", completedSent);
+            payload.put("fromPositionSec", fromPosSec);
+            payload.put("fromDurationSec", fromDurSec);
             streamSwitchListener.onRequestSwitch(reqId, action, payload.toString());
         } catch (Exception ignored) {}
     }
@@ -1346,6 +1467,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
             if (p.has("season")) season = p.optString("season", season);
             if (p.has("episode")) episode = p.optString("episode", episode);
             completedSent = false;
+            skipIntroDone = false;
             autoNextCancelled = false;
             autoNextCountdown = 0;
             handler.removeCallbacks(autoNextTick);
@@ -1497,6 +1619,15 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         if (controlsVisible && player != null && player.isPlaying() && !isSeeking) {
             handler.postDelayed(hideControlsTask, 3500L);
         }
+    }
+
+    private void updateSkipIntroVisibility(long pos, long dur) {
+        if (skipIntroBar == null) return;
+        boolean show = isSeries && !skipIntroDone && !inPipMode && !screenLocked
+            && pos >= SKIP_INTRO_FROM_MS && pos < SKIP_INTRO_UNTIL_MS
+            && (dur <= 0 || pos + SKIP_INTRO_JUMP_MS < dur);
+        int vis = show ? View.VISIBLE : View.GONE;
+        if (skipIntroBar.getVisibility() != vis) skipIntroBar.setVisibility(vis);
     }
 
     private void cycleResizeMode() {
@@ -1783,7 +1914,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
             List<SubtitleCue> parsed = new ArrayList<>();
             if (track.url.startsWith("file://")) {
                 try (FileInputStream fis = new FileInputStream(new File(URI.create(track.url)))) {
-                    parsed = parseSubtitles(readAllUtf8(fis));
+                    parsed = parseSubtitles(LocalStreamProxy.decodeSubtitleBytes(readAllBytes(fis)));
                 } catch (Exception ignored) {
                 }
             } else {
@@ -1818,7 +1949,8 @@ public final class PhonePlayerActivity extends AppCompatActivity {
                             continue;
                         }
                         if (code >= 200 && code < 300) {
-                            parsed = parseSubtitles(readAllUtf8(conn.getInputStream()));
+                            // Older Russian .srt files are Windows-1251: decode strict UTF-8, else cp1251
+                            parsed = parseSubtitles(LocalStreamProxy.decodeSubtitleBytes(readAllBytes(conn.getInputStream())));
                         }
                         break;
                     } catch (Exception ignored) {
@@ -1970,6 +2102,53 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         }
     }
 
+    /**
+     * A new title delivered to the running instance (singleTop reuse, e.g. while in PiP).
+     * Saves the old item's progress, then rebuilds the player for the new intent's media.
+     * Intents without a URL (notification / lock-screen tap) only bring the player to front.
+     */
+    @Override
+    protected void onNewIntent(@NonNull Intent intent) {
+        super.onNewIntent(intent);
+        if (safeStr(intent.getStringExtra(EXTRA_URL)).isEmpty()) return;
+        saveCurrentProgress(completedSent);
+        handler.removeCallbacks(tickTask);
+        handler.removeCallbacks(autoNextTick);
+        if (player != null) {
+            player.release();
+            player = null;
+        }
+        setIntent(intent);
+        readExtras();
+        if (subtitleOffsetMs == 0 && !mediaKey.isEmpty()) {
+            subtitleOffsetMs = getSharedPreferences(PREFS_PROGRESS, MODE_PRIVATE).getInt("sub_off_" + mediaKey, 0);
+        }
+        pendingSwitchReqId = "";
+        lastAddedSubJson = "";
+        completedSent = false;
+        skipIntroDone = false;
+        autoNextCancelled = false;
+        autoNextCountdown = 0;
+        subtitleLoadGen.incrementAndGet();
+        activeCues = new ArrayList<>();
+        lastCueIndex = 0;
+        if (subtitleView != null) subtitleView.setVisibility(View.GONE);
+        if (nextUpBanner != null) nextUpBanner.setVisibility(View.GONE);
+        if (skipIntroBar != null) skipIntroBar.setVisibility(View.GONE);
+        if (titleView != null) titleView.setText(title);
+        if (prevBtn != null) prevBtn.setVisibility(hasPrev ? View.VISIBLE : View.GONE);
+        if (nextBtn != null) nextBtn.setVisibility(hasNext ? View.VISIBLE : View.GONE);
+        if (qualityBtn != null) {
+            qualityBtn.setVisibility(qualities.size() > 1 ? View.VISIBLE : View.GONE);
+            qualityBtn.setText(getQualityButtonLabel());
+        }
+        if (audioBtn != null) audioBtn.setVisibility(translators.size() > 1 ? View.VISIBLE : View.GONE);
+        if (subBtn != null) subBtn.setText(getSubtitleButtonLabel());
+        updateQuickSubSyncVisibility();
+        if (spinner != null) spinner.setVisibility(View.VISIBLE);
+        initPlayer();
+    }
+
     @Override
     protected void onUserLeaveHint() {
         super.onUserLeaveHint();
@@ -1985,6 +2164,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         if (isInPictureInPictureMode) {
             if (overlay != null) overlay.setVisibility(View.GONE);
             if (nextUpBanner != null) nextUpBanner.setVisibility(View.GONE);
+            if (skipIntroBar != null) skipIntroBar.setVisibility(View.GONE);
             if (unlockBtn != null) unlockBtn.setVisibility(View.GONE);
             if (subtitleView != null) subtitleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
         } else {
@@ -2040,6 +2220,8 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         result.putExtra(RESULT_SUBTITLE_OFFSET_MS, subtitleOffsetMs);
         result.putExtra(RESULT_ADDED_SUB_JSON, lastAddedSubJson);
         result.putExtra(RESULT_COMPLETED, completedSent);
+        result.putExtra(RESULT_IMDB_ID, imdbId);
+        result.putExtra(RESULT_TITLE, title);
         setResult(RESULT_OK, result);
         finish();
     }
@@ -2234,6 +2416,10 @@ public final class PhonePlayerActivity extends AppCompatActivity {
     }
 
     private static String readAllUtf8(InputStream in) throws Exception {
+        return new String(readAllBytes(in), StandardCharsets.UTF_8);
+    }
+
+    private static byte[] readAllBytes(InputStream in) throws Exception {
         ByteArrayOutputStream buf = new ByteArrayOutputStream();
         byte[] chunk = new byte[8192];
         int n;
@@ -2244,7 +2430,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
             buf.write(chunk, 0, n);
         }
         in.close();
-        return buf.toString(StandardCharsets.UTF_8.name());
+        return buf.toByteArray();
     }
 
     private static String prettyLang(String code) {

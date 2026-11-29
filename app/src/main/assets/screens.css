@@ -177,12 +177,18 @@
   gap: 5px;
   width: 100%;
   margin-bottom: var(--sp-4);
-  overflow: hidden;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.home-refine-bar::-webkit-scrollbar {
+  display: none;
 }
 
 .refine-chip {
-  flex: 1 1 auto;
+  flex: 0 0 auto;
   min-width: 0;
+  max-width: 160px;
   height: 29px;
   padding: 0 7px;
   border-radius: var(--r-sm);
@@ -1219,6 +1225,78 @@
 /* ==========================================================================
    TV REMOTE SCREEN
    ========================================================================== */
+.remote-queue-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  margin-top: var(--sp-3);
+  font-size: var(--fs-meta);
+  color: var(--nf-text-2);
+  min-width: 0;
+}
+
+.remote-queue-row span:last-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--nf-text);
+}
+
+.remote-empty .nf-btn {
+  margin-top: var(--sp-3);
+  max-width: 100%;
+}
+
+.franchise-section {
+  margin-bottom: var(--sp-4);
+}
+
+.franchise-section .rail-poster.is-self {
+  outline: 2px solid var(--nf-red);
+  outline-offset: -2px;
+  border-radius: var(--r-sm);
+}
+
+.episodes-season-row #markSeasonWatchedBtn {
+  margin-left: auto;
+  min-width: 0;
+}
+
+.stats-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--sp-2);
+  margin-bottom: var(--sp-3);
+}
+
+.stats-tile {
+  background: var(--nf-surface-2);
+  border-radius: var(--r-sm);
+  padding: var(--sp-2) var(--sp-3);
+  min-width: 0;
+}
+
+.stats-tile strong {
+  display: block;
+  font-size: var(--fs-section);
+  color: var(--nf-text);
+}
+
+.stats-tile span {
+  display: block;
+  font-size: var(--fs-micro);
+  color: var(--nf-text-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.stats-sub {
+  font-size: var(--fs-meta);
+  color: var(--nf-text-2);
+  margin: 0 0 var(--sp-3);
+}
 .remote-next-banner {
   display: flex;
   align-items: center;
