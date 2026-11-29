@@ -42,7 +42,7 @@ import java.util.regex.Pattern;
 public final class LocalStreamProxy {
     private static final String TAG = "LocalStreamProxy";
     private static final Pattern HLS_URI_ATTR = Pattern.compile("URI=\"([^\"]+)\"");
-    private static final Pattern SRT_TIME = Pattern.compile("(\\d{2}:\\d{2}:\\d{2}),(\\d{3})");
+    private static final Pattern SRT_TIME = Pattern.compile("(\\d{1,2}):(\\d{2}):(\\d{2}),(\\d{1,3})");
     private static final Pattern VTT_CUE_TIME = Pattern.compile(
         "(?:(\\d+):)?(\\d{2}):(\\d{2})\\.(\\d{3})(\\s*-->\\s*)(?:(\\d+):)?(\\d{2}):(\\d{2})\\.(\\d{3})"
     );
@@ -117,7 +117,12 @@ public final class LocalStreamProxy {
             }
         }
     );
-    private final ExecutorService workers = Executors.newCachedThreadPool();
+    private final ExecutorService workers = new java.util.concurrent.ThreadPoolExecutor(
+        4, 32, 60L, java.util.concurrent.TimeUnit.SECONDS,
+        new java.util.concurrent.LinkedBlockingQueue<>(64),
+        new java.util.concurrent.ThreadPoolExecutor.DiscardOldestPolicy()
+    );
+    private final java.util.concurrent.atomic.AtomicInteger activeTransfers = new java.util.concurrent.atomic.AtomicInteger(0);
     private volatile File allowedLocalRoot;
     private volatile ServerSocket serverSocket;
     private volatile boolean running;
@@ -126,6 +131,13 @@ public final class LocalStreamProxy {
 
     public long getLastClientRequestAtMs() {
         return lastClientRequestAtMs;
+    }
+
+    public boolean isActivelyStreaming() {
+        if (!isRunning()) return false;
+        if (activeTransfers.get() > 0) return true;
+        long last = lastClientRequestAtMs;
+        return last > 0L && (System.currentTimeMillis() - last) < 45_000L;
     }
 
     private LocalStreamProxy() {}
@@ -408,7 +420,7 @@ public final class LocalStreamProxy {
             if (targetUrl.startsWith("file://")) {
                 serveLocalFile(method, targetUrl, cfg, reqHeaders, out);
             } else {
-                proxyUpstream(method, targetUrl, token, cfg, reqHeaders, out);
+                proxyUpstream(method, targetUrl, token, cfg, isSegmentEndpoint, reqHeaders, out);
             }
         } catch (Exception e) {
             Log.d(TAG, "Client closed/error: " + e.getMessage());
@@ -445,7 +457,7 @@ public final class LocalStreamProxy {
             try (FileInputStream fis = new FileInputStream(file)) {
                 rawBytes = readAllBytes(fis, 8 * 1024 * 1024);
             }
-            String text = convertSrtToVtt(new String(rawBytes, StandardCharsets.UTF_8));
+            String text = convertSrtToVtt(decodeSubtitleBytes(rawBytes));
             if (cfg.subtitleOffsetMs != 0) {
                 text = shiftVttTimestamps(text, cfg.subtitleOffsetMs);
             }
@@ -543,16 +555,26 @@ public final class LocalStreamProxy {
         out.write(sb.toString().getBytes(StandardCharsets.US_ASCII));
 
         if (!"HEAD".equals(method) && contentLen > 0) {
+            activeTransfers.incrementAndGet();
             try (RandomAccessFile raf = new RandomAccessFile(file, "r")) {
                 raf.seek(start);
                 byte[] buf = new byte[128 * 1024];
                 long remaining = contentLen;
+                long lastTouch = System.currentTimeMillis();
                 while (remaining > 0) {
                     int read = raf.read(buf, 0, (int) Math.min(buf.length, remaining));
                     if (read == -1) break;
                     out.write(buf, 0, read);
                     remaining -= read;
+                    long now = System.currentTimeMillis();
+                    if (now - lastTouch >= 5_000L) {
+                        lastTouch = now;
+                        lastClientRequestAtMs = now;
+                    }
                 }
+            } finally {
+                lastClientRequestAtMs = System.currentTimeMillis();
+                activeTransfers.decrementAndGet();
             }
         }
         out.flush();
@@ -615,10 +637,12 @@ public final class LocalStreamProxy {
         String targetUrl,
         String token,
         StreamConfig cfg,
+        boolean isSegmentEndpoint,
         Map<String, String> clientHeaders,
         OutputStream out
     ) throws IOException {
         boolean fastHeadPossible = "HEAD".equals(method)
+            && !isSegmentEndpoint
             && cfg.probedContentLength > 0
             && !cfg.serveSubtitleAsSrt
             && targetUrl.equals(cfg.targetUrl)
@@ -644,12 +668,12 @@ public final class LocalStreamProxy {
             return;
         }
 
-        boolean preIsSub = cfg.serveSubtitleAsSrt
+        boolean preIsSub = !isSegmentEndpoint && (cfg.serveSubtitleAsSrt
             || cfg.contentType.toLowerCase(Locale.ROOT).contains("vtt")
-            || cfg.contentType.toLowerCase(Locale.ROOT).contains("srt")
+            || cfg.contentType.toLowerCase(Locale.ROOT).contains("srt"))
             || targetUrl.toLowerCase(Locale.ROOT).contains(".srt")
             || targetUrl.toLowerCase(Locale.ROOT).contains(".vtt");
-        boolean preIsHls = !preIsSub && isHlsPlaylist(targetUrl, cfg.contentType);
+        boolean preIsHls = !preIsSub && isHlsPlaylist(targetUrl, isSegmentEndpoint ? "" : cfg.contentType);
         Map<String, String> upstreamHeaders = clientHeaders;
         if ((preIsSub || preIsHls) && clientHeaders.containsKey("range")) {
             upstreamHeaders = new HashMap<>(clientHeaders);
@@ -683,6 +707,13 @@ public final class LocalStreamProxy {
             String acceptRanges = conn.getHeaderField("Accept-Ranges");
             String contentType = conn.getContentType();
 
+            if ("HEAD".equals(method) && !isSegmentEndpoint && code >= 200 && code < 300 && contentLength != null) {
+                try {
+                    long parsedLen = Long.parseLong(contentLength.trim());
+                    if (parsedLen > 0) cfg.probedContentLength = parsedLen;
+                } catch (NumberFormatException ignored) {}
+            }
+
             // Many streaming CDNs reject HEAD (405/403/501), which causes Samsung Tizen DLNA
             // to show "Unable to recognize this file". Fall back to GET Range: bytes=0-0.
             if ("HEAD".equals(method) && code >= 400) {
@@ -699,8 +730,15 @@ public final class LocalStreamProxy {
                     if (probeCode == 206) {
                         long total = parseTotalFromContentRange(conn.getHeaderField("Content-Range"));
                         contentLength = total > 0 ? String.valueOf(total) : null;
+                        if (total > 0 && !isSegmentEndpoint) cfg.probedContentLength = total;
                     } else {
                         contentLength = conn.getHeaderField("Content-Length");
+                        if (contentLength != null && !isSegmentEndpoint) {
+                            try {
+                                long parsedLen = Long.parseLong(contentLength.trim());
+                                if (parsedLen > 0) cfg.probedContentLength = parsedLen;
+                            } catch (NumberFormatException ignored) {}
+                        }
                     }
                     contentRange = null;
                 } else {
@@ -710,36 +748,46 @@ public final class LocalStreamProxy {
                 }
             }
 
-            boolean isSub = cfg.serveSubtitleAsSrt
+            boolean isSub = (!isSegmentEndpoint && (cfg.serveSubtitleAsSrt
                 || cfg.contentType.toLowerCase(Locale.ROOT).contains("vtt")
-                || cfg.contentType.toLowerCase(Locale.ROOT).contains("srt")
+                || cfg.contentType.toLowerCase(Locale.ROOT).contains("srt")))
                 || targetUrl.toLowerCase(Locale.ROOT).contains(".srt")
                 || targetUrl.toLowerCase(Locale.ROOT).contains(".vtt")
                 || (contentType != null && (contentType.toLowerCase(Locale.ROOT).contains("vtt")
                     || contentType.toLowerCase(Locale.ROOT).contains("subrip")));
 
             if (!isSub && isGenericContentType(contentType)) {
-                contentType = !cfg.contentType.isEmpty() ? cfg.contentType : guessMimeType(targetUrl);
+                contentType = (!isSegmentEndpoint && !cfg.contentType.isEmpty())
+                    ? cfg.contentType
+                    : guessMimeType(targetUrl);
             } else if (contentType == null || contentType.isEmpty()) {
                 contentType = guessMimeType(targetUrl);
             }
 
-            boolean isHls = !isSub && isHlsPlaylist(targetUrl, contentType);
+            boolean isHls = !isSub && isHlsPlaylist(targetUrl, isSegmentEndpoint ? "" : contentType);
             Log.i(TAG, method + " " + (isSub ? "SUB" : (isHls ? "HLS" : "MEDIA")) + " -> HTTP " + code + " (" + contentType + ")");
 
             if ("GET".equals(method) && code >= 200 && code < 300 && (isHls || isSub)) {
                 byte[] bodyBytes = readAllBytes(conn.getInputStream(), 8 * 1024 * 1024);
-                String text = new String(bodyBytes, StandardCharsets.UTF_8);
-                String rewritten;
+                byte[] outBytes;
                 String outMime;
                 if (isHls) {
-                    rewritten = rewriteHlsPlaylist(text, conn.getURL().toString(), token);
-                    outMime = "application/vnd.apple.mpegurl";
+                    String text = new String(bodyBytes, StandardCharsets.UTF_8);
+                    if (text.trim().startsWith("#EXTM3U")) {
+                        String rewritten = rewriteHlsPlaylist(text, conn.getURL().toString(), token);
+                        outBytes = rewritten.getBytes(StandardCharsets.UTF_8);
+                        outMime = "application/vnd.apple.mpegurl";
+                    } else {
+                        // Safety guard: binary payload (e.g. .ts or AES .key) must never be mangled as text
+                        outBytes = bodyBytes;
+                        outMime = guessMimeType(targetUrl);
+                    }
                 } else {
-                    String vtt = convertSrtToVtt(text);
+                    String vtt = convertSrtToVtt(decodeSubtitleBytes(bodyBytes));
                     if (cfg.subtitleOffsetMs != 0) {
                         vtt = shiftVttTimestamps(vtt, cfg.subtitleOffsetMs);
                     }
+                    String rewritten;
                     if (cfg.serveSubtitleAsSrt) {
                         rewritten = convertVttToSrt(vtt);
                         outMime = "text/srt; charset=utf-8";
@@ -747,8 +795,8 @@ public final class LocalStreamProxy {
                         rewritten = vtt;
                         outMime = "text/vtt; charset=utf-8";
                     }
+                    outBytes = rewritten.getBytes(StandardCharsets.UTF_8);
                 }
-                byte[] outBytes = rewritten.getBytes(StandardCharsets.UTF_8);
                 String headers = "HTTP/1.1 200 OK\r\n"
                     + "Content-Type: " + outMime + "\r\n"
                     + "Content-Length: " + outBytes.length + "\r\n"
@@ -792,12 +840,24 @@ public final class LocalStreamProxy {
             if (!"HEAD".equals(method)) {
                 InputStream upstream = code >= 400 ? conn.getErrorStream() : conn.getInputStream();
                 if (upstream != null) {
-                    byte[] buffer = new byte[128 * 1024];
-                    int read;
-                    while ((read = upstream.read(buffer)) != -1) {
-                        out.write(buffer, 0, read);
+                    activeTransfers.incrementAndGet();
+                    try {
+                        byte[] buffer = new byte[128 * 1024];
+                        int read;
+                        long lastTouch = System.currentTimeMillis();
+                        while ((read = upstream.read(buffer)) != -1) {
+                            out.write(buffer, 0, read);
+                            long now = System.currentTimeMillis();
+                            if (now - lastTouch >= 5_000L) {
+                                lastTouch = now;
+                                lastClientRequestAtMs = now;
+                            }
+                        }
+                        upstream.close();
+                    } finally {
+                        lastClientRequestAtMs = System.currentTimeMillis();
+                        activeTransfers.decrementAndGet();
                     }
-                    upstream.close();
                 }
             }
             out.flush();
@@ -928,12 +988,38 @@ public final class LocalStreamProxy {
         return out.toString();
     }
 
+    static String decodeSubtitleBytes(byte[] raw) {
+        if (raw == null || raw.length == 0) return "";
+        try {
+            java.nio.charset.CharsetDecoder dec = StandardCharsets.UTF_8.newDecoder()
+                .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+                .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT);
+            return dec.decode(java.nio.ByteBuffer.wrap(raw)).toString();
+        } catch (Exception ignored) {
+            try {
+                return new String(raw, java.nio.charset.Charset.forName("windows-1251"));
+            } catch (Exception ignored2) {
+                return new String(raw, StandardCharsets.UTF_8);
+            }
+        }
+    }
+
     static String convertSrtToVtt(String srt) {
-        String clean = srt.replace("\uFEFF", "").replace("\r\n", "\n");
+        String clean = srt.replace("\uFEFF", "").replace("\r\n", "\n").replace('\r', '\n');
         if (clean.trim().startsWith("WEBVTT")) {
             return clean;
         }
-        return "WEBVTT\n\n" + SRT_TIME.matcher(clean).replaceAll("$1.$2");
+        Matcher m = SRT_TIME.matcher(clean);
+        StringBuffer sb = new StringBuffer();
+        while (m.find()) {
+            String h = m.group(1);
+            if (h.length() == 1) h = "0" + h;
+            String ms = m.group(4);
+            while (ms.length() < 3) ms = ms + "0";
+            m.appendReplacement(sb, h + ":" + m.group(2) + ":" + m.group(3) + "." + ms);
+        }
+        m.appendTail(sb);
+        return "WEBVTT\n\n" + sb.toString();
     }
 
     static String convertVttToSrt(String vtt) {

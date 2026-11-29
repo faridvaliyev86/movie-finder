@@ -21,6 +21,7 @@ public final class DownloadService extends Service {
     private static final String ACTION_STOP = "com.moviefinder.cast.DL_STOP";
     private static final String EXTRA_TITLE = "title";
     private static final String EXTRA_PCT = "pct";
+    private static final String EXTRA_ACTIVE_COUNT = "activeCount";
     private static final String CHANNEL_ID = "movie_finder_downloads";
     private static final int NOTIFICATION_ID = 4205;
 
@@ -33,10 +34,19 @@ public final class DownloadService extends Service {
     }
 
     public static void start(Context context, String title, int pct) {
+        start(context, title, pct, 1);
+    }
+
+    public static void start(Context context, String title, int pct, int activeCount) {
+        if (active != null) {
+            updateProgress(context, title, pct, Math.max(1, activeCount));
+            return;
+        }
         Intent i = new Intent(context, DownloadService.class);
         i.setAction(ACTION_START);
         i.putExtra(EXTRA_TITLE, title == null ? "Movie" : title);
         i.putExtra(EXTRA_PCT, pct);
+        i.putExtra(EXTRA_ACTIVE_COUNT, Math.max(1, activeCount));
         try {
             context.startForegroundService(i);
         } catch (Exception ignored) {
@@ -88,8 +98,9 @@ public final class DownloadService extends Service {
         }
         String title = intent.getStringExtra(EXTRA_TITLE);
         int pct = intent.getIntExtra(EXTRA_PCT, 0);
+        int count = Math.max(1, intent.getIntExtra(EXTRA_ACTIVE_COUNT, 1));
         try {
-            startForeground(NOTIFICATION_ID, buildNotification(title, pct, 1), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
+            startForeground(NOTIFICATION_ID, buildNotification(title, pct, count), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
         } catch (Exception e) {
             stopSelf();
         }

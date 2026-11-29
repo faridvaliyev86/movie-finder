@@ -69,12 +69,16 @@ public final class DlnaController {
     private final Map<String, Integer> cachedSeekMode = new java.util.concurrent.ConcurrentHashMap<>();
     private final Object seekLock = new Object();
 
+    private static final String PREFS_TV_CACHE = "mf_tv_cache";
     private volatile DlnaDevice activeDevice;
     private volatile boolean polling;
     private volatile String playerState = "IDLE";
     private volatile double positionSec = 0.0;
     private volatile double durationSec = 0.0;
     private volatile long lastPosUpdateMs = 0L;
+    private volatile long playRequestedAtMs = 0L;
+    private volatile int consecutivePollFailures = 0;
+    private final Map<String, DlnaDevice> knownDevices = new java.util.concurrent.ConcurrentHashMap<>();
     private volatile long seekGuardUntilMs = 0L;
     private volatile double pendingSeekTargetSec = -1.0;
     private volatile int seekSeq = 0;
@@ -142,7 +146,7 @@ public final class DlnaController {
                 String search = "M-SEARCH * HTTP/1.1\r\n"
                     + "HOST: 239.255.255.250:1900\r\n"
                     + "MAN: \"ssdp:discover\"\r\n"
-                    + "MX: 2\r\n"
+                    + "MX: 1\r\n"
                     + "ST: " + AV_TRANSPORT_TYPE + "\r\n\r\n";
                 byte[] reqBytes = search.getBytes(StandardCharsets.US_ASCII);
                 InetAddress group = InetAddress.getByName("239.255.255.250");
@@ -151,8 +155,13 @@ public final class DlnaController {
                 socket.send(packet); // Send twice to handle UDP packet loss
 
                 List<String> locations = new ArrayList<>();
+                String cachedLoc = context.getSharedPreferences(PREFS_TV_CACHE, Context.MODE_PRIVATE)
+                    .getString("last_dlna_location", "");
+                if (cachedLoc != null && !cachedLoc.isEmpty()) {
+                    locations.add(cachedLoc);
+                }
                 byte[] buf = new byte[4096];
-                long deadline = System.currentTimeMillis() + 1100L;
+                long deadline = System.currentTimeMillis() + 1600L;
                 while (System.currentTimeMillis() < deadline) {
                     try {
                         DatagramPacket resp = new DatagramPacket(buf, buf.length);
@@ -197,22 +206,61 @@ public final class DlnaController {
             synchronized (foundLock) {
                 result = new ArrayList<>(found.values());
             }
+            for (DlnaDevice d : result) {
+                knownDevices.put(d.udn, d);
+            }
             handler.post(() -> callback.onDevicesFound(result));
+        });
+    }
+
+    public DlnaDevice getKnownDevice(String udn) {
+        if (udn == null || udn.isEmpty()) return null;
+        return knownDevices.get(udn);
+    }
+
+    public void quickConnectCachedLocation(String location, Runnable onConnected, Runnable onFailed) {
+        if (location == null || location.isEmpty()) {
+            if (onFailed != null) handler.post(onFailed);
+            return;
+        }
+        discoveryExecutor.execute(() -> {
+            DlnaDevice dev = fetchDeviceDescription(location);
+            if (dev != null) {
+                knownDevices.put(dev.udn, dev);
+                handler.post(() -> {
+                    connect(dev);
+                    if (onConnected != null) onConnected.run();
+                });
+            } else if (onFailed != null) {
+                handler.post(onFailed);
+            }
         });
     }
 
     public void connect(DlnaDevice device) {
         activeDevice = device;
+        knownDevices.put(device.udn, device);
         playerState = "IDLE";
         positionSec = 0;
         durationSec = 0;
         lastPosUpdateMs = 0L;
+        playRequestedAtMs = 0L;
+        consecutivePollFailures = 0;
         seekGuardUntilMs = 0L;
         pendingSeekTargetSec = -1.0;
         lastIdleReason = "";
         lastHasNext = false;
         muted = false;
         pollTick = 0;
+        try {
+            context.getSharedPreferences(PREFS_TV_CACHE, Context.MODE_PRIVATE)
+                .edit()
+                .putString("last_protocol", "dlna")
+                .putString("last_name", device.friendlyName)
+                .putString("last_dlna_udn", device.udn)
+                .putString("last_dlna_location", device.location)
+                .apply();
+        } catch (Exception ignored) {}
         startPolling();
         listener.onCastEvent("connected", "Connected to " + device.friendlyName + " (DLNA)");
         emitState();
@@ -328,8 +376,14 @@ public final class DlnaController {
                 for (int i = 0; i < candidates.size(); i++) {
                     if (castGen.get() != myGen || activeDevice != dev) return;
                     String rawTarget = candidates.get(i);
-                    boolean isHlsTarget = rawTarget.toLowerCase(Locale.ROOT).contains(".m3u8");
-                    String mime = isHlsTarget ? "application/vnd.apple.mpegurl" : "video/mp4";
+                    String lowerTarget = rawTarget.toLowerCase(Locale.ROOT);
+                    String hintMime = req.contentType == null ? "" : req.contentType.toLowerCase(Locale.ROOT);
+                    boolean isHlsTarget = lowerTarget.contains(".m3u8") || hintMime.contains("mpegurl");
+                    boolean isTsTarget = !isHlsTarget && (lowerTarget.contains(".ts") || hintMime.contains("mp2t"));
+                    boolean isWebmTarget = !isHlsTarget && !isTsTarget && (lowerTarget.contains(".webm") || hintMime.contains("webm"));
+                    String mime = isHlsTarget ? "application/vnd.apple.mpegurl"
+                        : (isTsTarget ? "video/mp2t" : (isWebmTarget ? "video/webm" : "video/mp4"));
+                    String extHint = isHlsTarget ? ".m3u8" : (isTsTarget ? ".ts" : (isWebmTarget ? ".webm" : ".mp4"));
                     try {
                         String streamUrlToCast = rawTarget;
                         long mediaSize = -1L;
@@ -342,9 +396,9 @@ public final class DlnaController {
                             );
                             if (!isHlsTarget) {
                                 mediaSize = proxy.probeContentLength(cfg);
-                                Log.i(TAG, "DLNA MP4 probe size=" + mediaSize + " for " + rawTarget);
+                                Log.i(TAG, "DLNA probe size=" + mediaSize + " for " + rawTarget);
                             }
-                            streamUrlToCast = proxy.registerStream(cfg, isHlsTarget ? ".m3u8" : ".mp4");
+                            streamUrlToCast = proxy.registerStream(cfg, extHint);
                         }
 
                         if (stopFuture != null) {
@@ -378,7 +432,10 @@ public final class DlnaController {
                 if (castGen.get() != myGen || activeDevice != dev) return;
 
                 playerState = "PLAYING";
-                lastPosUpdateMs = System.currentTimeMillis();
+                long nowMs = System.currentTimeMillis();
+                lastPosUpdateMs = nowMs;
+                playRequestedAtMs = nowMs;
+                consecutivePollFailures = 0;
                 listener.onCastEvent("casting", "Playing on " + dev.friendlyName);
                 emitState();
 
@@ -656,11 +713,15 @@ public final class DlnaController {
         final int myGen = castGen.get();
         int tick = pollTick++;
 
+        boolean transportOk = false;
         try {
             String prevState = playerState;
             String tResp = soapCall(dev.avTransportControlUrl, AV_TRANSPORT_TYPE, "GetTransportInfo", "<InstanceID>0</InstanceID>");
             if (activeDevice != dev || castGen.get() != myGen) return;
+            transportOk = true;
+            consecutivePollFailures = 0;
             String st = extractXmlTag(tResp, "CurrentTransportState");
+            boolean inPlayGrace = (System.currentTimeMillis() - playRequestedAtMs) < 4500L;
             if ("PLAYING".equalsIgnoreCase(st)) {
                 playerState = "PLAYING";
                 lastIdleReason = "";
@@ -669,16 +730,32 @@ public final class DlnaController {
             } else if ("TRANSITIONING".equalsIgnoreCase(st)) {
                 if (!"LOADING".equals(playerState)) playerState = "BUFFERING";
             } else if ("STOPPED".equalsIgnoreCase(st) || "NO_MEDIA_PRESENT".equalsIgnoreCase(st)) {
-                if (!"LOADING".equals(playerState)) {
+                if (!"LOADING".equals(playerState) && !inPlayGrace) {
                     if ("PLAYING".equals(prevState) && durationSec > 60 && positionSec >= durationSec - 15) {
                         lastIdleReason = "FINISHED";
                     }
                     playerState = "IDLE";
                 }
             }
-        } catch (Exception ignored) {}
+        } catch (Exception e) {
+            if (activeDevice != dev) return;
+            int fails = ++consecutivePollFailures;
+            if (fails >= 5) {
+                Log.w(TAG, "DLNA TV unreachable after " + fails + " polls; auto-disconnecting " + dev.friendlyName);
+                activeDevice = null;
+                stopPolling();
+                playerState = "IDLE";
+                lastStreamUrl = "";
+                lastIdleReason = "";
+                lastHasNext = false;
+                StreamProxyService.stop(context);
+                listener.onCastEvent("disconnected", "Lost connection to " + dev.friendlyName);
+                emitState();
+            }
+            return;
+        }
 
-        if (activeDevice != dev || castGen.get() != myGen) return;
+        if (!transportOk || activeDevice != dev || castGen.get() != myGen) return;
         if (!"IDLE".equals(playerState)) {
             try {
                 String pResp = soapCall(dev.avTransportControlUrl, AV_TRANSPORT_TYPE, "GetPositionInfo", "<InstanceID>0</InstanceID>");
@@ -707,7 +784,7 @@ public final class DlnaController {
             } catch (Exception ignored) {}
         }
 
-        // Poll volume only on connect and every 5th tick (~10s) to avoid throttling Samsung's UPnP daemon
+        // Poll volume & mute only on connect and every 5th tick (~10s) to avoid throttling Samsung's UPnP daemon
         if (activeDevice == dev && castGen.get() == myGen && !dev.renderingControlUrl.isEmpty() && (tick == 0 || tick % 5 == 0)) {
             try {
                 String vResp = soapCall(dev.renderingControlUrl, RENDERING_CONTROL_TYPE, "GetVolume",
@@ -716,6 +793,14 @@ public final class DlnaController {
                 String volStr = extractXmlTag(vResp, "CurrentVolume");
                 if (volStr != null && !volStr.isEmpty()) {
                     volume = Math.max(0.0, Math.min(1.0, Integer.parseInt(volStr.trim()) / 100.0));
+                }
+                String mResp = soapCall(dev.renderingControlUrl, RENDERING_CONTROL_TYPE, "GetMute",
+                    "<InstanceID>0</InstanceID><Channel>Master</Channel>");
+                if (activeDevice != dev || castGen.get() != myGen) return;
+                String muteStr = extractXmlTag(mResp, "CurrentMute");
+                if (muteStr != null && !muteStr.isEmpty()) {
+                    String mLow = muteStr.trim().toLowerCase(Locale.ROOT);
+                    muted = "1".equals(mLow) || "true".equals(mLow);
                 }
             } catch (Exception ignored) {}
         }

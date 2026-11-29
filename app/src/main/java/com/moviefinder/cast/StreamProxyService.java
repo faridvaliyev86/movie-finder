@@ -59,10 +59,10 @@ public final class StreamProxyService extends Service {
 
     private static final String CHANNEL_ID = "movie_finder_cast_proxy";
     private static final int NOTIFICATION_ID = 4201;
-    private static final String CUSTOM_OPEN_REMOTE = "com.moviefinder.cast.CUSTOM_OPEN_REMOTE";
     private static final String CUSTOM_TOGGLE_MUTE = "com.moviefinder.cast.CUSTOM_TOGGLE_MUTE";
     private static final String CUSTOM_NEXT_EP = "com.moviefinder.cast.CUSTOM_NEXT_EP";
     private static final String CUSTOM_STOP_CAST = "com.moviefinder.cast.CUSTOM_STOP_CAST";
+    private static final String PREFS_PROXY = "mf_proxy_prefs";
 
     public interface RemoteActionHandler {
         void onTogglePlayPause();
@@ -77,6 +77,20 @@ public final class StreamProxyService extends Service {
 
     private static volatile RemoteActionHandler actionHandler;
     private static volatile StreamProxyService activeService;
+    private static volatile long sleepDeadlineMs = 0L;
+    private static volatile boolean sleepEndOfMedia = false;
+    private static volatile int sleepSelectedMins = 0;
+    private static volatile boolean autoPauseOnCallEnabled = false;
+    private static final Handler staticHandler = new Handler(Looper.getMainLooper());
+    private static final Runnable sleepFireTask = () -> {
+        sleepDeadlineMs = 0L;
+        sleepEndOfMedia = false;
+        sleepSelectedMins = 0;
+        RemoteActionHandler h = actionHandler;
+        if (h != null) h.onStop();
+        StreamProxyService svc = activeService;
+        if (svc != null) svc.stopSelf();
+    };
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final ExecutorService artExecutor = Executors.newSingleThreadExecutor();
@@ -84,6 +98,9 @@ public final class StreamProxyService extends Service {
     private PowerManager.WakeLock cpuWakeLock;
     private MediaSessionCompat mediaSession;
     private VolumeProviderCompat volumeProvider;
+    private Object audioModeListenerObj;
+    private boolean pausedByCall = false;
+    private final Runnable pauseLockReleaseTask = this::releaseWifiLock;
 
     private String currentTitle = "";
     private String currentDevice = "TV";
@@ -167,9 +184,67 @@ public final class StreamProxyService extends Service {
     }
 
     public static void stop(Context context) {
+        cancelSleepTimer();
         Intent intent = new Intent(context, StreamProxyService.class);
         intent.setAction(ACTION_STOP);
         context.stopService(intent);
+    }
+
+    public static void clearGraceAndStop(Context context) {
+        lastStartAtMs = 0L;
+        stop(context);
+    }
+
+    public static void setAutoPauseOnCall(Context context, boolean enabled) {
+        autoPauseOnCallEnabled = enabled;
+        try {
+            context.getSharedPreferences(PREFS_PROXY, MODE_PRIVATE)
+                .edit().putBoolean("auto_pause_call", enabled).apply();
+        } catch (Exception ignored) {}
+    }
+
+    public static void setSleepTimer(int mins, boolean endOfMedia) {
+        staticHandler.removeCallbacks(sleepFireTask);
+        if (endOfMedia) {
+            sleepDeadlineMs = 0L;
+            sleepEndOfMedia = true;
+            sleepSelectedMins = -1;
+        } else if (mins > 0) {
+            sleepEndOfMedia = false;
+            sleepSelectedMins = mins;
+            long delay = mins * 60_000L;
+            sleepDeadlineMs = System.currentTimeMillis() + delay;
+            staticHandler.postDelayed(sleepFireTask, delay);
+        } else {
+            sleepDeadlineMs = 0L;
+            sleepEndOfMedia = false;
+            sleepSelectedMins = 0;
+        }
+    }
+
+    public static void cancelSleepTimer() {
+        staticHandler.removeCallbacks(sleepFireTask);
+        sleepDeadlineMs = 0L;
+        sleepEndOfMedia = false;
+        sleepSelectedMins = 0;
+    }
+
+    public static boolean consumeEndOfMediaSleep() {
+        if (!sleepEndOfMedia) return false;
+        sleepEndOfMedia = false;
+        sleepSelectedMins = 0;
+        return true;
+    }
+
+    public static String getSleepTimerStateJson() {
+        org.json.JSONObject o = new org.json.JSONObject();
+        try {
+            long remMs = sleepDeadlineMs > 0L ? Math.max(0L, sleepDeadlineMs - System.currentTimeMillis()) : 0L;
+            o.put("remainingMs", remMs);
+            o.put("endOfMedia", sleepEndOfMedia);
+            o.put("selectedMins", sleepSelectedMins);
+        } catch (Exception ignored) {}
+        return o.toString();
     }
 
     @Override
@@ -177,8 +252,49 @@ public final class StreamProxyService extends Service {
         super.onCreate();
         activeService = this;
         instanceStartGen = startGen.get();
+        try {
+            autoPauseOnCallEnabled = getSharedPreferences(PREFS_PROXY, MODE_PRIVATE)
+                .getBoolean("auto_pause_call", false);
+        } catch (Exception ignored) {}
         ensureChannel();
         initMediaSession();
+        registerCallModeListener();
+    }
+
+    private void registerCallModeListener() {
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.S) return;
+        try {
+            android.media.AudioManager am = (android.media.AudioManager) getSystemService(Context.AUDIO_SERVICE);
+            if (am == null) return;
+            android.media.AudioManager.OnModeChangedListener l = mode -> {
+                if (!autoPauseOnCallEnabled) return;
+                boolean inCall = (mode == android.media.AudioManager.MODE_RINGTONE
+                    || mode == android.media.AudioManager.MODE_IN_CALL
+                    || mode == android.media.AudioManager.MODE_IN_COMMUNICATION);
+                if (inCall && currentPlaying) {
+                    pausedByCall = true;
+                    RemoteActionHandler h = actionHandler;
+                    if (h != null) h.onTogglePlayPause();
+                } else if (!inCall && pausedByCall) {
+                    pausedByCall = false;
+                    NotificationManager nm = getSystemService(NotificationManager.class);
+                    if (nm != null) nm.notify(NOTIFICATION_ID, buildNotification());
+                }
+            };
+            am.addOnModeChangedListener(getMainExecutor(), l);
+            audioModeListenerObj = l;
+        } catch (Exception ignored) {}
+    }
+
+    private void unregisterCallModeListener() {
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.S || audioModeListenerObj == null) return;
+        try {
+            android.media.AudioManager am = (android.media.AudioManager) getSystemService(Context.AUDIO_SERVICE);
+            if (am != null) {
+                am.removeOnModeChangedListener((android.media.AudioManager.OnModeChangedListener) audioModeListenerObj);
+            }
+        } catch (Exception ignored) {}
+        audioModeListenerObj = null;
     }
 
     @Override
@@ -208,8 +324,9 @@ public final class StreamProxyService extends Service {
             if (h != null) h.onNextEpisode();
             return START_NOT_STICKY;
         } else if (ACTION_STOP_PLAY.equals(action)) {
+            lastStartAtMs = 0L;
             if (h != null) h.onStop();
-            else stopSelf();
+            stopSelf();
             return START_NOT_STICKY;
         }
 
@@ -262,6 +379,14 @@ public final class StreamProxyService extends Service {
             currentTitle = nextTitle;
             currentDevice = nextDevice;
             currentPlaying = playing;
+            if (playing) {
+                pausedByCall = false;
+                mainHandler.removeCallbacks(pauseLockReleaseTask);
+                acquireWifiLock();
+            } else {
+                mainHandler.removeCallbacks(pauseLockReleaseTask);
+                mainHandler.postDelayed(pauseLockReleaseTask, 120_000L);
+            }
             currentPosMs = Math.max(0L, posMs);
             currentDurMs = Math.max(0L, durMs);
             currentVolume = Math.max(0.0, Math.min(1.0, volume));
@@ -326,9 +451,10 @@ public final class StreamProxyService extends Service {
 
             @Override
             public void onStop() {
+                lastStartAtMs = 0L;
                 RemoteActionHandler h = actionHandler;
                 if (h != null) h.onStop();
-                else stopSelf();
+                stopSelf();
             }
 
             @Override
@@ -336,26 +462,12 @@ public final class StreamProxyService extends Service {
                 RemoteActionHandler h = actionHandler;
                 if (CUSTOM_TOGGLE_MUTE.equals(action)) {
                     if (h != null) h.onToggleMute();
-                } else if (CUSTOM_OPEN_REMOTE.equals(action)) {
-                    Intent open = new Intent(StreamProxyService.this, MainActivity.class);
-                    open.putExtra(MainActivity.EXTRA_OPEN_REMOTE, true);
-                    open.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-                    try {
-                        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                            android.app.ActivityOptions opts = android.app.ActivityOptions.makeBasic()
-                                .setPendingIntentBackgroundActivityStartMode(
-                                    android.app.ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
-                                );
-                            startActivity(open, opts.toBundle());
-                        } else {
-                            startActivity(open);
-                        }
-                    } catch (Exception ignored) {}
                 } else if (CUSTOM_NEXT_EP.equals(action)) {
                     if (h != null) h.onNextEpisode();
                 } else if (CUSTOM_STOP_CAST.equals(action)) {
+                    lastStartAtMs = 0L;
                     if (h != null) h.onStop();
-                    else stopSelf();
+                    stopSelf();
                 }
             }
         });
@@ -480,8 +592,24 @@ public final class StreamProxyService extends Service {
         if (clean.equals(currentPosterUrl)) return;
         currentPosterUrl = clean;
         currentPosterBitmap = null;
-        if (clean.isEmpty() || !clean.startsWith("http")) return;
+        if (clean.isEmpty() || (!clean.startsWith("http") && !clean.startsWith("file://"))) return;
         artExecutor.execute(() -> {
+            if (clean.startsWith("file://")) {
+                try (java.io.FileInputStream fis = new java.io.FileInputStream(new java.io.File(java.net.URI.create(clean)))) {
+                    Bitmap bmp = decodeScaledBitmap(fis, 512);
+                    if (bmp != null) {
+                        mainHandler.post(() -> {
+                            if (activeService == this && clean.equals(currentPosterUrl)) {
+                                currentPosterBitmap = bmp;
+                                updateSessionMetadataAndState(true);
+                                NotificationManager nm = getSystemService(NotificationManager.class);
+                                if (nm != null) nm.notify(NOTIFICATION_ID, buildNotification());
+                            }
+                        });
+                    }
+                } catch (Exception ignored) {}
+                return;
+            }
             HttpURLConnection conn = null;
             try {
                 conn = (HttpURLConnection) new URL(clean).openConnection();
@@ -540,6 +668,7 @@ public final class StreamProxyService extends Service {
     @Override
     public void onDestroy() {
         activeService = null;
+        unregisterCallModeListener();
         mainHandler.removeCallbacksAndMessages(null);
         artExecutor.shutdownNow();
         if (mediaSession != null) {

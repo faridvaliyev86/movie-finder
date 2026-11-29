@@ -19,6 +19,7 @@ import com.google.android.gms.cast.MediaLoadOptions;
 import com.google.android.gms.cast.MediaMetadata;
 import com.google.android.gms.cast.MediaStatus;
 import com.google.android.gms.cast.MediaTrack;
+import com.google.android.gms.cast.TextTrackStyle;
 import com.google.android.gms.cast.framework.CastContext;
 import com.google.android.gms.cast.framework.CastSession;
 import com.google.android.gms.cast.framework.SessionManager;
@@ -132,9 +133,13 @@ public final class CastController {
     private String lastTitle = "";
     private String lastSubtitle = "";
     private String lastPosterUrl = "";
+    private static final String PREFS_TV_CACHE = "mf_tv_cache";
+    private static final String PREFS_SUB_STYLE = "mf_tv_sub_style";
     private String lastStreamUrl = "";
     private boolean lastHasNext = false;
+    private double currentPlaybackRate = 1.0;
     private boolean polling;
+    private boolean activityVisible = true;
     private volatile boolean holdingProxyForReconnect = false;
     private final Runnable delayedProxyStopTask = new Runnable() {
         @Override
@@ -143,12 +148,10 @@ public final class CastController {
                 holdingProxyForReconnect = false;
                 return;
             }
-            LocalStreamProxy proxy = LocalStreamProxy.getInstance();
-            long lastReq = proxy.getLastClientRequestAtMs();
-            if (proxy.isRunning() && lastReq > 0L && (System.currentTimeMillis() - lastReq) < 45_000L) {
-                // TV is still actively pulling video chunks from our phone; keep proxy alive
+            if (LocalStreamProxy.getInstance().isActivelyStreaming()) {
+                // TV is still actively pulling video bytes/segments from our phone; keep proxy alive
                 holdingProxyForReconnect = true;
-                Log.i(TAG, "TV still fetching stream segments while Cast link dropped; extending proxy hold 30s");
+                Log.i(TAG, "TV still streaming while Cast link dropped; extending proxy hold 30s");
                 handler.postDelayed(this, 30_000L);
                 return;
             }
@@ -192,6 +195,7 @@ public final class CastController {
             handler.removeCallbacks(delayedProxyStopTask);
             attachSession(session);
             String name = getDeviceName(session);
+            saveLastCastDevice(name);
             listener.onCastEvent("connected", "Connected to " + name);
             if (pendingCast != null) {
                 PendingCastRequest req = pendingCast;
@@ -261,9 +265,74 @@ public final class CastController {
         @Override
         public void onSessionSuspended(@NonNull CastSession session, int reason) {
             holdingProxyForReconnect = true;
+            handler.removeCallbacks(delayedProxyStopTask);
+            handler.postDelayed(delayedProxyStopTask, 90_000L);
             emitState();
         }
     };
+
+    private void saveLastCastDevice(String friendlyName) {
+        try {
+            MediaRouter.RouteInfo route = MediaRouter.getInstance(activity).getSelectedRoute();
+            String routeId = (route != null && !route.isDefault()) ? route.getId() : "";
+            activity.getSharedPreferences(PREFS_TV_CACHE, android.content.Context.MODE_PRIVATE)
+                .edit()
+                .putString("last_protocol", "cast")
+                .putString("last_name", friendlyName == null ? "Google TV" : friendlyName)
+                .putString("last_cast_route_id", routeId)
+                .apply();
+        } catch (Exception ignored) {}
+    }
+
+    public JSONArray getDiscoveredRoutesJson() {
+        JSONArray arr = new JSONArray();
+        if (castContext == null) return arr;
+        try {
+            MediaRouteSelector selector = castContext.getMergedSelector();
+            MediaRouter router = MediaRouter.getInstance(activity);
+            if (selector == null || router == null) return arr;
+            for (MediaRouter.RouteInfo r : router.getRoutes()) {
+                if (r == null || r.isDefault() || !r.isEnabled() || !r.matchesSelector(selector)) continue;
+                JSONObject o = new JSONObject();
+                o.put("id", r.getId());
+                o.put("name", r.getName() != null ? r.getName() : "Google TV");
+                o.put("protocol", "cast");
+                o.put("selected", r.isSelected());
+                arr.put(o);
+            }
+        } catch (Exception ignored) {}
+        return arr;
+    }
+
+    public boolean connectToRouteId(String routeId, PendingCastRequest optionalReq) {
+        if (castContext == null || routeId == null || routeId.isEmpty()) return false;
+        try {
+            MediaRouteSelector selector = castContext.getMergedSelector();
+            MediaRouter router = MediaRouter.getInstance(activity);
+            if (selector == null || router == null) return false;
+            for (MediaRouter.RouteInfo r : router.getRoutes()) {
+                if (r != null && !r.isDefault() && r.isEnabled() && r.matchesSelector(selector)
+                    && routeId.equals(r.getId())) {
+                    if (optionalReq != null) pendingCast = optionalReq;
+                    router.selectRoute(r);
+                    return true;
+                }
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "connectToRouteId failed: " + e.getMessage());
+        }
+        return false;
+    }
+
+    public void setActivityVisible(boolean visible) {
+        activityVisible = visible;
+        if (visible && isConnected()) {
+            startPolling();
+            emitState();
+        } else if (!visible) {
+            stopPolling();
+        }
+    }
 
     public CastController(AppCompatActivity activity, StateListener listener) {
         this.activity = activity;
@@ -282,8 +351,10 @@ public final class CastController {
     }
 
     public void onResume() {
+        activityVisible = true;
+        CastSession existing = null;
         if (sessionManager != null) {
-            CastSession existing = sessionManager.getCurrentCastSession();
+            existing = sessionManager.getCurrentCastSession();
             if (existing != null && existing.isConnected()) {
                 attachSession(existing);
                 if (pendingCast != null) {
@@ -295,7 +366,7 @@ public final class CastController {
                 detachSession();
             }
         }
-        if (!isConnected()) pendingCast = null;
+        if (!isConnected() && (existing == null || !existing.isConnecting())) pendingCast = null;
         emitState();
     }
 
@@ -368,15 +439,73 @@ public final class CastController {
                 openCastPicker();
                 return;
             }
-            startCastMediaOnWorker(req);
+            startCastMediaOnWorker(req, false);
         });
     }
 
-    private void startCastMediaOnWorker(PendingCastRequest req) {
+    private TextTrackStyle buildSavedTextTrackStyle() {
+        android.content.SharedPreferences sp = activity.getSharedPreferences(PREFS_SUB_STYLE, android.content.Context.MODE_PRIVATE);
+        float fontScale = sp.getFloat("fontScale", 1.15f);
+        int colorMode = sp.getInt("colorMode", 0); // 0=white, 1=yellow
+        int bgMode = sp.getInt("bgMode", 1); // 0=none, 1=semi, 2=solid
+        TextTrackStyle style = new TextTrackStyle();
+        style.setFontScale(Math.max(0.75f, Math.min(2.0f, fontScale)));
+        style.setForegroundColor(colorMode == 1 ? 0xFFFFE047 : 0xFFFFFFFF);
+        style.setBackgroundColor(bgMode == 0 ? 0x00000000 : (bgMode == 2 ? 0xE6000000 : 0x99000000));
+        style.setEdgeType(TextTrackStyle.EDGE_TYPE_DROP_SHADOW);
+        style.setEdgeColor(0xCC000000);
+        style.setFontGenericFamily(TextTrackStyle.FONT_FAMILY_SANS_SERIF);
+        return style;
+    }
+
+    public String getSubtitleStyleJson() {
+        android.content.SharedPreferences sp = activity.getSharedPreferences(PREFS_SUB_STYLE, android.content.Context.MODE_PRIVATE);
+        JSONObject o = new JSONObject();
+        try {
+            o.put("fontScale", sp.getFloat("fontScale", 1.15f));
+            o.put("colorMode", sp.getInt("colorMode", 0));
+            o.put("bgMode", sp.getInt("bgMode", 1));
+        } catch (Exception ignored) {}
+        return o.toString();
+    }
+
+    public void setSubtitleStyle(float fontScale, int colorMode, int bgMode) {
+        activity.getSharedPreferences(PREFS_SUB_STYLE, android.content.Context.MODE_PRIVATE)
+            .edit()
+            .putFloat("fontScale", Math.max(0.75f, Math.min(2.0f, fontScale)))
+            .putInt("colorMode", colorMode)
+            .putInt("bgMode", bgMode)
+            .apply();
+        activity.runOnUiThread(() -> {
+            RemoteMediaClient client = getRemoteMediaClient();
+            if (client != null) {
+                try {
+                    client.setTextTrackStyle(buildSavedTextTrackStyle());
+                } catch (Exception ignored) {}
+            }
+        });
+    }
+
+    public void setPlaybackRate(double rate) {
+        final double clamped = Math.max(0.5, Math.min(2.0, rate));
+        currentPlaybackRate = clamped;
+        activity.runOnUiThread(() -> {
+            RemoteMediaClient client = getRemoteMediaClient();
+            if (client != null) {
+                try {
+                    client.setPlaybackRate(clamped);
+                    emitState();
+                } catch (Exception ignored) {}
+            }
+        });
+    }
+
+    private void startCastMediaOnWorker(PendingCastRequest req, boolean forceMp4) {
         castWorker.execute(() -> {
             try {
-                String streamUrlToCast = req.url;
-                String mime = resolveMimeType(req.url, req.contentType);
+                String rawUrl = (forceMp4 && !req.mp4Url.isEmpty()) ? req.mp4Url : req.url;
+                String streamUrlToCast = rawUrl;
+                String mime = forceMp4 ? "video/mp4" : resolveMimeType(rawUrl, req.contentType);
                 List<MediaTrack> tracks = new ArrayList<>();
 
                 if (req.useProxy) {
@@ -384,9 +513,11 @@ public final class CastController {
                     LocalStreamProxy proxy = LocalStreamProxy.getInstance();
                     proxy.start();
                     LocalStreamProxy.StreamConfig cfg = new LocalStreamProxy.StreamConfig(
-                        req.url, req.referer, req.userAgent, req.cookie, mime
+                        rawUrl, req.referer, req.userAgent, req.cookie, mime
                     );
-                    streamUrlToCast = proxy.registerStream(cfg, mime.contains("mpegurl") ? ".m3u8" : ".mp4");
+                    String extHint = mime.contains("mpegurl") ? ".m3u8"
+                        : (mime.contains("mp2t") ? ".ts" : (mime.contains("webm") ? ".webm" : ".mp4"));
+                    streamUrlToCast = proxy.registerStream(cfg, extHint);
                 }
 
                 long matchedActiveTrackId = -1L;
@@ -442,11 +573,13 @@ public final class CastController {
                     .setMetadata(metadata);
                 if (!tracks.isEmpty()) {
                     mediaBuilder.setMediaTracks(tracks);
+                    mediaBuilder.setTextTrackStyle(buildSavedTextTrackStyle());
                 }
                 MediaInfo mediaInfo = mediaBuilder.build();
 
                 MediaLoadOptions.Builder loadOpts = new MediaLoadOptions.Builder()
-                    .setAutoplay(true);
+                    .setAutoplay(true)
+                    .setPlaybackRate(currentPlaybackRate);
                 if (req.resumeSec > 5.0) {
                     loadOpts.setPlayPosition((long) (req.resumeSec * 1000.0));
                 }
@@ -457,7 +590,7 @@ public final class CastController {
                 final String nextTitle = req.title == null ? "" : req.title;
                 final String nextSubtitle = req.subtitle == null ? "" : req.subtitle;
                 final String nextPoster = req.posterUrl == null ? "" : req.posterUrl;
-                final String nextStream = req.url;
+                final String nextStream = rawUrl;
                 final boolean nextHasNext = req.hasNext;
 
                 activity.runOnUiThread(() -> {
@@ -473,8 +606,13 @@ public final class CastController {
                     lastHasNext = nextHasNext;
                     client.load(mediaInfo, loadOpts.build()).setResultCallback(result -> {
                         if (result.getStatus().isSuccess()) {
+                            try { client.setTextTrackStyle(buildSavedTextTrackStyle()); } catch (Exception ignored) {}
                             listener.onCastEvent("casting", "Playing on " + getDeviceName(currentSession));
                             emitState();
+                        } else if (!forceMp4 && !req.mp4Url.isEmpty() && !req.mp4Url.equals(req.url)) {
+                            Log.w(TAG, "Cast HLS load failed, retrying MP4 fallback");
+                            listener.onCastEvent("info", "Switching TV to MP4 fallback...");
+                            startCastMediaOnWorker(req, true);
                         } else {
                             String err = result.getStatus().getStatusMessage();
                             listener.onCastEvent("error", "TV could not load stream" + (err != null ? ": " + err : ""));
@@ -688,6 +826,9 @@ public final class CastController {
                 obj.put("activeTrackId", activeTrack);
                 obj.put("idleReason", idleReason);
                 obj.put("hasNext", lastHasNext);
+                double rate = (status != null && status.getPlaybackRate() > 0.0) ? status.getPlaybackRate() : currentPlaybackRate;
+                obj.put("playbackRate", rate);
+                obj.put("protocol", "cast");
             } else {
                 obj.put("playerState", "IDLE");
                 obj.put("positionSec", 0);
@@ -700,6 +841,8 @@ public final class CastController {
                 obj.put("activeTrackId", -1);
                 obj.put("idleReason", "");
                 obj.put("hasNext", false);
+                obj.put("playbackRate", 1.0);
+                obj.put("protocol", "");
             }
         } catch (Exception ignored) {
         }
@@ -730,7 +873,7 @@ public final class CastController {
     }
 
     private void startPolling() {
-        if (polling) return;
+        if (polling || !activityVisible) return;
         polling = true;
         handler.removeCallbacks(pollTask);
         handler.postDelayed(pollTask, 1000L);
