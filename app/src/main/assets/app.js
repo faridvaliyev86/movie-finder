@@ -7560,24 +7560,86 @@
       ratings: document.getElementById('tvNavRatings'),
       settings: document.getElementById('tvNavSettings')
     };
+    let currentTvSection = 'home';
+    let tvSidebarHoverTimer = null;
     const setTvNavActive = (key) => {
       Object.entries(tvBtns).forEach(([k, b]) => {
         if (b) b.setAttribute('aria-selected', String(k === key));
       });
     };
-    if (tvBtns.home) tvBtns.home.addEventListener('click', () => {
-      setTvNavActive('home');
-      switchTab('find');
-      selectScope('movies');
-      if (window.TvNav) window.TvNav.focusFirst(els.viewFind);
-    });
-    if (tvBtns.series) tvBtns.series.addEventListener('click', () => {
-      setTvNavActive('series');
-      switchTab('find');
-      selectScope('series');
-      if (window.TvNav) window.TvNav.focusFirst(els.viewFind);
-    });
+    const tvSectionIdToKey = {
+      tvNavHome: 'home',
+      tvNavSeries: 'series',
+      tvNavMyList: 'mylist',
+      tvNavSearch: 'search',
+      tvNavHistory: 'history'
+    };
+    const activateTvSection = (key, focusContent) => {
+      const changed = currentTvSection !== key;
+      currentTvSection = key;
+      setTvNavActive(key);
+      if (changed && window.TvNav && window.TvNav.clearLastContent) {
+        window.TvNav.clearLastContent();
+      }
+      if (key === 'home') {
+        if (changed || activeTab !== 'find' || queryState.scope !== 'movies') {
+          switchTab('find');
+          selectScope('movies');
+        }
+        if (focusContent && window.TvNav) window.TvNav.focusFirst(els.viewFind);
+      } else if (key === 'series') {
+        if (changed || activeTab !== 'find' || queryState.scope !== 'series') {
+          switchTab('find');
+          selectScope('series');
+        }
+        if (focusContent && window.TvNav) window.TvNav.focusFirst(els.viewFind);
+      } else if (key === 'mylist') {
+        if (changed || activeTab !== 'find' || queryState.scope !== 'watchlist') {
+          switchTab('find');
+          selectScope('watchlist');
+        }
+        if (focusContent && window.TvNav) window.TvNav.focusFirst(els.viewFind);
+      } else if (key === 'search') {
+        if (changed || activeTab !== 'search') {
+          switchTab('search');
+        }
+        if (focusContent && window.TvNav) window.TvNav.focusFirst(els.viewSearch);
+      } else if (key === 'history') {
+        if (changed || activeTab !== 'history') {
+          switchTab('history');
+        }
+        if (focusContent && window.TvNav) window.TvNav.focusFirst(els.viewHistory);
+      }
+    };
+    window.__onTvSidebarFocus = (id) => {
+      if (tvSidebarHoverTimer) {
+        clearTimeout(tvSidebarHoverTimer);
+        tvSidebarHoverTimer = null;
+      }
+      const key = tvSectionIdToKey[id];
+      if (!key || key === currentTvSection) return;
+      tvSidebarHoverTimer = setTimeout(() => {
+        tvSidebarHoverTimer = null;
+        activateTvSection(key, false);
+      }, 140);
+    };
+    window.__onTvSidebarRight = (id) => {
+      if (tvSidebarHoverTimer) {
+        clearTimeout(tvSidebarHoverTimer);
+        tvSidebarHoverTimer = null;
+      }
+      const key = tvSectionIdToKey[id];
+      if (!key) return false;
+      if (key !== currentTvSection) {
+        activateTvSection(key, true);
+        return true;
+      }
+      return false;
+    };
+    if (tvBtns.home) tvBtns.home.addEventListener('click', () => activateTvSection('home', true));
+    if (tvBtns.series) tvBtns.series.addEventListener('click', () => activateTvSection('series', true));
     if (tvBtns.collections) tvBtns.collections.addEventListener('click', () => {
+      currentTvSection = 'collections';
       setTvNavActive('collections');
       if (els.collectionsBtn) els.collectionsBtn.click();
     });
@@ -7585,22 +7647,9 @@
       setTvNavActive('tonight');
       if (els.surpriseMeBtn) els.surpriseMeBtn.click();
     });
-    if (tvBtns.search) tvBtns.search.addEventListener('click', () => {
-      setTvNavActive('search');
-      switchTab('search');
-      if (window.TvNav) window.TvNav.focusFirst(els.viewSearch);
-    });
-    if (tvBtns.mylist) tvBtns.mylist.addEventListener('click', () => {
-      setTvNavActive('mylist');
-      switchTab('find');
-      selectScope('watchlist');
-      if (window.TvNav) window.TvNav.focusFirst(els.viewFind);
-    });
-    if (tvBtns.history) tvBtns.history.addEventListener('click', () => {
-      setTvNavActive('history');
-      switchTab('history');
-      if (window.TvNav) window.TvNav.focusFirst(els.viewHistory);
-    });
+    if (tvBtns.search) tvBtns.search.addEventListener('click', () => activateTvSection('search', true));
+    if (tvBtns.mylist) tvBtns.mylist.addEventListener('click', () => activateTvSection('mylist', true));
+    if (tvBtns.history) tvBtns.history.addEventListener('click', () => activateTvSection('history', true));
     if (tvBtns.ratings) tvBtns.ratings.addEventListener('click', () => {
       setTvNavActive('ratings');
       openRatingsBrowser();

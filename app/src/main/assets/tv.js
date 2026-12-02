@@ -89,6 +89,9 @@
     if (el.__tvItem && window.__onTvFocusItem) {
       try { window.__onTvFocusItem(el.__tvItem); } catch (_) {}
     }
+    if (el.closest('.tv-sidebar') && window.__onTvSidebarFocus) {
+      try { window.__onTvSidebarFocus(el.id); } catch (_) {}
+    }
     return true;
   }
 
@@ -126,8 +129,13 @@
       return;
     }
 
-    // Right from sidebar jumps cleanly back to the last content element (or first visible content element)
+    // Right from sidebar switches into the highlighted section (if changed) or returns to last content element
     if (dir === 'right' && currentEl.closest('.tv-sidebar')) {
+      if (window.__onTvSidebarRight) {
+        try {
+          if (window.__onTvSidebarRight(currentEl.id)) return;
+        } catch (_) {}
+      }
       if (lastContentEl && isVisible(lastContentEl) && candidates.includes(lastContentEl)) {
         setFocus(lastContentEl, true);
         return;
@@ -222,6 +230,7 @@
 
   window.TvNav = {
     focusElement: (el) => isTvActive() && setFocus(el, true),
+    clearLastContent: () => { lastContentEl = null; },
     focusFirst: (container) => {
       if (!isTvActive()) return;
       setTimeout(() => focusFirstIn(container), 80);
