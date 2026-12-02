@@ -1491,6 +1491,7 @@
       });
       els.sheetList.appendChild(btn);
     }
+    if (window.TvNav) window.TvNav.rememberFocus();
     els.sheetBackdrop.hidden = false;
     if (window.TvNav) window.TvNav.focusFirst(els.sheetBackdrop);
   }
@@ -1500,6 +1501,7 @@
     const cancelCb = activeSheetCancel;
     activeSheetCancel = null;
     if (cancelCb) cancelCb();
+    if (window.TvNav) window.TvNav.restoreFocus();
   }
 
   els.sheetCloseBtn.addEventListener('click', closeSheet);
@@ -1837,15 +1839,22 @@
     }
     if (els.settingsDialog.open) {
       els.settingsDialog.close();
+      if (window.TvNav) window.TvNav.restoreFocus();
       return true;
     }
     if (activeTab === 'movie') {
-      switchTab((prevTab === 'search' || prevTab === 'downloads' || prevTab === 'history' || prevTab === 'remote') ? prevTab : 'find');
+      const targetTab = (prevTab === 'search' || prevTab === 'downloads' || prevTab === 'history' || prevTab === 'remote') ? prevTab : 'find';
+      switchTab(targetTab);
+      if (window.TvNav) window.TvNav.restoreFocus(targetTab === 'search' ? els.viewSearch : els.viewFind);
       return true;
     }
     if (activeTab === 'search' || activeTab === 'history' || activeTab === 'remote' || activeTab === 'downloads') {
       switchTab('find');
       return true;
+    }
+    // On TV Home, first Back jumps to the left sidebar (like Netflix/YouTube TV); second Back exits
+    if (document.body && document.body.classList.contains('is-tv') && window.TvNav && !window.TvNav.isInSidebar()) {
+      if (window.TvNav.focusSidebar()) return true;
     }
     return false;
   };
@@ -3259,6 +3268,7 @@
     els.detailStatus.textContent = item.url
       ? t('loadingStreams')
       : t('findingStreams', { title: currentMovie.title });
+    if (window.TvNav) window.TvNav.rememberFocus();
     switchTab('movie');
     window.scrollTo(0, 0);
 

@@ -628,15 +628,15 @@
         <input id="autoNextCheck" type="checkbox">
         <span data-i18n="settingsAutoNext">Auto-play next episode (series)</span>
       </label>
-      <label class="nf-switch-row">
+      <label class="nf-switch-row phone-only-setting">
         <input id="autoCleanDlCheck" type="checkbox">
         <span data-i18n="settingsAutoCleanDl">Auto-delete watched offline downloads</span>
       </label>
-      <label class="nf-switch-row">
+      <label class="nf-switch-row phone-only-setting">
         <input id="smartOfflineCheck" type="checkbox">
         <span data-i18n="settingsSmartOffline">Play the downloaded copy when there is one</span>
       </label>
-      <label class="nf-switch-row">
+      <label class="nf-switch-row phone-only-setting">
         <input id="wifiOnlyDlCheck" type="checkbox">
         <span data-i18n="settingsWifiOnlyDl">Download only on Wi-Fi</span>
       </label>
@@ -668,35 +668,37 @@
         <p class="hint" data-i18n="tvSyncHintTv">Open Movie Finder on your phone -> Settings -> Sync library to Google TV.</p>
       </div>
 
-      <h3 data-i18n="settingsMdSyncSection">Markdown ratings sync</h3>
-      <label class="nf-switch-row">
-        <input id="mdSyncEnabledCheck" type="checkbox">
-        <span data-i18n="settingsMdSyncEnable">Auto-sync ratings to a Markdown (.md) file</span>
-      </label>
-      <div id="mdSyncControls" class="md-sync-box" hidden>
-        <p id="mdSyncStatusText" class="hint md-sync-status"></p>
-        <div class="inline-row">
-          <button id="mdSyncPickBtn" type="button" class="nf-btn nf-btn--sm nf-btn--dark" style="flex:1" data-i18n="mdSyncChooseFile">Choose .md file</button>
-          <button id="mdSyncImportBtn" type="button" class="nf-btn nf-btn--sm nf-btn--dark" hidden data-i18n="mdSyncImportNow">Import</button>
-          <button id="mdSyncUnlinkBtn" type="button" class="nf-btn nf-btn--sm nf-btn--outline" hidden data-i18n="disconnect">Disconnect</button>
+      <div class="phone-only-setting">
+        <h3 data-i18n="settingsMdSyncSection">Markdown ratings sync</h3>
+        <label class="nf-switch-row">
+          <input id="mdSyncEnabledCheck" type="checkbox">
+          <span data-i18n="settingsMdSyncEnable">Auto-sync ratings to a Markdown (.md) file</span>
+        </label>
+        <div id="mdSyncControls" class="md-sync-box" hidden>
+          <p id="mdSyncStatusText" class="hint md-sync-status"></p>
+          <div class="inline-row">
+            <button id="mdSyncPickBtn" type="button" class="nf-btn nf-btn--sm nf-btn--dark" style="flex:1" data-i18n="mdSyncChooseFile">Choose .md file</button>
+            <button id="mdSyncImportBtn" type="button" class="nf-btn nf-btn--sm nf-btn--dark" hidden data-i18n="mdSyncImportNow">Import</button>
+            <button id="mdSyncUnlinkBtn" type="button" class="nf-btn nf-btn--sm nf-btn--outline" hidden data-i18n="disconnect">Disconnect</button>
+          </div>
+          <p class="hint" data-i18n="settingsMdSyncHint">Pick your .md file from Google Drive or device storage. Ratings made in the app will update the file automatically.</p>
         </div>
-        <p class="hint" data-i18n="settingsMdSyncHint">Pick your .md file from Google Drive or device storage. Ratings made in the app will update the file automatically.</p>
-      </div>
 
-      <h3 data-i18n="settingsCastSection">Chromecast streaming</h3>
-      <label class="nf-switch-row">
-        <input id="useProxyCheck" type="checkbox">
-        <span data-i18n="settingsUseProxy">Route streams through local phone proxy</span>
-      </label>
-      <label class="nf-switch-row">
-        <input id="autoPauseCallCheck" type="checkbox">
-        <span data-i18n="settingsAutoPauseCall">Pause the TV when a call comes in</span>
-      </label>
+        <h3 data-i18n="settingsCastSection">Chromecast streaming</h3>
+        <label class="nf-switch-row">
+          <input id="useProxyCheck" type="checkbox">
+          <span data-i18n="settingsUseProxy">Route streams through local phone proxy</span>
+        </label>
+        <label class="nf-switch-row">
+          <input id="autoPauseCallCheck" type="checkbox">
+          <span data-i18n="settingsAutoPauseCall">Pause the TV when a call comes in</span>
+        </label>
 
-      <h3 data-i18n="settingsCustomSite">Open custom site</h3>
-      <div class="inline-row">
-        <input id="customSiteInput" type="url" placeholder="https://..." spellcheck="false">
-        <button id="openCustomSiteBtn" type="button" class="nf-btn nf-btn--sm nf-btn--dark" data-i18n="openBtn">Open</button>
+        <h3 data-i18n="settingsCustomSite">Open custom site</h3>
+        <div class="inline-row">
+          <input id="customSiteInput" type="url" placeholder="https://..." spellcheck="false">
+          <button id="openCustomSiteBtn" type="button" class="nf-btn nf-btn--sm nf-btn--dark" data-i18n="openBtn">Open</button>
+        </div>
       </div>
 
       <p id="appVersion" class="version-label"></p>

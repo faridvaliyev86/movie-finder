@@ -2025,23 +2025,20 @@ public final class PhonePlayerActivity extends AppCompatActivity {
             (subtitleBgMode == 1 ? "✓ " : "") + tr("Background: Semi-dark", "Фон: Полупрозрачный"),
             (subtitleBgMode == 2 ? "✓ " : "") + tr("Background: Solid black", "Фон: Чёрный")
         };
-        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle(tr("Subtitle Style", "Стиль субтитров"))
-            .setItems(opts, (d, which) -> {
-                if (which == 0) subtitleColorMode = 0;
-                else if (which == 1) subtitleColorMode = 1;
-                else if (which == 2) subtitleBgMode = 0;
-                else if (which == 3) subtitleBgMode = 1;
-                else if (which == 4) subtitleBgMode = 2;
-                applySubtitleAppearance();
-                getSharedPreferences(PREFS_PROGRESS, MODE_PRIVATE)
-                    .edit()
-                    .putInt(PREF_SUB_COLOR, subtitleColorMode)
-                    .putInt(PREF_SUB_BG, subtitleBgMode)
-                    .apply();
-                showHud(tr("Subtitle style updated", "Стиль субтитров обновлён"));
-            })
-            .show();
+        showPickerMenu(tr("Subtitle Style", "Стиль субтитров"), opts, subtitleColorMode, which -> {
+            if (which == 0) subtitleColorMode = 0;
+            else if (which == 1) subtitleColorMode = 1;
+            else if (which == 2) subtitleBgMode = 0;
+            else if (which == 3) subtitleBgMode = 1;
+            else if (which == 4) subtitleBgMode = 2;
+            applySubtitleAppearance();
+            getSharedPreferences(PREFS_PROGRESS, MODE_PRIVATE)
+                .edit()
+                .putInt(PREF_SUB_COLOR, subtitleColorMode)
+                .putInt(PREF_SUB_BG, subtitleBgMode)
+                .apply();
+            showHud(tr("Subtitle style updated", "Стиль субтитров обновлён"));
+        });
     }
 
     private void showSubtitleSyncDialog() {
@@ -2053,18 +2050,15 @@ public final class PhonePlayerActivity extends AppCompatActivity {
             tr("+2.0s (later)", "+2.0с (позже)")
         };
         int[] deltas = {-2000, -500, 0, 500, 2000};
-        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle(tr("Subtitle Sync · ", "Синхронизация · ") + formatOffset(subtitleOffsetMs))
-            .setItems(opts, (d, which) -> {
-                if (which == 2) subtitleOffsetMs = 0;
-                else subtitleOffsetMs += deltas[which];
-                if (!mediaKey.isEmpty()) {
-                    getSharedPreferences(PREFS_PROGRESS, MODE_PRIVATE)
-                        .edit().putInt("sub_off_" + mediaKey, subtitleOffsetMs).apply();
-                }
-                showHud(tr("Sub sync: ", "Субтитры: ") + formatOffset(subtitleOffsetMs));
-            })
-            .show();
+        showPickerMenu(tr("Subtitle Sync · ", "Синхронизация · ") + formatOffset(subtitleOffsetMs), opts, 2, which -> {
+            if (which == 2) subtitleOffsetMs = 0;
+            else subtitleOffsetMs += deltas[which];
+            if (!mediaKey.isEmpty()) {
+                getSharedPreferences(PREFS_PROGRESS, MODE_PRIVATE)
+                    .edit().putInt("sub_off_" + mediaKey, subtitleOffsetMs).apply();
+            }
+            showHud(tr("Sub sync: ", "Субтитры: ") + formatOffset(subtitleOffsetMs));
+        });
     }
 
     private void showSubtitleSizeDialog() {
@@ -2078,17 +2072,13 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         for (int i = 0; i < SUB_SIZES.length; i++) {
             if (SUB_SIZES[i] == subtitleSizeSp) checked = i;
         }
-        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle(tr("Subtitle Text Size", "Размер субтитров"))
-            .setSingleChoiceItems(sizeLabels, checked, (d, which) -> {
-                d.dismiss();
-                subtitleSizeSp = SUB_SIZES[which];
-                applySubtitleAppearance();
-                getSharedPreferences(PREFS_PROGRESS, MODE_PRIVATE)
-                    .edit().putInt(PREF_SUB_SIZE_SP, subtitleSizeSp).apply();
-                showHud(sizeLabels[which]);
-            })
-            .show();
+        showPickerMenu(tr("Subtitle Text Size", "Размер субтитров"), sizeLabels, checked, which -> {
+            subtitleSizeSp = SUB_SIZES[which];
+            applySubtitleAppearance();
+            getSharedPreferences(PREFS_PROGRESS, MODE_PRIVATE)
+                .edit().putInt(PREF_SUB_SIZE_SP, subtitleSizeSp).apply();
+            showHud(sizeLabels[which]);
+        });
     }
 
     private void searchOnlineSubtitles() {
@@ -2132,24 +2122,21 @@ public final class PhonePlayerActivity extends AppCompatActivity {
                     }
                     String[] labels = new String[found.size()];
                     for (int i = 0; i < found.size(); i++) labels[i] = found.get(i).label;
-                    new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-                        .setTitle("OpenSubtitles")
-                        .setItems(labels, (d, which) -> {
-                            SubTrack picked = found.get(which);
-                            subtitles.add(picked);
-                            currentSubtitleIndex = subtitles.size() - 1;
-                            try {
-                                JSONObject o = new JSONObject();
-                                o.put("label", picked.label);
-                                o.put("url", picked.url);
-                                o.put("lang", picked.lang);
-                                lastAddedSubJson = o.toString();
-                            } catch (Exception ignored) {}
-                            loadSubtitleTrack(currentSubtitleIndex);
-                            if (subBtn != null) subBtn.setText(getSubtitleButtonLabel());
-                            updateQuickSubSyncVisibility();
-                        })
-                        .show();
+                    showPickerMenu("OpenSubtitles", labels, 0, which -> {
+                        SubTrack picked = found.get(which);
+                        subtitles.add(picked);
+                        currentSubtitleIndex = subtitles.size() - 1;
+                        try {
+                            JSONObject o = new JSONObject();
+                            o.put("label", picked.label);
+                            o.put("url", picked.url);
+                            o.put("lang", picked.lang);
+                            lastAddedSubJson = o.toString();
+                        } catch (Exception ignored) {}
+                        loadSubtitleTrack(currentSubtitleIndex);
+                        if (subBtn != null) subBtn.setText(getSubtitleButtonLabel());
+                        updateQuickSubSyncVisibility();
+                    });
                 });
             } catch (Exception e) {
                 handler.post(() -> Toast.makeText(this, "OpenSubtitles: " + e.getMessage(), Toast.LENGTH_SHORT).show());

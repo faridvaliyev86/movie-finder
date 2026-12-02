@@ -25,6 +25,8 @@ body.is-tv .mini-player,
 body.is-tv #connectedBanner,
 body.is-tv #homeNavPills,
 body.is-tv #detailCastBtn,
+body.is-tv #detailDownloadBtn,
+body.is-tv #detailBackBtn,
 body.is-tv #downloadMovieBtn,
 body.is-tv #detailShareBtn,
 body.is-tv #detailOpenOnTvBtn,
@@ -88,34 +90,40 @@ body.is-tv .tv-sidebar {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 6px;
+  gap: 3px;
   position: fixed;
   top: 0;
   left: 0;
   bottom: 0;
   width: var(--tv-sidebar-w);
-  padding: 16px 8px;
+  padding: 10px 6px;
+  overflow-y: auto;
+  scrollbar-width: none;
   background: linear-gradient(90deg, rgba(6, 6, 8, 0.98) 0%, rgba(10, 10, 14, 0.92) 100%);
   border-right: 1px solid rgba(255, 255, 255, 0.05);
   z-index: 40;
 }
 
+body.is-tv .tv-sidebar::-webkit-scrollbar {
+  display: none;
+}
+
 body.is-tv .tv-brand {
-  margin-bottom: 10px;
+  margin-bottom: 6px;
   display: grid;
   place-items: center;
 }
 
 body.is-tv .tv-brand img {
-  width: 28px;
-  height: 28px;
+  width: 26px;
+  height: 26px;
   filter: drop-shadow(0 2px 10px rgba(229, 9, 20, 0.45));
 }
 
 body.is-tv .tv-nav-btn {
   width: 60px;
-  min-height: 46px;
-  padding: 6px 2px;
+  min-height: 41px;
+  padding: 5px 2px;
   border: 0;
   border-radius: 14px;
   background: transparent;
@@ -260,6 +268,33 @@ body.is-tv select.tv-focus {
   box-shadow: none !important;
 }
 
+/* Crisp pill highlight for Settings toggles & dropdowns on TV */
+body.is-tv .nf-switch-row {
+  padding: 8px 12px;
+  border-radius: 12px;
+  transition: background 0.16s ease, color 0.16s ease, transform 0.16s var(--tv-ease);
+}
+
+body.is-tv .nf-switch-row:has(input.tv-focus) {
+  background: #FFFFFF !important;
+  color: #08080A !important;
+  transform: scale(1.02);
+}
+
+body.is-tv .nf-switch-row:has(input.tv-focus) span {
+  color: #08080A !important;
+  font-weight: 700;
+}
+
+body.is-tv #settingsDialog select.tv-focus,
+body.is-tv #settingsDialog input[type="text"].tv-focus,
+body.is-tv #settingsDialog input[type="url"].tv-focus {
+  background: #FFFFFF !important;
+  color: #08080A !important;
+  border-color: #FFFFFF !important;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.55) !important;
+}
+
 body.is-tv .tv-voice-btn.tv-focus,
 body.is-tv .hide-watched-btn.tv-focus {
   background: #FFFFFF !important;
@@ -299,18 +334,22 @@ body.is-tv .refine-chip.is-active {
 }
 
 /* --------------------------------------------------------------------------
-   CINEMATIC 16:9 WIDESCREEN HERO BILLBOARD
+   PINNED LIVE-PREVIEW 16:9 WIDESCREEN HERO STAGE (Netflix / Apple TV+ style)
+   Stays pinned at the top of Home so every poster you browse previews live!
    -------------------------------------------------------------------------- */
 body.is-tv .nf-hero {
+  position: sticky;
+  top: 0;
+  z-index: 20;
   aspect-ratio: auto !important;
-  height: 240px !important;
-  min-height: 240px !important;
-  max-height: 240px !important;
-  border-radius: 16px;
-  margin-bottom: 22px;
+  height: 200px !important;
+  min-height: 200px !important;
+  max-height: 200px !important;
+  border-radius: 14px;
+  margin-bottom: 18px;
   display: flex;
   align-items: flex-end;
-  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.65);
+  box-shadow: 0 18px 42px rgba(7, 7, 9, 0.96);
 }
 
 body.is-tv .nf-hero-img {

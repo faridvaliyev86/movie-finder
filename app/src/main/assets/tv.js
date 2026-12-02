@@ -20,6 +20,7 @@
 
   let currentEl = null;
   let lastContentEl = null;
+  const focusStack = [];
 
   function isTvActive() {
     return document.body && document.body.classList.contains('is-tv');
@@ -224,6 +225,35 @@
     focusFirst: (container) => {
       if (!isTvActive()) return;
       setTimeout(() => focusFirstIn(container), 80);
+    },
+    rememberFocus: () => {
+      if (!isTvActive() || !currentEl) return;
+      focusStack.push(currentEl);
+      if (focusStack.length > 8) focusStack.shift();
+    },
+    restoreFocus: (fallbackContainer) => {
+      if (!isTvActive()) return;
+      setTimeout(() => {
+        while (focusStack.length > 0) {
+          const prev = focusStack.pop();
+          if (prev && isVisible(prev)) {
+            setFocus(prev, true);
+            return;
+          }
+        }
+        focusFirstIn(fallbackContainer || null);
+      }, 60);
+    },
+    isInSidebar: () => Boolean(currentEl && currentEl.closest('.tv-sidebar')),
+    focusSidebar: () => {
+      if (!isTvActive()) return false;
+      const activeNav = document.querySelector('.tv-sidebar .tv-nav-btn[aria-selected="true"]')
+        || document.querySelector('.tv-sidebar .tv-nav-btn');
+      if (activeNav && isVisible(activeNav)) {
+        setFocus(activeNav, false);
+        return true;
+      }
+      return false;
     },
     refresh: () => {
       if (!isTvActive()) return;
