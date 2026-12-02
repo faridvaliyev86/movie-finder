@@ -285,12 +285,13 @@
 
 .nf-poster {
   position: relative;
-  border-radius: var(--r-xs);
+  border-radius: var(--r-sm);
   overflow: hidden;
   background: var(--nf-surface);
   aspect-ratio: 2 / 3;
   cursor: pointer;
-  transition: transform var(--t-fast) var(--ease-out);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+  transition: transform var(--t-fast) var(--ease-out), box-shadow var(--t-fast) var(--ease-out);
 }
 
 .nf-poster:active {

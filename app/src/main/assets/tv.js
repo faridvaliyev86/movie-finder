@@ -149,11 +149,11 @@
 
     for (const el of candidates) {
       if (el === currentEl) continue;
-      // Stay inside sidebar when moving Up/Down in sidebar; never jump into sidebar on Up/Down from content
+      // Stay inside sidebar when moving Up/Down in sidebar; never jump into sidebar via generic spatial scoring
+      // (pressing Left at the left edge of content uses the active-section fallback below).
       const elInSidebar = Boolean(el.closest('.tv-sidebar'));
       if (inSidebar && (dir === 'up' || dir === 'down') && !elInSidebar) continue;
-      if (!inSidebar && (dir === 'up' || dir === 'down') && elInSidebar) continue;
-      if (!inSidebar && dir === 'right' && elInSidebar) continue;
+      if (!inSidebar && elInSidebar) continue;
 
       const r = el.getBoundingClientRect();
       const cx = r.left + r.width / 2;

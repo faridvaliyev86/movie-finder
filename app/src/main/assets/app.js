@@ -909,42 +909,53 @@
   }
 
   function openSurpriseMe() {
-    const unwatchedList = loadWatchlist().filter(x => !isItemWatched(x));
-    const opts = [
-      { value: 'mood:quick', label: t('moodQuick') },
-      { value: 'mood:thriller', label: t('moodThriller') },
-      { value: 'mood:mini', label: t('moodMini') }
-    ];
-    if (unwatchedList.length > 0) {
-      opts.push({ value: 'watchlist', label: t('surpriseMyList', { n: unwatchedList.length }) });
+    const ni = loadNotInterested();
+    const wantSeries = queryState.scope === 'series';
+    const wantMovies = queryState.scope === 'movies';
+    const seen = new Set();
+    const rawPool = [];
+    const pushAll = (arr) => {
+      if (!Array.isArray(arr)) return;
+      for (const it of arr) {
+        if (!it || !it.title) continue;
+        const k = it.imdbId || getTitleKey(it);
+        if (!k || seen.has(k)) continue;
+        seen.add(k);
+        rawPool.push(it);
+      }
+    };
+    pushAll(displayedItems);
+    pushAll(forYouItems);
+    pushAll(cachedDefaultPopular);
+    pushAll(loadWatchlist());
+    if (typeof genreRailCache !== 'undefined') {
+      for (const arr of genreRailCache.values()) pushAll(arr);
     }
-    if (displayedItems.length > 0) {
-      opts.push({ value: 'grid', label: t('surpriseCurrent', { n: displayedItems.length }) });
+    for (const colKey of Object.keys(imdb.CURATED_COLLECTIONS || {})) {
+      if (colKey === 'bottom') continue;
+      pushAll(imdb.CURATED_COLLECTIONS[colKey]);
     }
-    opts.push({ value: 'oscar', label: t('surpriseOscar') });
-    opts.push({ value: 'world', label: t('surpriseWorld') });
-    opts.push({ value: 'miniseries', label: t('surpriseMini') });
-
-    openSheet(t('sheetSurprise'), opts, '', (val) => {
-      if (val.startsWith('mood:')) {
-        pickTonight(val.slice(5));
-        return;
-      }
-      let pool = [];
-      if (val === 'watchlist') pool = unwatchedList;
-      else if (val === 'grid') pool = displayedItems.filter(x => !isItemWatched(x));
-      else if (imdb.CURATED_COLLECTIONS[val]) pool = imdb.CURATED_COLLECTIONS[val].filter(x => !isItemWatched(x));
-      if (pool.length === 0) {
-        pool = (val === 'grid' ? displayedItems : (imdb.CURATED_COLLECTIONS[val] || unwatchedList));
-      }
-      if (!pool.length) {
-        showToast(t('toastNoTitles'));
-        return;
-      }
-      const picked = pool[Math.floor(Math.random() * pool.length)];
-      showToast(t('toastPicked', { title: picked.title }));
-      openMovieDetails(picked);
-    });
+    const matchesScope = (x) => wantSeries ? isSeriesItem(x) : (wantMovies ? !isSeriesItem(x) : true);
+    let pool = rawPool.filter(x =>
+      matchesScope(x)
+      && (Number(x.rating) || 0) >= 7.0
+      && !isItemWatched(x)
+      && !ni[getTitleKey(x)]
+    );
+    if (!pool.length) {
+      pool = rawPool.filter(x => matchesScope(x) && (Number(x.rating) || 0) >= 7.0);
+    }
+    if (!pool.length) {
+      pool = rawPool.filter(x => (Number(x.rating) || 0) >= 7.0);
+    }
+    if (!pool.length) {
+      showToast(t('toastNoTitles'));
+      return;
+    }
+    const picked = pool[Math.floor(Math.random() * pool.length)];
+    const rText = picked.ratingText ? (' (★ ' + picked.ratingText + ')') : '';
+    showToast(t('toastPicked', { title: picked.title + rText }));
+    openMovieDetails(picked);
   }
 
   function buildLibraryBackupJson() {
@@ -5097,15 +5108,77 @@
     }
   }
 
+  const MOVIE_GENRE_RAILS = ['Action', 'Sci-Fi', 'Thriller', 'Drama', 'Comedy', 'Crime', 'Horror', 'Animation'];
+  const SERIES_GENRE_RAILS = ['Drama', 'Crime', 'Sci-Fi', 'Thriller', 'Comedy', 'Action', 'Mystery', 'Animation'];
+  const genreRailCache = new Map();
+  let genreRailsSeq = 0;
+
+  function buildRailSection(titleText, items, onSeeAll) {
+    const section = document.createElement('section');
+    section.className = 'nf-section';
+
+    const head = document.createElement('div');
+    head.className = 'nf-section-head';
+    const h2 = document.createElement('h2');
+    h2.textContent = titleText;
+    head.appendChild(h2);
+
+    if (typeof onSeeAll === 'function') {
+      const seeAll = document.createElement('button');
+      seeAll.type = 'button';
+      seeAll.className = 'nf-see-all';
+      seeAll.textContent = t('seeAll');
+      seeAll.addEventListener('click', () => {
+        onSeeAll();
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      });
+      head.appendChild(seeAll);
+    }
+    section.appendChild(head);
+
+    const rail = document.createElement('div');
+    rail.className = 'nf-rail';
+    for (const item of items.slice(0, 14)) {
+      rail.appendChild(createPosterTile(item, 'rail-poster'));
+    }
+    section.appendChild(rail);
+    return section;
+  }
+
+  async function fetchGenreRailItems(mediaType, genre) {
+    const cacheKey = mediaType + ':' + genre;
+    if (genreRailCache.has(cacheKey)) return genreRailCache.get(cacheKey);
+    const urls = imdb.buildCinemetaUrls({ type: mediaType, genre: genre, sort: 'popular', page: 1 }).slice(0, 1);
+    const res = await fetchJsonSafe(urls[0]);
+    const list = [];
+    const seen = new Set();
+    if (res && Array.isArray(res.metas)) {
+      for (const m of res.metas) {
+        const it = imdb.normalizeCinemetaItem(m, mediaType);
+        if (!it || !it.title || it.type !== mediaType) continue;
+        const k = it.imdbId || it.title;
+        if (seen.has(k)) continue;
+        seen.add(k);
+        list.push(it);
+        if (list.length >= 24) break;
+      }
+    }
+    if (list.length > 0) genreRailCache.set(cacheKey, list);
+    return list;
+  }
+
   function renderHomeRails() {
     if (!els.homeRailsContainer) return;
     const onMovies = isDefaultHomeView();
     const onSeries = isDefaultSeriesView();
     if (!onMovies && !onSeries) {
+      genreRailsSeq++;
       els.homeRailsContainer.hidden = true;
       return;
     }
-    const rails = onSeries
+    const seq = ++genreRailsSeq;
+    const mediaType = onSeries ? 'series' : 'movie';
+    const curatedRails = onSeries
       ? [{ key: 'miniseries', titleKey: 'col_miniseries' }]
       : [
           { key: 'oscar', titleKey: 'col_oscar' },
@@ -5114,44 +5187,57 @@
     els.homeRailsContainer.textContent = '';
     if (onMovies) {
       const dirItems = getVisibleDirectorPicks().filter(x => !isSeriesItem(x));
-      if (dirItems.length >= 3) rails.unshift({ key: '__directors', titleKey: 'directorsRail', items: dirItems });
+      if (dirItems.length >= 3) curatedRails.unshift({ key: '__directors', titleKey: 'directorsRail', items: dirItems });
     }
-    for (const r of rails) {
+    for (const r of curatedRails) {
       const raw = (r.items || (imdb.CURATED_COLLECTIONS && imdb.CURATED_COLLECTIONS[r.key]) || [])
         .filter(x => onSeries ? isSeriesItem(x) : !isSeriesItem(x));
       const items = settings.hideWatched ? raw.filter(x => !isItemWatched(x)) : raw;
       if (!items.length) continue;
-      const section = document.createElement('section');
-      section.className = 'nf-section';
+      els.homeRailsContainer.appendChild(
+        buildRailSection(t(r.titleKey), items, r.items ? null : () => selectCollection(r.key))
+      );
+    }
 
-      const head = document.createElement('div');
-      head.className = 'nf-section-head';
-      const h2 = document.createElement('h2');
-      h2.textContent = t(r.titleKey);
-      head.appendChild(h2);
+    const genreList = onSeries ? SERIES_GENRE_RAILS : MOVIE_GENRE_RAILS;
+    const genreSlots = new Map();
+    for (const g of genreList) {
+      const slot = document.createElement('div');
+      slot.className = 'nf-genre-slot';
+      els.homeRailsContainer.appendChild(slot);
+      genreSlots.set(g, slot);
 
-      if (!r.items) {
-        const seeAll = document.createElement('button');
-        seeAll.type = 'button';
-        seeAll.className = 'nf-see-all';
-        seeAll.textContent = t('seeAll');
-        seeAll.addEventListener('click', () => {
-          selectCollection(r.key);
-          window.scrollTo({ top: 0, behavior: 'smooth' });
-        });
-        head.appendChild(seeAll);
+      const cached = genreRailCache.get(mediaType + ':' + g);
+      if (cached && cached.length) {
+        const items = settings.hideWatched ? cached.filter(x => !isItemWatched(x)) : cached;
+        if (items.length) {
+          const gTitle = i18n ? i18n.translateGenre(g, g) : g;
+          slot.appendChild(buildRailSection(gTitle, items, () => {
+            queryState.genre = g;
+            runImdbQuery(false);
+          }));
+        }
       }
-      section.appendChild(head);
-
-      const rail = document.createElement('div');
-      rail.className = 'nf-rail';
-      for (const item of items.slice(0, 12)) {
-        rail.appendChild(createPosterTile(item, 'rail-poster'));
-      }
-      section.appendChild(rail);
-      els.homeRailsContainer.appendChild(section);
     }
     els.homeRailsContainer.hidden = false;
+
+    const missing = genreList.filter(g => !genreRailCache.has(mediaType + ':' + g));
+    if (missing.length > 0) {
+      Promise.all(missing.map(async (g) => {
+        const raw = await fetchGenreRailItems(mediaType, g);
+        if (seq !== genreRailsSeq) return;
+        const slot = genreSlots.get(g);
+        if (!slot || !slot.isConnected) return;
+        const items = settings.hideWatched ? raw.filter(x => !isItemWatched(x)) : raw;
+        if (!items.length) return;
+        slot.textContent = '';
+        const gTitle = i18n ? i18n.translateGenre(g, g) : g;
+        slot.appendChild(buildRailSection(gTitle, items, () => {
+          queryState.genre = g;
+          runImdbQuery(false);
+        }));
+      }));
+    }
   }
 
   function buildHeading() {

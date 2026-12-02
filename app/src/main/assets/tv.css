@@ -5,11 +5,13 @@
    ========================================================================== */
 
 body.is-tv {
-  --tv-sidebar-w: 76px;
+  --tv-sidebar-w: 84px;
   --tv-ease: cubic-bezier(0.22, 1, 0.36, 1);
   font-size: 14px;
   overscroll-behavior: none;
-  background: #070709;
+  background:
+    radial-gradient(ellipse 75% 42% at 55% 0%, rgba(229, 9, 20, 0.08) 0%, transparent 70%),
+    #0A0A0D;
   -webkit-font-smoothing: antialiased;
 }
 
@@ -121,9 +123,9 @@ body.is-tv .tv-brand img {
 }
 
 body.is-tv .tv-nav-btn {
-  width: 60px;
+  width: 68px;
   min-height: 41px;
-  padding: 5px 2px;
+  padding: 5px 3px;
   border: 0;
   border-radius: 14px;
   background: transparent;
@@ -133,9 +135,10 @@ body.is-tv .tv-nav-btn {
   align-items: center;
   justify-content: center;
   gap: 3px;
-  font-size: 9.5px;
+  font-size: 9.2px;
   font-weight: 600;
-  letter-spacing: 0.01em;
+  letter-spacing: 0.005em;
+  white-space: nowrap;
   cursor: pointer;
   position: relative;
   transition: transform 0.2s var(--tv-ease), background 0.18s ease, color 0.18s ease, box-shadow 0.2s var(--tv-ease);
@@ -334,44 +337,45 @@ body.is-tv .refine-chip.is-active {
 }
 
 /* --------------------------------------------------------------------------
-   16:9 WIDESCREEN HERO STAGE (scrolls naturally with page)
+   16:9 WIDESCREEN NETFLIX TV HERO STAGE (scrolls naturally with page)
    -------------------------------------------------------------------------- */
 body.is-tv .nf-hero {
   position: relative;
   aspect-ratio: auto !important;
-  height: 200px !important;
-  min-height: 200px !important;
-  max-height: 200px !important;
-  border-radius: 14px;
-  margin-bottom: 18px;
+  height: 224px !important;
+  min-height: 224px !important;
+  max-height: 224px !important;
+  border-radius: 16px;
+  margin-bottom: 24px;
   display: flex;
   align-items: flex-end;
-  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.55);
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  box-shadow: 0 20px 48px rgba(0, 0, 0, 0.65);
 }
 
 body.is-tv .nf-hero-img {
   object-fit: cover;
-  object-position: center 22%;
+  object-position: center 20%;
 }
 
 body.is-tv .nf-hero-scrim {
   background:
-    linear-gradient(90deg, rgba(7, 7, 9, 0.94) 0%, rgba(7, 7, 9, 0.68) 42%, rgba(7, 7, 9, 0.08) 100%),
-    linear-gradient(180deg, rgba(7, 7, 9, 0.05) 0%, rgba(7, 7, 9, 0.88) 100%);
+    linear-gradient(90deg, rgba(10, 10, 13, 0.96) 0%, rgba(10, 10, 13, 0.72) 44%, rgba(10, 10, 13, 0.06) 100%),
+    linear-gradient(180deg, rgba(10, 10, 13, 0.04) 0%, rgba(10, 10, 13, 0.88) 100%);
 }
 
 body.is-tv .nf-hero-content {
   text-align: left;
-  padding: 20px 26px;
-  max-width: 520px;
+  padding: 22px 28px;
+  max-width: 540px;
   gap: 8px;
 }
 
 body.is-tv .nf-hero-title {
-  font-size: 28px;
-  font-weight: 800;
-  letter-spacing: -0.025em;
-  line-height: 1.08;
+  font-size: 30px;
+  font-weight: 900;
+  letter-spacing: -0.03em;
+  line-height: 1.05;
 }
 
 body.is-tv .nf-hero-meta {
@@ -400,10 +404,10 @@ body.is-tv .nf-hero .nf-btn--dark {
 }
 
 /* --------------------------------------------------------------------------
-   LUSH POSTER RAILS & 6-COLUMN GRIDS
+   LUSH NETFLIX TV POSTER SWIMLANES & 6-COLUMN GRIDS
    -------------------------------------------------------------------------- */
 body.is-tv .nf-section {
-  margin-bottom: 22px;
+  margin-bottom: 26px;
 }
 
 body.is-tv .nf-section-head {
@@ -412,21 +416,22 @@ body.is-tv .nf-section-head {
 }
 
 body.is-tv .nf-section-head h2 {
-  font-size: 15.5px;
-  font-weight: 700;
-  letter-spacing: -0.01em;
-  color: rgba(255, 255, 255, 0.94);
+  font-size: 17px;
+  font-weight: 800;
+  letter-spacing: -0.015em;
+  color: rgba(255, 255, 255, 0.96);
 }
 
 body.is-tv .nf-see-all {
-  padding: 4px 10px;
+  padding: 4px 12px;
   font-size: 11.5px;
-  color: rgba(255, 255, 255, 0.58);
+  font-weight: 700;
+  color: rgba(255, 255, 255, 0.64);
 }
 
 body.is-tv .nf-rail {
-  gap: 14px;
-  padding: 14px 18px 18px;
+  gap: 15px;
+  padding: 14px 18px 20px;
   scroll-padding-left: 18px;
   scroll-padding-right: 18px;
   overflow-x: auto;
@@ -434,9 +439,9 @@ body.is-tv .nf-rail {
 }
 
 body.is-tv .rail-poster {
-  flex: 0 0 124px !important;
-  width: 124px !important;
-  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.55);
+  flex: 0 0 130px !important;
+  width: 130px !important;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.62);
 }
 
 body.is-tv .cw-card {
