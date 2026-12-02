@@ -3047,6 +3047,8 @@
     if (tab === 'history') renderWatchHistory();
     if (tab === 'remote') syncRemoteMovieControls();
     if (tab === 'downloads') refreshDownloadsFromNative();
+    if (tab === 'movie' && window.TvNav) window.TvNav.focusFirst(els.viewMovie);
+    if (tab === 'find' && window.TvNav) window.TvNav.focusFirst(els.viewFind);
     updateMiniPlayerVisibility();
   }
 
@@ -4608,12 +4610,16 @@
       return;
     }
     featuredItem = pick;
-    // Netflix portrait hero billboard looks sharpest with portrait poster first
-    const heroImg = pick.posterUrl || pick.backdropUrl || '';
+    // TV uses 16:9 HD widescreen backdrop; Phone uses portrait poster
+    const tvModeNow = document.body && document.body.classList.contains('is-tv');
+    const tvBackdrop = pick.backdropUrl || (pick.imdbId ? ('https://images.metahub.space/background/medium/' + pick.imdbId + '/img') : '');
+    const heroImg = tvModeNow ? (tvBackdrop || pick.posterUrl || '') : (pick.posterUrl || pick.backdropUrl || '');
     els.featuredBackdrop.src = heroImg;
-    const fallbackImg = (pick.fallbackPoster && pick.fallbackPoster !== heroImg)
-      ? pick.fallbackPoster
-      : (pick.backdropUrl && pick.backdropUrl !== heroImg ? pick.backdropUrl : '');
+    const fallbackImg = tvModeNow
+      ? (pick.posterUrl && pick.posterUrl !== heroImg ? pick.posterUrl : '')
+      : ((pick.fallbackPoster && pick.fallbackPoster !== heroImg)
+        ? pick.fallbackPoster
+        : (pick.backdropUrl && pick.backdropUrl !== heroImg ? pick.backdropUrl : ''));
     els.featuredBackdrop.onerror = fallbackImg ? () => {
       els.featuredBackdrop.onerror = null;
       els.featuredBackdrop.src = fallbackImg;
@@ -7117,6 +7123,7 @@
     document.body.classList.add('is-tv');
     const tvBtns = {
       home: document.getElementById('tvNavHome'),
+      series: document.getElementById('tvNavSeries'),
       search: document.getElementById('tvNavSearch'),
       mylist: document.getElementById('tvNavMyList'),
       history: document.getElementById('tvNavHistory'),
@@ -7130,10 +7137,15 @@
     };
     if (tvBtns.home) tvBtns.home.addEventListener('click', () => {
       setTvNavActive('home');
-      if (queryState.scope === 'watchlist') {
-        queryState.scope = 'movies';
-        runImdbQuery(false);
-      }
+      queryState.scope = 'movies';
+      runImdbQuery(false);
+      switchTab('find');
+      if (window.TvNav) window.TvNav.focusFirst(els.viewFind);
+    });
+    if (tvBtns.series) tvBtns.series.addEventListener('click', () => {
+      setTvNavActive('series');
+      queryState.scope = 'series';
+      runImdbQuery(false);
       switchTab('find');
       if (window.TvNav) window.TvNav.focusFirst(els.viewFind);
     });

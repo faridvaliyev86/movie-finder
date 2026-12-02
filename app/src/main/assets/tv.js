@@ -8,11 +8,13 @@
     'a[href]:not([hidden])',
     'input:not([disabled]):not([type="hidden"]):not([hidden])',
     'select:not([disabled]):not([hidden])',
-    '.poster-card:not([hidden])',
-    '.rail-card:not([hidden])',
-    '.continue-card:not([hidden])',
+    '.nf-poster:not([hidden])',
+    '.cw-card:not([hidden])',
+    '.radar-card:not([hidden])',
+    '.hist-card:not([hidden])',
     '.ep-card:not([hidden])',
-    '.history-card:not([hidden])',
+    '.person-chip:not([hidden])',
+    '.nf-rate-cell:not([hidden])',
     '.nf-sheet-option:not([hidden])'
   ].join(',');
 
@@ -45,9 +47,10 @@
     const raw = Array.from(container.querySelectorAll(FOCUS_SELECTOR));
     return raw.filter(el => {
       if (!isVisible(el)) return false;
-      // Skip elements inside hidden views or hidden parents
       const hiddenParent = el.closest('[hidden], .view[hidden]');
       if (hiddenParent && container.contains(hiddenParent)) return false;
+      // Avoid focusing nested buttons inside a card if the card itself is the focus target (except explicit action buttons)
+      if (el.classList.contains('cw-more-btn')) return false;
       return true;
     });
   }
@@ -72,7 +75,7 @@
     } catch (_) {}
     if (shouldScroll !== false) {
       try {
-        el.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' });
+        el.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'center' });
       } catch (_) {
         el.scrollIntoView(false);
       }
@@ -83,9 +86,19 @@
   function focusFirstIn(containerEl) {
     if (!isTvActive()) return;
     const root = containerEl || getActiveContainer();
+    // Prefer primary hero/details CTA if visible in this container
+    const preferredIds = ['featuredPlayBtn', 'detailPlayBtn', 'playMovieBtn', 'searchInput'];
+    for (const id of preferredIds) {
+      const p = root.querySelector('#' + id);
+      if (p && isVisible(p)) {
+        setFocus(p, true);
+        return;
+      }
+    }
     const list = Array.from(root.querySelectorAll(FOCUS_SELECTOR)).filter(el => {
       if (!isVisible(el)) return false;
       if (root === document.body && el.closest('.tv-sidebar')) return false;
+      if (el.classList.contains('cw-more-btn')) return false;
       const hiddenParent = el.closest('[hidden]');
       return !(hiddenParent && root.contains(hiddenParent));
     });
@@ -100,15 +113,19 @@
     if (!candidates.length) return;
 
     if (!currentEl || !isVisible(currentEl) || !candidates.includes(currentEl)) {
-      const nonSidebar = candidates.find(c => !c.closest('.tv-sidebar'));
-      setFocus(nonSidebar || candidates[0], true);
+      focusFirstIn(null);
       return;
     }
 
-    // Special convenience: Right from sidebar jumps back to last content element
+    // Right from sidebar jumps cleanly back to the last content element (or first visible content element)
     if (dir === 'right' && currentEl.closest('.tv-sidebar')) {
       if (lastContentEl && isVisible(lastContentEl) && candidates.includes(lastContentEl)) {
         setFocus(lastContentEl, true);
+        return;
+      }
+      const nonSidebar = candidates.find(c => !c.closest('.tv-sidebar'));
+      if (nonSidebar) {
+        setFocus(nonSidebar, true);
         return;
       }
     }
@@ -116,12 +133,19 @@
     const r0 = currentEl.getBoundingClientRect();
     const cx0 = r0.left + r0.width / 2;
     const cy0 = r0.top + r0.height / 2;
+    const inSidebar = Boolean(currentEl.closest('.tv-sidebar'));
 
     let best = null;
     let bestScore = Infinity;
 
     for (const el of candidates) {
       if (el === currentEl) continue;
+      // Stay inside sidebar when moving Up/Down in sidebar; never jump into sidebar on Up/Down from content
+      const elInSidebar = Boolean(el.closest('.tv-sidebar'));
+      if (inSidebar && (dir === 'up' || dir === 'down') && !elInSidebar) continue;
+      if (!inSidebar && (dir === 'up' || dir === 'down') && elInSidebar) continue;
+      if (!inSidebar && dir === 'right' && elInSidebar) continue;
+
       const r = el.getBoundingClientRect();
       const cx = r.left + r.width / 2;
       const cy = r.top + r.height / 2;
@@ -132,10 +156,13 @@
       let cross = 0;
       if (dir === 'right') {
         if (dx <= 6) continue;
+        // Prefer same row when moving horizontally
+        if (Math.abs(dy) > Math.max(r0.height, r.height) * 0.9) continue;
         primary = dx;
         cross = Math.abs(dy);
       } else if (dir === 'left') {
         if (dx >= -6) continue;
+        if (!elInSidebar && Math.abs(dy) > Math.max(r0.height, r.height) * 0.9) continue;
         primary = -dx;
         cross = Math.abs(dy);
       } else if (dir === 'down') {
@@ -148,8 +175,7 @@
         cross = Math.abs(dx);
       }
 
-      // Strongly prefer aligned elements in the direction of travel
-      const score = primary + cross * 2.6;
+      const score = primary + cross * 2.2;
       if (score < bestScore) {
         bestScore = score;
         best = el;
@@ -158,8 +184,7 @@
 
     if (best) {
       setFocus(best, true);
-    } else if (dir === 'left' && !currentEl.closest('.tv-sidebar')) {
-      // Nothing left in content -> move focus into the TV sidebar
+    } else if (dir === 'left' && !inSidebar) {
       const activeNav = document.querySelector('.tv-sidebar .tv-nav-btn[aria-selected="true"]')
         || document.querySelector('.tv-sidebar .tv-nav-btn');
       if (activeNav && isVisible(activeNav)) setFocus(activeNav, false);
@@ -190,7 +215,7 @@
     focusElement: (el) => isTvActive() && setFocus(el, true),
     focusFirst: (container) => {
       if (!isTvActive()) return;
-      setTimeout(() => focusFirstIn(container), 60);
+      setTimeout(() => focusFirstIn(container), 80);
     },
     refresh: () => {
       if (!isTvActive()) return;
@@ -200,7 +225,6 @@
     }
   };
 
-  // Also support browser keyboard arrow testing when ?tv=1 is used
   document.addEventListener('keydown', (e) => {
     if (!isTvActive()) return;
     if (document.activeElement && (document.activeElement.tagName === 'INPUT' || document.activeElement.tagName === 'TEXTAREA')) {
