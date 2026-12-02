@@ -860,18 +860,19 @@ public final class MainActivity extends AppCompatActivity {
                     buf.write(chunk, 0, n);
                 }
                 String json = buf.toString(StandardCharsets.UTF_8.name());
+                if (json.startsWith("\uFEFF")) json = json.substring(1);
+                // Always consume once so a stale or malformed seed file never errors on every launch
+                //noinspection ResultOfMethodCallIgnored
+                seedFile.delete();
+                final String cleanJson = json.trim();
+                if (cleanJson.isEmpty()) return;
                 runOnUiThread(() -> {
                     if (view != null && !isDestroyed()) {
                         view.postDelayed(() -> {
                             if (!isDestroyed()) {
                                 view.evaluateJavascript(
-                                    "window.__onBackupImported && (window.__onBackupImported(" + JSONObject.quote(json) + "), 'OK')",
-                                    res -> {
-                                        if (res != null && res.contains("OK")) {
-                                            //noinspection ResultOfMethodCallIgnored
-                                            seedFile.delete();
-                                        }
-                                    }
+                                    "window.__onBackupImported && (window.__onBackupImported(" + JSONObject.quote(cleanJson) + "), 'OK')",
+                                    null
                                 );
                             }
                         }, 450L);

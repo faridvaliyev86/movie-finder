@@ -1131,7 +1131,9 @@
 
   window.__onBackupImported = (rawJson) => {
     try {
-      const data = JSON.parse(rawJson || '{}');
+      const cleaned = String(rawJson || '').replace(/^\uFEFF/, '').trim();
+      if (!cleaned) return;
+      const data = JSON.parse(cleaned);
       if (!data || typeof data !== 'object') throw new Error('Invalid backup file');
       if (Array.isArray(data.watchlist)) saveWatchlist(data.watchlist);
       if (Array.isArray(data.customLists)) saveCustomLists(data.customLists);
@@ -1142,6 +1144,7 @@
         localStorage.setItem(RATINGS_KEY, JSON.stringify(Object.assign({}, loadRatingsMap(), data.ratings)));
       }
       invalidateLibraryCaches();
+      pruneWatchedFromWatchlist();
       if (Array.isArray(data.continueList)) {
         localStorage.setItem(CONTINUE_KEY, JSON.stringify(data.continueList.slice(0, 10)));
       }
@@ -1312,74 +1315,8 @@
 
   function renderMyListFiltersRow() {
     if (!els.myListFiltersRow) return;
-    if (queryState.scope !== 'watchlist') {
-      els.myListFiltersRow.hidden = true;
-      return;
-    }
-    els.myListFiltersRow.hidden = false;
+    els.myListFiltersRow.hidden = true;
     els.myListFiltersRow.textContent = '';
-
-    const builtins = [
-      { id: 'all', label: t('myListAll') },
-      { id: 'movie', label: t('scopeMovies') },
-      { id: 'series', label: t('scopeSeries') }
-    ];
-    for (const b of builtins) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'nf-pill nf-pill--subtle';
-      btn.textContent = b.label;
-      btn.setAttribute('aria-pressed', String(myListState.filter === b.id));
-      btn.addEventListener('click', () => {
-        myListState.filter = b.id;
-        runImdbQuery(false);
-        if (window.TvNav) {
-          const active = els.myListFiltersRow.querySelector('.nf-pill[aria-pressed="true"]');
-          if (active) window.TvNav.focusElement(active);
-        }
-      });
-      els.myListFiltersRow.appendChild(btn);
-    }
-
-    const custom = loadCustomLists();
-    for (const cl of custom) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'nf-pill nf-pill--subtle';
-      btn.textContent = cl.name + ' (' + (cl.items ? cl.items.length : 0) + ')';
-      const fid = 'list:' + cl.id;
-      btn.setAttribute('aria-pressed', String(myListState.filter === fid));
-      btn.addEventListener('click', () => {
-        if (myListState.filter === fid) {
-          openSheet(cl.name, [
-            { value: 'delete', label: t('deleteCustomList', { name: cl.name }) },
-            { value: 'cancel', label: t('cancel') }
-          ], '', (v) => {
-            if (v === 'delete') {
-              saveCustomLists(loadCustomLists().filter(x => x.id !== cl.id));
-              myListState.filter = 'all';
-              showToast(t('toastListDeleted', { name: cl.name }));
-              runImdbQuery(false);
-            }
-          });
-          return;
-        }
-        myListState.filter = fid;
-        runImdbQuery(false);
-        if (window.TvNav) {
-          const active = els.myListFiltersRow.querySelector('.nf-pill[aria-pressed="true"]');
-          if (active) window.TvNav.focusElement(active);
-        }
-      });
-      els.myListFiltersRow.appendChild(btn);
-    }
-
-    const addBtn = document.createElement('button');
-    addBtn.type = 'button';
-    addBtn.className = 'nf-pill nf-pill--subtle';
-    addBtn.textContent = t('newListBtn');
-    addBtn.addEventListener('click', () => createCustomListPrompt(null));
-    els.myListFiltersRow.appendChild(addBtn);
   }
 
   function isInWatchlist(item) {
@@ -5343,31 +5280,10 @@
     }
 
     try {
-      // Saved Watchlist ("My List") + Custom Lists + Filters
+      // Saved Watchlist ("My List") — flat unwatched grid, no groups or custom lists
       if (!queryState.query && queryState.collection === 'watchlist') {
-        let baseItems = [];
-        let emptyMsg = t('emptyListHint');
-        if (myListState.filter && myListState.filter.startsWith('list:')) {
-          const lid = myListState.filter.slice(5);
-          const cl = loadCustomLists().find(x => x.id === lid);
-          baseItems = cl && Array.isArray(cl.items) ? cl.items : [];
-          emptyMsg = t('emptyListHint');
-        } else {
-          const saved = pruneWatchedFromWatchlist();
-          if (myListState.filter === 'unwatched') {
-            myListState.filter = 'all';
-            baseItems = saved;
-          } else if (myListState.filter === 'movie') {
-            baseItems = saved.filter(x => !isSeriesItem(x));
-          } else if (myListState.filter === 'series') {
-            baseItems = saved.filter(x => isSeriesItem(x));
-          } else {
-            baseItems = saved;
-          }
-          if (saved.length > 0 && baseItems.length === 0) {
-            emptyMsg = t('emptyFilterHint');
-          }
-        }
+        const baseItems = pruneWatchedFromWatchlist();
+        const emptyMsg = t('emptyListHint');
         displayedItems = baseItems;
         els.resultCount.textContent = formatTitleCount(displayedItems.length);
         if (displayedItems.length === 0) {
@@ -5746,7 +5662,6 @@
     const opts = [
       { value: 'play', label: t('quickPlayNow') },
       { value: 'mylist', label: saved ? t('myListSaved') : t('myListAdd') },
-      { value: 'custom', label: t('quickCustomList') },
       { value: 'watched', label: watched ? ('✕ ' + t('watched')) : ('✓ ' + t('markSeen')) },
       { value: 'queue', label: t('queueAdd') },
       { value: 'notInterested', label: t('notInterested') },
@@ -7621,7 +7536,7 @@
       tvSidebarHoverTimer = setTimeout(() => {
         tvSidebarHoverTimer = null;
         activateTvSection(key, false);
-      }, 140);
+      }, 380);
     };
     window.__onTvSidebarRight = (id) => {
       if (tvSidebarHoverTimer) {

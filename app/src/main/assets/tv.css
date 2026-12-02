@@ -35,7 +35,8 @@ body.is-tv #detailOpenOnTvBtn,
 body.is-tv #searchBackBtn,
 body.is-tv #sendSearchToTvBtn,
 body.is-tv #movieOpenWebBtn,
-body.is-tv #detailDownloadAllBtn {
+body.is-tv #detailDownloadAllBtn,
+body.is-tv .hist-swipe-hint {
   display: none !important;
 }
 
@@ -155,7 +156,8 @@ body.is-tv .tv-nav-btn[aria-selected="true"] {
   background: rgba(255, 255, 255, 0.10);
 }
 
-body.is-tv .tv-nav-btn[aria-selected="true"]::before {
+body.is-tv .tv-nav-btn[aria-selected="true"]::before,
+body.is-tv .tv-nav-btn.tv-focus::before {
   content: "";
   position: absolute;
   left: -8px;
@@ -164,6 +166,11 @@ body.is-tv .tv-nav-btn[aria-selected="true"]::before {
   width: 3px;
   border-radius: 0 3px 3px 0;
   background: #E50914;
+  transition: opacity 0.14s ease;
+}
+
+body.is-tv .tv-sidebar:has(.tv-focus) .tv-nav-btn[aria-selected="true"]:not(.tv-focus)::before {
+  opacity: 0;
 }
 
 /* Modern Apple TV / Google TV solid inverted pill focus */
