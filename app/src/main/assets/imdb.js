@@ -258,7 +258,7 @@
 
   function normalizeCinemetaItem(m, fallbackType) {
     const imdbId = m.imdb_id || m.id || '';
-    const type = m.type === 'series' ? 'series' : (fallbackType || 'movie');
+    const type = (m.type === 'series' || m.type === 'movie') ? m.type : (fallbackType || 'movie');
     const genres = Array.isArray(m.genres) ? m.genres : (Array.isArray(m.genre) ? m.genre : []);
     const rating = parseFloat(m.imdbRating) || 0;
     const year = extractYear(m.releaseInfo || m.year);

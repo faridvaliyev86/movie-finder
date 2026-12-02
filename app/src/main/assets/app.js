@@ -2909,11 +2909,14 @@
 
   function renderContinueList() {
     // Older builds left finished movies here at 100%; hide them.
+    const onMovies = isDefaultHomeView();
+    const onSeries = isDefaultSeriesView();
     const list = loadContinueList()
       .filter(x => x && (x.upNext || !isFinishedPosition(x.positionSec, x.durationSec)))
+      .filter(x => onSeries ? isSeriesItem(x) : (onMovies ? !isSeriesItem(x) : false))
       .slice(0, 10);
     els.continueList.textContent = '';
-    els.continueSection.hidden = !isDefaultHomeView() || list.length === 0;
+    els.continueSection.hidden = (!onMovies && !onSeries) || list.length === 0;
     if (els.continueSection.hidden) return;
     let progressMap = {};
     if (native && native.getAllSavedProgressJson) {
@@ -3792,7 +3795,7 @@
     cachedRadarCards = recentCards;
 
     els.radarList.textContent = '';
-    els.radarSection.hidden = !isDefaultHomeView() || recentCards.length === 0;
+    els.radarSection.hidden = !isDefaultSeriesView() || recentCards.length === 0;
     els.radarCount.textContent = t('recentCount', { n: recentCards.length });
 
     for (const item of recentCards) {
@@ -4822,8 +4825,26 @@
     runImdbQuery(false);
   }
 
+  function isSeriesItem(item) {
+    if (!item) return false;
+    if (item.type === 'series' || item.isSeries === true || item.kind === 'Series') return true;
+    if (item.season || item.episode || /#S\d+E\d+$/i.test(String(item.mediaKey || ''))) return true;
+    return false;
+  }
+
   function isDefaultHomeView() {
     return queryState.scope === 'movies'
+      && !queryState.person
+      && !queryState.runtime
+      && !queryState.query
+      && !queryState.genre
+      && !queryState.year
+      && !queryState.minRating
+      && queryState.sort === 'popular';
+  }
+
+  function isDefaultSeriesView() {
+    return queryState.scope === 'series'
       && !queryState.person
       && !queryState.runtime
       && !queryState.query
@@ -4933,7 +4954,7 @@
     syncHideWatchedButtons();
     renderMyListFiltersRow();
     renderContinueList();
-    if (els.radarSection) els.radarSection.hidden = !isDefaultHomeView() || cachedRadarCards.length === 0;
+    if (els.radarSection) els.radarSection.hidden = !isDefaultSeriesView() || cachedRadarCards.length === 0;
     renderForYouRail();
     renderHomeRails();
   }
@@ -5033,13 +5054,26 @@
 
   function renderForYouRail() {
     if (!els.forYouSection || !els.forYouList) return;
-    const show = isDefaultHomeView() && forYouItems.length > 0;
+    const onMovies = isDefaultHomeView();
+    const onSeries = isDefaultSeriesView();
+    const show = (onMovies || onSeries) && forYouItems.length > 0;
     els.forYouSection.hidden = !show;
     if (!show) return;
 
+    const ni = loadNotInterested();
+    const visible = forYouItems.filter(x =>
+      (onSeries ? isSeriesItem(x) : !isSeriesItem(x))
+      && !ni[getTitleKey(x)]
+      && (!settings.hideWatched || !isItemWatched(x))
+    );
+    if (visible.length === 0) {
+      els.forYouSection.hidden = true;
+      return;
+    }
+
     if (els.forYouSubtitle && lastForYouProfile) {
       const activeSeedTitles = [];
-      for (const it of forYouItems.slice(0, 8)) {
+      for (const it of visible.slice(0, 8)) {
         if (it._fromSeed && it._fromSeed.title && !activeSeedTitles.includes(it._fromSeed.title)) {
           activeSeedTitles.push(it._fromSeed.title);
           if (activeSeedTitles.length >= 2) break;
@@ -5057,31 +5091,34 @@
       }
     }
 
-    const ni = loadNotInterested();
-    const visible = forYouItems.filter(x => !ni[getTitleKey(x)] && (!settings.hideWatched || !isItemWatched(x)));
     els.forYouList.textContent = '';
     for (const item of visible.slice(0, 14)) {
       els.forYouList.appendChild(createPosterTile(item, 'rail-poster'));
     }
-    if (visible.length === 0) els.forYouSection.hidden = true;
   }
 
   function renderHomeRails() {
     if (!els.homeRailsContainer) return;
-    if (!isDefaultHomeView()) {
+    const onMovies = isDefaultHomeView();
+    const onSeries = isDefaultSeriesView();
+    if (!onMovies && !onSeries) {
       els.homeRailsContainer.hidden = true;
       return;
     }
-    const rails = [
-      { key: 'oscar', titleKey: 'col_oscar' },
-      { key: 'miniseries', titleKey: 'col_miniseries' },
-      { key: 'world', titleKey: 'col_world' }
-    ];
+    const rails = onSeries
+      ? [{ key: 'miniseries', titleKey: 'col_miniseries' }]
+      : [
+          { key: 'oscar', titleKey: 'col_oscar' },
+          { key: 'world', titleKey: 'col_world' }
+        ];
     els.homeRailsContainer.textContent = '';
-    const dirItems = getVisibleDirectorPicks();
-    if (dirItems.length >= 3) rails.unshift({ key: '__directors', titleKey: 'directorsRail', items: dirItems });
+    if (onMovies) {
+      const dirItems = getVisibleDirectorPicks().filter(x => !isSeriesItem(x));
+      if (dirItems.length >= 3) rails.unshift({ key: '__directors', titleKey: 'directorsRail', items: dirItems });
+    }
     for (const r of rails) {
-      const raw = r.items || (imdb.CURATED_COLLECTIONS && imdb.CURATED_COLLECTIONS[r.key]) || [];
+      const raw = (r.items || (imdb.CURATED_COLLECTIONS && imdb.CURATED_COLLECTIONS[r.key]) || [])
+        .filter(x => onSeries ? isSeriesItem(x) : !isSeriesItem(x));
       const items = settings.hideWatched ? raw.filter(x => !isItemWatched(x)) : raw;
       if (!items.length) continue;
       const section = document.createElement('section');
@@ -7422,16 +7459,14 @@
     };
     if (tvBtns.home) tvBtns.home.addEventListener('click', () => {
       setTvNavActive('home');
-      queryState.scope = 'movies';
-      runImdbQuery(false);
       switchTab('find');
+      selectScope('movies');
       if (window.TvNav) window.TvNav.focusFirst(els.viewFind);
     });
     if (tvBtns.series) tvBtns.series.addEventListener('click', () => {
       setTvNavActive('series');
-      queryState.scope = 'series';
-      runImdbQuery(false);
       switchTab('find');
+      selectScope('series');
       if (window.TvNav) window.TvNav.focusFirst(els.viewFind);
     });
     if (tvBtns.collections) tvBtns.collections.addEventListener('click', () => {
@@ -7450,8 +7485,7 @@
     if (tvBtns.mylist) tvBtns.mylist.addEventListener('click', () => {
       setTvNavActive('mylist');
       switchTab('find');
-      queryState.scope = 'watchlist';
-      runImdbQuery(false);
+      selectScope('watchlist');
       if (window.TvNav) window.TvNav.focusFirst(els.viewFind);
     });
     if (tvBtns.history) tvBtns.history.addEventListener('click', () => {
