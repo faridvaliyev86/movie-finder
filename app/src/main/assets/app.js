@@ -1766,7 +1766,7 @@
       } else {
         const ph = document.createElement('div');
         ph.className = 'dl-poster-fallback';
-        ph.textContent = '⬇';
+        ph.textContent = 'DL';
         card.appendChild(ph);
       }
 
