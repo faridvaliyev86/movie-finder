@@ -5538,11 +5538,84 @@
       card.appendChild(ph);
     }
 
+    const ratingCacheKey = 'mf_imdb_ratings_v1';
+    if (!window.__mfRatingCache) {
+      try { window.__mfRatingCache = JSON.parse(localStorage.getItem(ratingCacheKey) || '{}'); }
+      catch (_) { window.__mfRatingCache = {}; }
+      window.__mfRatingQueue = [];
+      window.__mfRatingInFlight = new Set();
+      window.__mfRatingRunning = 0;
+      window.__mfRatingFlushTimer = null;
+    }
+    const rCache = window.__mfRatingCache;
+    if (item.imdbId && item.ratingText && !rCache[item.imdbId]) {
+      rCache[item.imdbId] = String(item.ratingText);
+    } else if (!item.ratingText && item.imdbId && rCache[item.imdbId]) {
+      item.ratingText = rCache[item.imdbId];
+      item.rating = parseFloat(item.ratingText) || 0;
+    }
+
     if (item.ratingText) {
       const ratingTag = document.createElement('span');
       ratingTag.className = 'nf-poster-rating';
       ratingTag.textContent = '★ ' + item.ratingText;
       card.appendChild(ratingTag);
+    } else if (item.imdbId && /^tt\d+$/i.test(item.imdbId)) {
+      const id = item.imdbId;
+      const cType = (item.type === 'series' || item.isSeries) ? 'series' : 'movie';
+      const applyBadge = (val) => {
+        if (!val || !card.isConnected || card.querySelector('.nf-poster-rating')) return;
+        item.ratingText = val;
+        item.rating = parseFloat(val) || 0;
+        const tag = document.createElement('span');
+        tag.className = 'nf-poster-rating';
+        tag.textContent = '★ ' + val;
+        card.appendChild(tag);
+      };
+      const pump = () => {
+        while (window.__mfRatingRunning < 3 && window.__mfRatingQueue.length > 0) {
+          const job = window.__mfRatingQueue.shift();
+          if (rCache[job.id]) {
+            job.cbs.forEach(fn => fn(rCache[job.id]));
+            window.__mfRatingInFlight.delete(job.id);
+            continue;
+          }
+          window.__mfRatingRunning++;
+          const url = 'https://v3-cinemeta.strem.io/meta/' + job.cType + '/' + encodeURIComponent(job.id) + '.json';
+          fetchJson(url).then((data) => {
+            const raw = data && data.meta && data.meta.imdbRating ? parseFloat(data.meta.imdbRating) : 0;
+            const val = raw > 0 ? raw.toFixed(1) : '';
+            if (val) {
+              rCache[job.id] = val;
+              if (!window.__mfRatingFlushTimer) {
+                window.__mfRatingFlushTimer = setTimeout(() => {
+                  window.__mfRatingFlushTimer = null;
+                  try {
+                    const keys = Object.keys(rCache);
+                    if (keys.length > 1000) {
+                      for (let i = 0; i < keys.length - 800; i++) delete rCache[keys[i]];
+                    }
+                    localStorage.setItem(ratingCacheKey, JSON.stringify(rCache));
+                  } catch (_) {}
+                }, 1500);
+              }
+              job.cbs.forEach(fn => fn(val));
+            }
+          }).catch(() => {}).finally(() => {
+            window.__mfRatingRunning--;
+            window.__mfRatingInFlight.delete(job.id);
+            pump();
+          });
+        }
+      };
+      const existing = window.__mfRatingQueue.find(j => j.id === id);
+      if (existing) {
+        existing.cbs.push(applyBadge);
+      } else if (!window.__mfRatingInFlight.has(id)) {
+        window.__mfRatingInFlight.add(id);
+        window.__mfRatingQueue.push({ id, cType, cbs: [applyBadge] });
+        pump();
+      }
     }
 
     if (isItemWatched(item)) {
