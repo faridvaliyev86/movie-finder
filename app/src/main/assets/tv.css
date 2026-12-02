@@ -92,13 +92,14 @@ body.is-tv .tv-sidebar {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 3px;
+  justify-content: space-between;
+  gap: 4px;
   position: fixed;
   top: 0;
   left: 0;
   bottom: 0;
   width: var(--tv-sidebar-w);
-  padding: 10px 6px;
+  padding: 12px 6px 14px;
   overflow-y: auto;
   scrollbar-width: none;
   background: linear-gradient(90deg, rgba(6, 6, 8, 0.98) 0%, rgba(10, 10, 14, 0.92) 100%);
@@ -111,31 +112,31 @@ body.is-tv .tv-sidebar::-webkit-scrollbar {
 }
 
 body.is-tv .tv-brand {
-  margin-bottom: 6px;
+  margin-bottom: 2px;
   display: grid;
   place-items: center;
 }
 
 body.is-tv .tv-brand img {
-  width: 26px;
-  height: 26px;
+  width: 28px;
+  height: 28px;
   filter: drop-shadow(0 2px 10px rgba(229, 9, 20, 0.45));
 }
 
 body.is-tv .tv-nav-btn {
-  width: 68px;
-  min-height: 41px;
-  padding: 5px 3px;
+  width: 70px;
+  min-height: 46px;
+  padding: 6px 3px;
   border: 0;
   border-radius: 14px;
   background: transparent;
-  color: rgba(255, 255, 255, 0.56);
+  color: rgba(255, 255, 255, 0.60);
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 3px;
-  font-size: 9.2px;
+  gap: 4px;
+  font-size: 9.6px;
   font-weight: 600;
   letter-spacing: 0.005em;
   white-space: nowrap;
@@ -145,8 +146,8 @@ body.is-tv .tv-nav-btn {
 }
 
 body.is-tv .tv-nav-btn svg {
-  width: 18px;
-  height: 18px;
+  width: 20px;
+  height: 20px;
 }
 
 body.is-tv .tv-nav-btn[aria-selected="true"] {
@@ -214,6 +215,7 @@ body.is-tv .ep-card.tv-focus {
 }
 
 body.is-tv .nf-btn,
+body.is-tv .nf-pill,
 body.is-tv .refine-chip,
 body.is-tv .refine-icon-btn,
 body.is-tv .nf-see-all,
@@ -225,6 +227,7 @@ body.is-tv .nf-rate-cell {
 }
 
 body.is-tv .nf-btn.tv-focus,
+body.is-tv .nf-pill.tv-focus,
 body.is-tv .refine-chip.tv-focus,
 body.is-tv .refine-icon-btn.tv-focus,
 body.is-tv .nf-see-all.tv-focus,
@@ -239,6 +242,27 @@ body.is-tv .nf-rate-cell.tv-focus {
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.72) !important;
   z-index: 14;
   position: relative;
+}
+
+body.is-tv #myListFiltersRow {
+  margin: 0 0 14px;
+  padding: 6px 4px 10px;
+  gap: 10px;
+}
+
+body.is-tv #myListFiltersRow .nf-pill {
+  height: 34px;
+  padding: 0 16px;
+  font-size: 12.5px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: rgba(255, 255, 255, 0.86);
+}
+
+body.is-tv #myListFiltersRow .nf-pill[aria-pressed="true"] {
+  background: rgba(229, 9, 20, 0.30);
+  border-color: rgba(229, 9, 20, 0.72);
+  color: #FFFFFF;
 }
 
 body.is-tv .nf-btn.tv-focus svg,

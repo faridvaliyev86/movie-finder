@@ -1200,8 +1200,22 @@
   }
 
   function loadWatchlist() {
-    try { return JSON.parse(localStorage.getItem(WATCHLIST_KEY) || '[]'); }
-    catch (_) { return []; }
+    try {
+      const arr = JSON.parse(localStorage.getItem(WATCHLIST_KEY) || '[]');
+      return Array.isArray(arr) ? arr : [];
+    } catch (_) {
+      return [];
+    }
+  }
+
+  function pruneWatchedFromWatchlist() {
+    const list = loadWatchlist();
+    if (!list.length) return list;
+    const cleaned = list.filter(x => x && !isItemWatched(x));
+    if (cleaned.length !== list.length) {
+      saveWatchlist(cleaned);
+    }
+    return cleaned;
   }
 
   function saveWatchlist(list) {
@@ -1307,7 +1321,6 @@
 
     const builtins = [
       { id: 'all', label: t('myListAll') },
-      { id: 'unwatched', label: t('myListUnwatched') },
       { id: 'movie', label: t('scopeMovies') },
       { id: 'series', label: t('scopeSeries') }
     ];
@@ -1320,6 +1333,10 @@
       btn.addEventListener('click', () => {
         myListState.filter = b.id;
         runImdbQuery(false);
+        if (window.TvNav) {
+          const active = els.myListFiltersRow.querySelector('.nf-pill[aria-pressed="true"]');
+          if (active) window.TvNav.focusElement(active);
+        }
       });
       els.myListFiltersRow.appendChild(btn);
     }
@@ -1349,6 +1366,10 @@
         }
         myListState.filter = fid;
         runImdbQuery(false);
+        if (window.TvNav) {
+          const active = els.myListFiltersRow.querySelector('.nf-pill[aria-pressed="true"]');
+          if (active) window.TvNav.focusElement(active);
+        }
       });
       els.myListFiltersRow.appendChild(btn);
     }
@@ -5332,13 +5353,14 @@
           baseItems = cl && Array.isArray(cl.items) ? cl.items : [];
           emptyMsg = t('emptyListHint');
         } else {
-          const saved = loadWatchlist();
+          const saved = pruneWatchedFromWatchlist();
           if (myListState.filter === 'unwatched') {
-            baseItems = saved.filter(x => !isItemWatched(x));
+            myListState.filter = 'all';
+            baseItems = saved;
           } else if (myListState.filter === 'movie') {
-            baseItems = saved.filter(x => x.type !== 'series' && x.kind !== 'Series');
+            baseItems = saved.filter(x => !isSeriesItem(x));
           } else if (myListState.filter === 'series') {
-            baseItems = saved.filter(x => x.type === 'series' || x.kind === 'Series');
+            baseItems = saved.filter(x => isSeriesItem(x));
           } else {
             baseItems = saved;
           }
