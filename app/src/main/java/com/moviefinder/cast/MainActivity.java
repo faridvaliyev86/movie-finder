@@ -189,6 +189,7 @@ public final class MainActivity extends AppCompatActivity {
     private ActivityResultLauncher<String> exportBackupLauncher;
     private ActivityResultLauncher<String[]> importBackupLauncher;
     private ActivityResultLauncher<Intent> pickMdSyncLauncher;
+    private ActivityResultLauncher<Intent> voiceSearchLauncher;
     private static final String MD_SYNC_PREFS = "mf_md_sync";
     private static final String KEY_MD_URI = "uri";
     private static final String KEY_MD_NAME = "name";
@@ -372,6 +373,26 @@ public final class MainActivity extends AppCompatActivity {
             }
         );
 
+        voiceSearchLauncher = registerForActivityResult(
+            new ActivityResultContracts.StartActivityForResult(),
+            result -> {
+                Intent data = result.getData();
+                if (result.getResultCode() != RESULT_OK || data == null) return;
+                ArrayList<String> matches = data.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS);
+                if (matches != null && !matches.isEmpty() && matches.get(0) != null && !matches.get(0).trim().isEmpty()) {
+                    String spoken = matches.get(0).trim();
+                    runOnUiThread(() -> {
+                        if (uiWebView != null && !isDestroyed()) {
+                            uiWebView.evaluateJavascript(
+                                "window.__onVoiceSearchResult && window.__onVoiceSearchResult(" + JSONObject.quote(spoken) + ")",
+                                null
+                            );
+                        }
+                    });
+                }
+            }
+        );
+
         uiWebView = createUiWebView();
         root.addView(uiWebView, new FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT
@@ -421,14 +442,31 @@ public final class MainActivity extends AppCompatActivity {
         downloadManager.setListener(this::emitDownloadsToUi);
 
         if (isTvDevice) {
-            tvSyncServer = new TvSyncServer(jsonPayload -> runOnUiThread(() -> {
-                if (uiWebView != null && !isDestroyed()) {
-                    uiWebView.evaluateJavascript(
-                        "window.__onBackupImported && window.__onBackupImported(" + JSONObject.quote(jsonPayload) + ")",
-                        null
-                    );
+            tvSyncServer = new TvSyncServer(new TvSyncServer.SyncListener() {
+                @Override
+                public void onSyncPayload(String jsonPayload) {
+                    runOnUiThread(() -> {
+                        if (uiWebView != null && !isDestroyed()) {
+                            uiWebView.evaluateJavascript(
+                                "window.__onBackupImported && window.__onBackupImported(" + JSONObject.quote(jsonPayload) + ")",
+                                null
+                            );
+                        }
+                    });
                 }
-            }));
+
+                @Override
+                public void onOpenMovie(String movieJson) {
+                    runOnUiThread(() -> {
+                        if (uiWebView != null && !isDestroyed()) {
+                            uiWebView.evaluateJavascript(
+                                "window.__openTvHandoff && window.__openTvHandoff(" + JSONObject.quote(movieJson) + ")",
+                                null
+                            );
+                        }
+                    });
+                }
+            });
             tvSyncServer.start();
         }
 
@@ -1997,13 +2035,63 @@ public final class MainActivity extends AppCompatActivity {
         }
 
         @JavascriptInterface
+        public void updateTvLibrarySnapshot(String backupJson) {
+            if (tvSyncServer != null) tvSyncServer.setLatestLibraryJson(backupJson);
+        }
+
+        @JavascriptInterface
         public void syncLibraryToTv(String requestId, String backupJson, String manualHost) {
-            workers.execute(() -> TvSyncServer.discoverAndPushToTv(
+            syncLibraryToTvTwoWay(requestId, backupJson, manualHost, false);
+        }
+
+        @JavascriptInterface
+        public void syncLibraryToTvTwoWay(String requestId, String backupJson, String manualHost, boolean silent) {
+            int timeoutMs = silent ? 1400 : 2500;
+            workers.execute(() -> TvSyncServer.twoWaySyncWithTv(
                 MainActivity.this,
                 backupJson,
                 manualHost,
+                timeoutMs,
+                (ok, tvName, tvLibJson, err) -> {
+                    if (!ok) {
+                        replyToJs(requestId, false, err);
+                        return;
+                    }
+                    try {
+                        JSONObject res = new JSONObject();
+                        res.put("tvName", tvName == null ? "Google TV" : tvName);
+                        res.put("tvLibraryJson", tvLibJson == null ? "" : tvLibJson);
+                        replyToJs(requestId, true, res.toString());
+                    } catch (Exception e) {
+                        replyToJs(requestId, true, "{\"tvName\":\"Google TV\",\"tvLibraryJson\":\"\"}");
+                    }
+                }
+            ));
+        }
+
+        @JavascriptInterface
+        public void openMovieOnTvApp(String requestId, String movieJson) {
+            workers.execute(() -> TvSyncServer.openMovieOnTv(
+                MainActivity.this,
+                movieJson,
                 (ok, msg) -> replyToJs(requestId, ok, msg)
             ));
+        }
+
+        @JavascriptInterface
+        public void startVoiceSearch() {
+            runOnUiThread(() -> {
+                try {
+                    Intent intent = new Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+                    intent.putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                        android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+                    intent.putExtra(android.speech.RecognizerIntent.EXTRA_PROMPT,
+                        "ru".equals(currentAppLang) ? "Назовите фильм или сериал" : "Say a movie or TV show");
+                    voiceSearchLauncher.launch(intent);
+                } catch (Exception e) {
+                    emitEventToUi("error", "Voice search is not available on this device.");
+                }
+            });
         }
 
         @JavascriptInterface

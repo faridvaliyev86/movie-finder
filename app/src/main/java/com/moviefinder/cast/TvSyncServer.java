@@ -25,10 +25,12 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * LAN-only sync server for Google TV + 1-tap auto-discovery client for Phone.
- * - On Google TV: listens on TCP 48291 (POST /sync) and UDP 48292 (MF_TV_DISCOVER).
- * - On Phone: broadcasts MF_TV_DISCOVER on Wi-Fi, finds the TV automatically, and POSTs
- *   the backup JSON (ratings, watched, My List, history, lists) straight to the TV.
+ * LAN-only sync & handoff server for Google TV + auto-discovery client for Phone.
+ * Endpoints on Google TV (TCP 48291, LAN private IPs only):
+ *  - GET  /ping    -> "OK"
+ *  - GET  /library -> returns TV's latest library backup JSON (for two-way sync to phone/MOVIES.md)
+ *  - POST /sync    -> merges phone's library backup JSON into TV
+ *  - POST /open    -> opens & plays a movie natively on the TV app (no casting/relay needed)
  */
 public final class TvSyncServer {
     private static final String TAG = "TvSyncServer";
@@ -40,20 +42,43 @@ public final class TvSyncServer {
 
     public interface SyncListener {
         void onSyncPayload(String jsonPayload);
+        void onOpenMovie(String movieJson);
     }
 
     public interface PushCallback {
         void onResult(boolean ok, String message);
     }
 
+    public interface TwoWaySyncCallback {
+        void onResult(boolean ok, String tvName, String tvLibraryJson, String errorMessage);
+    }
+
+    private static final class DiscoveredTv {
+        final String host;
+        final int port;
+        final String name;
+        DiscoveredTv(String host, int port, String name) {
+            this.host = host;
+            this.port = port;
+            this.name = name;
+        }
+    }
+
     private final SyncListener listener;
     private final ExecutorService executor = Executors.newCachedThreadPool();
     private volatile boolean running = false;
+    private volatile String latestLibraryJson = "{}";
     private ServerSocket serverSocket;
     private DatagramSocket udpSocket;
 
     public TvSyncServer(SyncListener listener) {
         this.listener = listener;
+    }
+
+    public void setLatestLibraryJson(String json) {
+        if (json != null && !json.isEmpty()) {
+            this.latestLibraryJson = json;
+        }
     }
 
     public synchronized void start() {
@@ -137,7 +162,7 @@ public final class TvSyncServer {
         try (Socket s = client) {
             s.setSoTimeout(10_000);
             if (!isPrivateLanAddress(s.getInetAddress())) {
-                writeResponse(s.getOutputStream(), 403, "Forbidden");
+                writeResponse(s.getOutputStream(), 403, "text/plain", "Forbidden");
                 return;
             }
             BufferedInputStream in = new BufferedInputStream(s.getInputStream());
@@ -145,7 +170,7 @@ public final class TvSyncServer {
             if (reqLine == null || reqLine.isEmpty()) return;
             String[] parts = reqLine.split(" ");
             if (parts.length < 2) {
-                writeResponse(s.getOutputStream(), 400, "Bad Request");
+                writeResponse(s.getOutputStream(), 400, "text/plain", "Bad Request");
                 return;
             }
             String method = parts[0].toUpperCase(Locale.ROOT);
@@ -163,15 +188,19 @@ public final class TvSyncServer {
                 }
             }
             if ("GET".equals(method) && "/ping".equals(path)) {
-                writeResponse(s.getOutputStream(), 200, "OK");
+                writeResponse(s.getOutputStream(), 200, "text/plain", "OK");
                 return;
             }
-            if (!"POST".equals(method) || !"/sync".equals(path)) {
-                writeResponse(s.getOutputStream(), 404, "Not Found");
+            if ("GET".equals(method) && "/library".equals(path)) {
+                writeResponse(s.getOutputStream(), 200, "application/json", latestLibraryJson);
+                return;
+            }
+            if (!"POST".equals(method) || (!"/sync".equals(path) && !"/open".equals(path))) {
+                writeResponse(s.getOutputStream(), 404, "text/plain", "Not Found");
                 return;
             }
             if (contentLength <= 0 || contentLength > MAX_PAYLOAD_BYTES) {
-                writeResponse(s.getOutputStream(), 413, "Invalid payload size");
+                writeResponse(s.getOutputStream(), 413, "text/plain", "Invalid payload size");
                 return;
             }
             byte[] body = new byte[contentLength];
@@ -182,14 +211,15 @@ public final class TvSyncServer {
                 offset += n;
             }
             if (offset != contentLength) {
-                writeResponse(s.getOutputStream(), 400, "Incomplete body");
+                writeResponse(s.getOutputStream(), 400, "text/plain", "Incomplete body");
                 return;
             }
             String json = new String(body, StandardCharsets.UTF_8);
             if (listener != null) {
-                listener.onSyncPayload(json);
+                if ("/open".equals(path)) listener.onOpenMovie(json);
+                else listener.onSyncPayload(json);
             }
-            writeResponse(s.getOutputStream(), 200, "SYNCED");
+            writeResponse(s.getOutputStream(), 200, "text/plain", "OK");
         } catch (Exception e) {
             Log.w(TAG, "Client sync error: " + e.getMessage());
         }
@@ -207,10 +237,10 @@ public final class TvSyncServer {
         return buf.toString(StandardCharsets.UTF_8.name());
     }
 
-    private static void writeResponse(OutputStream out, int code, String body) throws Exception {
-        byte[] b = body.getBytes(StandardCharsets.UTF_8);
+    private static void writeResponse(OutputStream out, int code, String contentType, String body) throws Exception {
+        byte[] b = (body == null ? "" : body).getBytes(StandardCharsets.UTF_8);
         String header = "HTTP/1.1 " + code + " OK\r\n"
-            + "Content-Type: text/plain; charset=utf-8\r\n"
+            + "Content-Type: " + contentType + "; charset=utf-8\r\n"
             + "Content-Length: " + b.length + "\r\n"
             + "Connection: close\r\n\r\n";
         out.write(header.getBytes(StandardCharsets.US_ASCII));
@@ -218,12 +248,7 @@ public final class TvSyncServer {
         out.flush();
     }
 
-    /** Phone-side helper: auto-discovers Movie Finder on Google TV over Wi-Fi and pushes backup JSON. */
-    public static void discoverAndPushToTv(Context ctx, String backupJson, String manualHost, PushCallback cb) {
-        if (backupJson == null || backupJson.isEmpty()) {
-            cb.onResult(false, "Nothing to sync");
-            return;
-        }
+    private static DiscoveredTv discoverTv(Context ctx, String manualHost, int timeoutMs) {
         String targetHost = manualHost == null ? "" : manualHost.trim();
         String tvName = "Google TV";
         int targetPort = HTTP_PORT;
@@ -237,77 +262,142 @@ public final class TvSyncServer {
                 try { targetPort = Integer.parseInt(targetHost.substring(colon + 1)); } catch (Exception ignored) {}
                 targetHost = targetHost.substring(0, colon);
             }
-        } else {
-            WifiManager.MulticastLock lock = null;
-            DatagramSocket sock = null;
-            try {
-                WifiManager wm = (WifiManager) ctx.getApplicationContext().getSystemService(Context.WIFI_SERVICE);
-                if (wm != null) {
-                    lock = wm.createMulticastLock("MovieFinder:TvSync");
-                    lock.setReferenceCounted(false);
-                    lock.acquire();
-                }
-                sock = new DatagramSocket();
-                sock.setBroadcast(true);
-                sock.setSoTimeout(2500);
-                byte[] req = DISCOVER_REQ.getBytes(StandardCharsets.UTF_8);
-                DatagramPacket pkt = new DatagramPacket(req, req.length, InetAddress.getByName("255.255.255.255"), UDP_PORT);
-                sock.send(pkt);
-                // Send a second probe after 300ms for reliability
-                try { Thread.sleep(300L); } catch (InterruptedException ignored) {}
-                sock.send(pkt);
+            return targetHost.isEmpty() ? null : new DiscoveredTv(targetHost, targetPort, tvName);
+        }
 
-                byte[] buf = new byte[256];
-                DatagramPacket resp = new DatagramPacket(buf, buf.length);
-                sock.receive(resp);
-                String reply = new String(resp.getData(), 0, resp.getLength(), StandardCharsets.UTF_8).trim();
-                if (reply.startsWith(DISCOVER_RESP_PREFIX)) {
-                    String[] parts = reply.substring(DISCOVER_RESP_PREFIX.length()).split("\\|");
-                    if (parts.length >= 1 && !parts[0].isEmpty()) tvName = parts[0];
-                    if (parts.length >= 2) {
-                        try { targetPort = Integer.parseInt(parts[1]); } catch (Exception ignored) {}
-                    }
-                    targetHost = resp.getAddress().getHostAddress();
+        WifiManager.MulticastLock lock = null;
+        DatagramSocket sock = null;
+        try {
+            WifiManager wm = (WifiManager) ctx.getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+            if (wm != null) {
+                lock = wm.createMulticastLock("MovieFinder:TvSync");
+                lock.setReferenceCounted(false);
+                lock.acquire();
+            }
+            sock = new DatagramSocket();
+            sock.setBroadcast(true);
+            sock.setSoTimeout(timeoutMs);
+            byte[] req = DISCOVER_REQ.getBytes(StandardCharsets.UTF_8);
+            DatagramPacket pkt = new DatagramPacket(req, req.length, InetAddress.getByName("255.255.255.255"), UDP_PORT);
+            sock.send(pkt);
+            try { Thread.sleep(250L); } catch (InterruptedException ignored) {}
+            sock.send(pkt);
+
+            byte[] buf = new byte[256];
+            DatagramPacket resp = new DatagramPacket(buf, buf.length);
+            sock.receive(resp);
+            String reply = new String(resp.getData(), 0, resp.getLength(), StandardCharsets.UTF_8).trim();
+            if (reply.startsWith(DISCOVER_RESP_PREFIX)) {
+                String[] parts = reply.substring(DISCOVER_RESP_PREFIX.length()).split("\\|");
+                if (parts.length >= 1 && !parts[0].isEmpty()) tvName = parts[0];
+                if (parts.length >= 2) {
+                    try { targetPort = Integer.parseInt(parts[1]); } catch (Exception ignored) {}
                 }
-            } catch (Exception ignored) {
-            } finally {
-                if (sock != null) sock.close();
-                if (lock != null && lock.isHeld()) {
-                    try { lock.release(); } catch (Exception ignored) {}
-                }
+                return new DiscoveredTv(resp.getAddress().getHostAddress(), targetPort, tvName);
+            }
+        } catch (Exception ignored) {
+        } finally {
+            if (sock != null) sock.close();
+            if (lock != null && lock.isHeld()) {
+                try { lock.release(); } catch (Exception ignored) {}
             }
         }
+        return null;
+    }
 
-        if (targetHost == null || targetHost.isEmpty()) {
-            cb.onResult(false, "Movie Finder TV not found on Wi-Fi. Open Movie Finder on your Google TV first.");
-            return;
-        }
-
+    private static String httpGet(String urlStr) {
         HttpURLConnection conn = null;
         try {
-            URL u = new URL("http://" + targetHost + ":" + targetPort + "/sync");
-            conn = (HttpURLConnection) u.openConnection();
+            conn = (HttpURLConnection) new URL(urlStr).openConnection();
+            conn.setConnectTimeout(4000);
+            conn.setReadTimeout(8000);
+            if (conn.getResponseCode() >= 200 && conn.getResponseCode() < 300) {
+                ByteArrayOutputStream out = new ByteArrayOutputStream();
+                try (InputStream is = conn.getInputStream()) {
+                    byte[] buf = new byte[8192];
+                    int n;
+                    int total = 0;
+                    while ((n = is.read(buf)) != -1) {
+                        total += n;
+                        if (total > MAX_PAYLOAD_BYTES) break;
+                        out.write(buf, 0, n);
+                    }
+                }
+                return out.toString(StandardCharsets.UTF_8.name());
+            }
+        } catch (Exception ignored) {
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+        return "";
+    }
+
+    private static int httpPostJson(String urlStr, String json) throws Exception {
+        HttpURLConnection conn = null;
+        try {
+            conn = (HttpURLConnection) new URL(urlStr).openConnection();
             conn.setRequestMethod("POST");
             conn.setConnectTimeout(5000);
             conn.setReadTimeout(10_000);
             conn.setDoOutput(true);
-            byte[] payload = backupJson.getBytes(StandardCharsets.UTF_8);
+            byte[] payload = json.getBytes(StandardCharsets.UTF_8);
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
             conn.setFixedLengthStreamingMode(payload.length);
             try (OutputStream os = conn.getOutputStream()) {
                 os.write(payload);
                 os.flush();
             }
-            int code = conn.getResponseCode();
+            return conn.getResponseCode();
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+    }
+
+    /** Phone-side two-way sync: pulls TV's library AND pushes phone's library to TV. */
+    public static void twoWaySyncWithTv(Context ctx, String phoneBackupJson, String manualHost, int discoverTimeoutMs, TwoWaySyncCallback cb) {
+        if (phoneBackupJson == null || phoneBackupJson.isEmpty()) {
+            cb.onResult(false, "", "", "Nothing to sync");
+            return;
+        }
+        DiscoveredTv tv = discoverTv(ctx, manualHost, discoverTimeoutMs);
+        if (tv == null) {
+            cb.onResult(false, "", "", "Movie Finder TV not found on Wi-Fi. Open Movie Finder on your Google TV first.");
+            return;
+        }
+        String base = "http://" + tv.host + ":" + tv.port;
+        String tvLib = httpGet(base + "/library");
+        try {
+            int code = httpPostJson(base + "/sync", phoneBackupJson);
             if (code >= 200 && code < 300) {
-                cb.onResult(true, "Synced to " + tvName);
+                cb.onResult(true, tv.name, tvLib, "");
             } else {
-                cb.onResult(false, "TV rejected sync (HTTP " + code + ")");
+                cb.onResult(false, tv.name, "", "TV rejected sync (HTTP " + code + ")");
+            }
+        } catch (Exception e) {
+            cb.onResult(false, tv.name, "", "Could not reach TV: " + e.getMessage());
+        }
+    }
+
+    /** Phone-side handoff: opens and plays a movie natively on Movie Finder Google TV app. */
+    public static void openMovieOnTv(Context ctx, String movieJson, PushCallback cb) {
+        if (movieJson == null || movieJson.isEmpty()) {
+            cb.onResult(false, "No movie selected");
+            return;
+        }
+        DiscoveredTv tv = discoverTv(ctx, "", 2200);
+        if (tv == null) {
+            cb.onResult(false, "Movie Finder TV not found on Wi-Fi. Open Movie Finder on your Google TV first.");
+            return;
+        }
+        try {
+            int code = httpPostJson("http://" + tv.host + ":" + tv.port + "/open", movieJson);
+            if (code >= 200 && code < 300) {
+                cb.onResult(true, "Opening on " + tv.name);
+            } else {
+                cb.onResult(false, "TV could not open movie (HTTP " + code + ")");
             }
         } catch (Exception e) {
             cb.onResult(false, "Could not reach TV: " + e.getMessage());
-        } finally {
-            if (conn != null) conn.disconnect();
         }
     }
 }

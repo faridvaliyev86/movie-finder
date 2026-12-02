@@ -971,29 +971,152 @@
     }
   }
 
-  function syncLibraryToTvNow() {
-    if (!native || !native.syncLibraryToTv) {
-      showToast(t('toastAndroidOnly'));
+  function pushTvSnapshotToNative() {
+    if (native && native.updateTvLibrarySnapshot && document.body && document.body.classList.contains('is-tv')) {
+      try { native.updateTvLibrarySnapshot(buildLibraryBackupJson()); } catch (_) {}
+    }
+  }
+
+  function mergeIncomingTvLibrary(tvLibJson) {
+    if (!tvLibJson || tvLibJson.length < 4) return 0;
+    try {
+      const data = JSON.parse(tvLibJson);
+      if (!data || typeof data !== 'object') return 0;
+      let newRatings = 0;
+      if (data.watched && typeof data.watched === 'object') {
+        localStorage.setItem(WATCHED_KEY, JSON.stringify(Object.assign({}, loadWatchedMap(), data.watched)));
+      }
+      if (data.ratings && typeof data.ratings === 'object') {
+        const cur = loadRatingsMap();
+        const merged = Object.assign({}, cur);
+        for (const [k, val] of Object.entries(data.ratings)) {
+          if (!val || typeof val !== 'object') continue;
+          const prev = cur[k];
+          if (!prev || (Number(val.updatedAt) || 0) > (Number(prev.updatedAt) || 0)) {
+            merged[k] = val;
+            newRatings++;
+            if (settings.mdSyncEnabled && val.title && val.score) {
+              syncSingleRatingToMarkdown({
+                title: val.title,
+                year: val.year || '',
+                imdbId: val.imdbId || '',
+                isSeries: Boolean(val.isSeries)
+              }, Number(val.score));
+            }
+          }
+        }
+        localStorage.setItem(RATINGS_KEY, JSON.stringify(merged));
+      }
+      if (Array.isArray(data.watchlist) && data.watchlist.length > 0) {
+        const existing = loadWatchlist();
+        const seen = new Set(existing.map(x => x.key || x.imdbId));
+        const combined = existing.slice();
+        for (const it of data.watchlist) {
+          const k = it && (it.key || it.imdbId);
+          if (k && !seen.has(k) && !isItemWatched(it)) {
+            seen.add(k);
+            combined.push(it);
+          }
+        }
+        saveWatchlist(combined);
+      }
+      invalidateLibraryCaches();
+      return newRatings;
+    } catch (_) {
+      return 0;
+    }
+  }
+
+  function syncLibraryToTvNow(silent) {
+    if (!native || !native.syncLibraryToTvTwoWay) {
+      if (!silent) showToast(t('toastAndroidOnly'));
       return;
     }
-    showToast(t('tvSyncing'));
+    if (!silent) showToast(t('tvSyncing'));
     const json = buildLibraryBackupJson();
     const reqId = 'tvs' + (++reqSeq);
     new Promise((resolve, reject) => {
       pendingRequests.set(reqId, { resolve, reject });
-      native.syncLibraryToTv(reqId, json, '');
+      native.syncLibraryToTvTwoWay(reqId, json, '', Boolean(silent));
       setTimeout(() => {
         if (pendingRequests.has(reqId)) {
           pendingRequests.delete(reqId);
           reject(new Error('Timeout'));
         }
-      }, 12000);
+      }, silent ? 6000 : 12000);
+    }).then((raw) => {
+      let tvName = 'Google TV';
+      let tvLib = '';
+      try {
+        const parsed = JSON.parse(raw || '{}');
+        if (parsed.tvName) tvName = parsed.tvName;
+        if (parsed.tvLibraryJson) tvLib = parsed.tvLibraryJson;
+      } catch (_) {}
+      const mergedRatings = mergeIncomingTvLibrary(tvLib);
+      if (!silent) {
+        showToast(t('tvSyncTwoWayDone', { name: tvName }));
+      } else if (mergedRatings > 0) {
+        showToast(t('tvSyncTwoWayDone', { name: tvName }));
+      }
+    }).catch((err) => {
+      if (!silent) {
+        showToast(t('tvSyncFailed', { err: err && err.message ? err.message : String(err) }));
+      }
+    });
+  }
+
+  function openCurrentMovieOnTvApp() {
+    if (!currentMovie) return;
+    if (!native || !native.openMovieOnTvApp) {
+      showToast(t('toastAndroidOnly'));
+      return;
+    }
+    showToast(t('openingOnTvApp'));
+    const payload = JSON.stringify({
+      imdbId: currentMovie.imdbId || '',
+      title: currentMovie.title || '',
+      origTitle: currentMovie.origTitle || '',
+      yearText: currentMovie.yearText || '',
+      posterUrl: currentMovie.posterUrl || '',
+      backdropUrl: currentMovie.backdropUrl || '',
+      type: currentMovie.isSeries ? 'series' : 'movie',
+      isSeries: Boolean(currentMovie.isSeries),
+      ratingText: currentMovie.ratingText || '',
+      autoPlay: true
+    });
+    const reqId = 'tvo' + (++reqSeq);
+    new Promise((resolve, reject) => {
+      pendingRequests.set(reqId, { resolve, reject });
+      native.openMovieOnTvApp(reqId, payload);
+      setTimeout(() => {
+        if (pendingRequests.has(reqId)) {
+          pendingRequests.delete(reqId);
+          reject(new Error('Timeout'));
+        }
+      }, 8000);
     }).then((msg) => {
-      showToast(msg || 'Synced to Google TV');
+      showToast(msg || 'Opening on Google TV');
     }).catch((err) => {
       showToast(t('tvSyncFailed', { err: err && err.message ? err.message : String(err) }));
     });
   }
+
+  window.__openTvHandoff = (rawJson) => {
+    try {
+      const m = JSON.parse(rawJson || '{}');
+      if (!m || (!m.imdbId && !m.title)) return;
+      openMovieDetails(Object.assign({}, m, { autoPlay: true }));
+    } catch (_) {}
+  };
+
+  window.__onVoiceSearchResult = (text) => {
+    const q = String(text || '').trim();
+    if (!q || !els.searchInput) return;
+    switchTab('search');
+    els.searchInput.value = q;
+    if (els.searchClearBtn) els.searchClearBtn.hidden = false;
+    if (els.searchForm) els.searchForm.dispatchEvent(new Event('submit', { cancelable: true }));
+  };
 
   window.__onBackupImported = (rawJson) => {
     try {
@@ -5633,6 +5756,12 @@
       card.appendChild(rTag);
     }
 
+    card.__tvItem = item;
+    const cap = document.createElement('div');
+    cap.className = 'tv-poster-caption';
+    cap.textContent = item.title ? (item.title + (item.yearText ? (' (' + item.yearText + ')') : '')) : '';
+    card.appendChild(cap);
+
     // Long-press (450ms) or contextmenu opens quick action sheet
     let lpTimer = null;
     let lpTriggered = false;
@@ -7182,7 +7311,15 @@
   // --- Google TV Mode & Phone-to-TV Wi-Fi Sync ---
   const isTvMode = Boolean((native && native.isTvMode && native.isTvMode()) || /[?&]tv=1/.test(location.search));
   const syncToTvBtn = document.getElementById('syncToTvBtn');
-  if (syncToTvBtn) syncToTvBtn.addEventListener('click', syncLibraryToTvNow);
+  if (syncToTvBtn) syncToTvBtn.addEventListener('click', () => syncLibraryToTvNow(false));
+  const detailOpenOnTvBtn = document.getElementById('detailOpenOnTvBtn');
+  if (detailOpenOnTvBtn) detailOpenOnTvBtn.addEventListener('click', openCurrentMovieOnTvApp);
+  const tvVoiceSearchBtn = document.getElementById('tvVoiceSearchBtn');
+  if (tvVoiceSearchBtn) {
+    tvVoiceSearchBtn.addEventListener('click', () => {
+      if (native && native.startVoiceSearch) native.startVoiceSearch();
+    });
+  }
   const tvSyncAddressEl = document.getElementById('tvSyncAddress');
   if (els.settingsDialog && tvSyncAddressEl) {
     const refreshTvAddr = () => {
@@ -7192,13 +7329,31 @@
     };
     els.settingsButton.addEventListener('click', refreshTvAddr);
   }
+  if (!isTvMode) {
+    // Silent background two-way sync with Google TV on Wi-Fi 5s after phone app launch
+    setTimeout(() => syncLibraryToTvNow(true), 5000);
+  }
+  let tvHeroPreviewTimer = null;
+  window.__onTvFocusItem = (item) => {
+    if (!isTvMode || !item || !els.featuredHero || els.featuredHero.hidden) return;
+    if (tvHeroPreviewTimer) clearTimeout(tvHeroPreviewTimer);
+    tvHeroPreviewTimer = setTimeout(() => {
+      tvHeroPreviewTimer = null;
+      if (!els.viewFind || els.viewFind.hidden) return;
+      renderFeaturedHero([item]);
+    }, 140);
+  };
   if (isTvMode) {
     document.body.classList.add('is-tv');
+    pushTvSnapshotToNative();
+    setInterval(pushTvSnapshotToNative, 30000);
     const tvBtns = {
       home: document.getElementById('tvNavHome'),
       series: document.getElementById('tvNavSeries'),
       search: document.getElementById('tvNavSearch'),
       mylist: document.getElementById('tvNavMyList'),
+      collections: document.getElementById('tvNavCollections'),
+      tonight: document.getElementById('tvNavTonight'),
       history: document.getElementById('tvNavHistory'),
       ratings: document.getElementById('tvNavRatings'),
       settings: document.getElementById('tvNavSettings')
@@ -7221,6 +7376,14 @@
       runImdbQuery(false);
       switchTab('find');
       if (window.TvNav) window.TvNav.focusFirst(els.viewFind);
+    });
+    if (tvBtns.collections) tvBtns.collections.addEventListener('click', () => {
+      setTvNavActive('collections');
+      if (els.collectionsBtn) els.collectionsBtn.click();
+    });
+    if (tvBtns.tonight) tvBtns.tonight.addEventListener('click', () => {
+      setTvNavActive('tonight');
+      if (els.surpriseMeBtn) els.surpriseMeBtn.click();
     });
     if (tvBtns.search) tvBtns.search.addEventListener('click', () => {
       setTvNavActive('search');

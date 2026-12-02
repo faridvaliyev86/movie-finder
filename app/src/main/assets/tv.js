@@ -75,10 +75,18 @@
     } catch (_) {}
     if (shouldScroll !== false) {
       try {
-        el.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'center' });
+        const inRail = Boolean(el.closest('.nf-rail'));
+        el.scrollIntoView({
+          behavior: 'smooth',
+          block: 'center',
+          inline: inRail ? 'start' : 'center'
+        });
       } catch (_) {
         el.scrollIntoView(false);
       }
+    }
+    if (el.__tvItem && window.__onTvFocusItem) {
+      try { window.__onTvFocusItem(el.__tvItem); } catch (_) {}
     }
     return true;
   }

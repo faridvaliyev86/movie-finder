@@ -241,6 +241,10 @@ public final class PhonePlayerActivity extends AppCompatActivity {
     private int manualTargetBand = -1; // 0=portrait, 1=landscape
     private int currentOrientationBand = 0; // 0=portrait, 1=landscape, 2=reverse-landscape
     private long lastSensorRotateMs = 0L;
+    private FrameLayout rootLayout;
+    private FrameLayout tvDrawerBackdrop;
+    private LinearLayout tvDrawerList;
+    private TextView tvDrawerTitle;
     private LinearLayout nextUpBanner;
     private TextView nextUpLabel;
     private LinearLayout skipIntroBar;
@@ -438,6 +442,8 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         }
 
         FrameLayout root = buildUi();
+        rootLayout = root;
+        buildTvSideDrawer(root);
         setContentView(root);
         applySubtitleAppearance();
         enterImmersiveMode();
@@ -448,6 +454,10 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override
             public void handleOnBackPressed() {
+                if (tvDrawerBackdrop != null && tvDrawerBackdrop.getVisibility() == View.VISIBLE) {
+                    closeTvSideDrawer();
+                    return;
+                }
                 if (screenLocked) {
                     revealUnlockButton();
                     return;
@@ -460,6 +470,118 @@ public final class PhonePlayerActivity extends AppCompatActivity {
             }
         });
         initPlayer();
+    }
+
+    private void buildTvSideDrawer(FrameLayout root) {
+        tvDrawerBackdrop = new FrameLayout(this);
+        tvDrawerBackdrop.setBackgroundColor(Color.parseColor("#99000000"));
+        tvDrawerBackdrop.setVisibility(View.GONE);
+        tvDrawerBackdrop.setOnClickListener(v -> closeTvSideDrawer());
+
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setPadding(dp(20), dp(22), dp(20), dp(22));
+        GradientDrawable panelBg = new GradientDrawable();
+        panelBg.setColor(Color.parseColor("#F4141418"));
+        panelBg.setCornerRadius(dp(16));
+        panelBg.setStroke(dp(1), Color.parseColor("#24FFFFFF"));
+        panel.setBackground(panelBg);
+        panel.setOnClickListener(v -> {});
+
+        tvDrawerTitle = new TextView(this);
+        tvDrawerTitle.setTextColor(Color.WHITE);
+        tvDrawerTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
+        tvDrawerTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        tvDrawerTitle.setPadding(dp(4), 0, dp(4), dp(14));
+        panel.addView(tvDrawerTitle);
+
+        android.widget.ScrollView scroll = new android.widget.ScrollView(this);
+        scroll.setVerticalScrollBarEnabled(false);
+        tvDrawerList = new LinearLayout(this);
+        tvDrawerList.setOrientation(LinearLayout.VERTICAL);
+        scroll.addView(tvDrawerList);
+        panel.addView(scroll, new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f
+        ));
+
+        FrameLayout.LayoutParams panelLp = new FrameLayout.LayoutParams(
+            dp(310), FrameLayout.LayoutParams.MATCH_PARENT, Gravity.END
+        );
+        panelLp.setMargins(dp(16), dp(20), dp(20), dp(20));
+        tvDrawerBackdrop.addView(panel, panelLp);
+        root.addView(tvDrawerBackdrop, new FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT
+        ));
+    }
+
+    private void closeTvSideDrawer() {
+        if (tvDrawerBackdrop != null) tvDrawerBackdrop.setVisibility(View.GONE);
+        scheduleHideControls();
+        if (controlsVisible && playPauseBtn != null) playPauseBtn.requestFocus();
+    }
+
+    private interface PickerCallback {
+        void onPick(int index);
+    }
+
+    private void showPickerMenu(String titleText, String[] items, int selectedIdx, PickerCallback onPick) {
+        handler.removeCallbacks(hideControlsTask);
+        if (!isTvDevice || tvDrawerBackdrop == null || tvDrawerList == null) {
+            new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle(titleText)
+                .setItems(items, (d, which) -> {
+                    onPick.onPick(which);
+                    scheduleHideControls();
+                })
+                .setOnDismissListener(d -> scheduleHideControls())
+                .show();
+            return;
+        }
+        tvDrawerTitle.setText(titleText);
+        tvDrawerList.removeAllViews();
+        View initialFocus = null;
+        for (int i = 0; i < items.length; i++) {
+            final int idx = i;
+            TextView row = new TextView(this);
+            row.setText(items[i]);
+            row.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
+            row.setTypeface(i == selectedIdx ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+            row.setPadding(dp(16), dp(12), dp(16), dp(12));
+            row.setFocusable(true);
+            row.setFocusableInTouchMode(true);
+
+            GradientDrawable normal = new GradientDrawable();
+            normal.setColor(i == selectedIdx ? Color.parseColor("#2AFFFFFF") : Color.parseColor("#10FFFFFF"));
+            normal.setCornerRadius(dp(999));
+
+            GradientDrawable focused = new GradientDrawable();
+            focused.setColor(Color.WHITE);
+            focused.setCornerRadius(dp(999));
+
+            android.graphics.drawable.StateListDrawable sld = new android.graphics.drawable.StateListDrawable();
+            sld.addState(new int[]{android.R.attr.state_focused}, focused);
+            sld.addState(new int[]{}, normal);
+            row.setBackground(sld);
+            row.setTextColor(Color.WHITE);
+            row.setOnFocusChangeListener((v, hasFocus) -> row.setTextColor(hasFocus ? Color.BLACK : Color.WHITE));
+            row.setOnClickListener(v -> {
+                closeTvSideDrawer();
+                onPick.onPick(idx);
+            });
+
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            );
+            lp.bottomMargin = dp(8);
+            tvDrawerList.addView(row, lp);
+            if (i == selectedIdx || initialFocus == null) initialFocus = row;
+        }
+        tvDrawerBackdrop.setVisibility(View.VISIBLE);
+        tvDrawerBackdrop.bringToFront();
+        if (initialFocus != null) {
+            final View target = initialFocus;
+            target.post(target::requestFocus);
+        }
     }
 
     private boolean isRunningOnTv() {
@@ -510,6 +632,9 @@ public final class PhonePlayerActivity extends AppCompatActivity {
                 return true;
             }
             if (isTvDevice && !screenLocked) {
+                if (tvDrawerBackdrop != null && tvDrawerBackdrop.getVisibility() == View.VISIBLE) {
+                    return super.dispatchKeyEvent(event);
+                }
                 if (!controlsVisible) {
                     if (code == android.view.KeyEvent.KEYCODE_DPAD_CENTER || code == android.view.KeyEvent.KEYCODE_ENTER) {
                         if (skipIntroBar != null && skipIntroBar.getVisibility() == View.VISIBLE) {
@@ -525,13 +650,19 @@ public final class PhonePlayerActivity extends AppCompatActivity {
                         return true;
                     }
                     if (code == android.view.KeyEvent.KEYCODE_DPAD_LEFT) {
-                        seekByMs(-10_000L);
-                        showHud("« 10s");
+                        int rep = event.getRepeatCount();
+                        long stepMs = rep >= 6 ? 60_000L : (rep >= 2 ? 30_000L : 10_000L);
+                        seekByMs(-stepMs);
+                        String posStr = player != null ? formatMs((int) Math.max(0L, player.getCurrentPosition())) : "";
+                        showHud("« " + (stepMs / 1000L) + "s  ·  " + posStr);
                         return true;
                     }
                     if (code == android.view.KeyEvent.KEYCODE_DPAD_RIGHT) {
-                        seekByMs(10_000L);
-                        showHud("10s »");
+                        int rep = event.getRepeatCount();
+                        long stepMs = rep >= 6 ? 60_000L : (rep >= 2 ? 30_000L : 10_000L);
+                        seekByMs(stepMs);
+                        String posStr = player != null ? formatMs((int) Math.max(0L, player.getCurrentPosition())) : "";
+                        showHud((stepMs / 1000L) + "s »  ·  " + posStr);
                         return true;
                     }
                     if (code == android.view.KeyEvent.KEYCODE_DPAD_UP
@@ -1121,31 +1252,26 @@ public final class PhonePlayerActivity extends AppCompatActivity {
             tr("End of current video", "В конце видео")
         };
         int[] mins = {0, 15, 30, 45, 60, -1};
-        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle(tr("Sleep Timer", "Таймер сна"))
-            .setItems(labels, (d, which) -> {
-                int m = mins[which];
-                handler.removeCallbacks(sleepTimerTask);
-                if (m == 0) {
-                    sleepDeadlineMs = 0L;
-                    sleepEndOfVideo = false;
-                    showHud(tr("Sleep timer off", "Таймер сна выкл"));
-                } else if (m < 0) {
-                    sleepDeadlineMs = 0L;
-                    sleepEndOfVideo = true;
-                    showHud(tr("Will pause at end of video", "Пауза в конце видео"));
-                } else {
-                    sleepEndOfVideo = false;
-                    long delayMs = m * 60_000L;
-                    sleepDeadlineMs = System.currentTimeMillis() + delayMs;
-                    handler.postDelayed(sleepTimerTask, delayMs);
-                    showHud(tr("Sleep: ", "Сон: ") + labels[which]);
-                }
-                updateSleepButtonLabel();
-                scheduleHideControls();
-            })
-            .setOnDismissListener(d -> scheduleHideControls())
-            .show();
+        showPickerMenu(tr("Sleep Timer", "Таймер сна"), labels, -1, which -> {
+            int m = mins[which];
+            handler.removeCallbacks(sleepTimerTask);
+            if (m == 0) {
+                sleepDeadlineMs = 0L;
+                sleepEndOfVideo = false;
+                showHud(tr("Sleep timer off", "Таймер сна выкл"));
+            } else if (m < 0) {
+                sleepDeadlineMs = 0L;
+                sleepEndOfVideo = true;
+                showHud(tr("Will pause at end of video", "Пауза в конце видео"));
+            } else {
+                sleepEndOfVideo = false;
+                long delayMs = m * 60_000L;
+                sleepDeadlineMs = System.currentTimeMillis() + delayMs;
+                handler.postDelayed(sleepTimerTask, delayMs);
+                showHud(tr("Sleep: ", "Сон: ") + labels[which]);
+            }
+            updateSleepButtonLabel();
+        });
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -1807,21 +1933,15 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         for (int i = 0; i < SPEEDS.length; i++) {
             if (Math.abs(SPEEDS[i] - currentSpeed) < 0.01f) checked = i;
         }
-        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle(tr("Playback Speed", "Скорость"))
-            .setSingleChoiceItems(speedLabels, checked, (dialog, which) -> {
-                dialog.dismiss();
-                currentSpeed = SPEEDS[which];
-                if (player != null) {
-                    player.setPlaybackParameters(new PlaybackParameters(currentSpeed));
-                    syncPlaybackNotification();
-                }
-                if (speedBtn != null) speedBtn.setText(String.format(Locale.US, "%.2gx", currentSpeed));
-                showHud(String.format(Locale.US, "%.2gx", currentSpeed));
-                scheduleHideControls();
-            })
-            .setOnDismissListener(d -> scheduleHideControls())
-            .show();
+        showPickerMenu(tr("Playback Speed", "Скорость"), speedLabels, checked, which -> {
+            currentSpeed = SPEEDS[which];
+            if (player != null) {
+                player.setPlaybackParameters(new PlaybackParameters(currentSpeed));
+                syncPlaybackNotification();
+            }
+            if (speedBtn != null) speedBtn.setText(String.format(Locale.US, "%.2gx", currentSpeed));
+            showHud(String.format(Locale.US, "%.2gx", currentSpeed));
+        });
     }
 
     private void showQualityPicker() {
@@ -1830,34 +1950,29 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         for (int i = 0; i < qualities.size(); i++) {
             items[i] = (i == currentQualityIndex ? "✓ " : "") + qualities.get(i);
         }
-        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle(tr("Video Quality", "Качество видео"))
-            .setItems(items, (dialog, which) -> {
-                if (which != currentQualityIndex) {
-                    switchQualityInPlace(which);
-                }
-            })
-            .setOnDismissListener(d -> scheduleHideControls())
-            .show();
+        showPickerMenu(tr("Video Quality", "Качество видео"), items, currentQualityIndex, which -> {
+            if (which != currentQualityIndex) {
+                switchQualityInPlace(which);
+            }
+        });
     }
 
     private void showAudioPicker() {
         handler.removeCallbacks(hideControlsTask);
         String[] items = new String[translators.size()];
+        int selIdx = -1;
         for (int i = 0; i < translators.size(); i++) {
             AudioTrack t = translators.get(i);
-            items[i] = (t.id.equals(currentTranslatorId) ? "✓ " : "") + t.name;
+            boolean cur = t.id.equals(currentTranslatorId);
+            if (cur) selIdx = i;
+            items[i] = (cur ? "✓ " : "") + t.name;
         }
-        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle(tr("Audio Track / Voiceover", "Озвучка / Аудиодорожка"))
-            .setItems(items, (dialog, which) -> {
-                AudioTrack picked = translators.get(which);
-                if (!picked.id.equals(currentTranslatorId)) {
-                    requestSeamlessAudioSwitch(picked.id, picked.name);
-                }
-            })
-            .setOnDismissListener(d -> scheduleHideControls())
-            .show();
+        showPickerMenu(tr("Audio Track / Voiceover", "Озвучка / Аудиодорожка"), items, selIdx, which -> {
+            AudioTrack picked = translators.get(which);
+            if (!picked.id.equals(currentTranslatorId)) {
+                requestSeamlessAudioSwitch(picked.id, picked.name);
+            }
+        });
     }
 
     private void showSubtitlePicker() {
@@ -1876,35 +1991,30 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         final int idxStyle = labels.size();
         labels.add(tr("Style (Color & Background)", "Стиль (Цвет и фон)"));
 
-        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle(tr("Subtitles", "Субтитры"))
-            .setItems(labels.toArray(new String[0]), (dialog, which) -> {
-                if (which == 0) {
-                    subtitleLoadGen.incrementAndGet();
-                    currentSubtitleIndex = -1;
-                    activeCues = new ArrayList<>();
-                    lastCueIndex = 0;
-                    subtitleView.setVisibility(View.GONE);
-                    if (subBtn != null) subBtn.setText(getSubtitleButtonLabel());
-                    updateQuickSubSyncVisibility();
-                } else if (which <= subtitles.size()) {
-                    currentSubtitleIndex = which - 1;
-                    loadSubtitleTrack(currentSubtitleIndex);
-                    if (subBtn != null) subBtn.setText(getSubtitleButtonLabel());
-                    updateQuickSubSyncVisibility();
-                } else if (which == idxOnline) {
-                    searchOnlineSubtitles();
-                } else if (which == idxSync) {
-                    showSubtitleSyncDialog();
-                } else if (which == idxSize) {
-                    showSubtitleSizeDialog();
-                } else if (which == idxStyle) {
-                    showSubtitleStyleDialog();
-                }
-                scheduleHideControls();
-            })
-            .setOnDismissListener(d -> scheduleHideControls())
-            .show();
+        showPickerMenu(tr("Subtitles", "Субтитры"), labels.toArray(new String[0]), currentSubtitleIndex + 1, which -> {
+            if (which == 0) {
+                subtitleLoadGen.incrementAndGet();
+                currentSubtitleIndex = -1;
+                activeCues = new ArrayList<>();
+                lastCueIndex = 0;
+                subtitleView.setVisibility(View.GONE);
+                if (subBtn != null) subBtn.setText(getSubtitleButtonLabel());
+                updateQuickSubSyncVisibility();
+            } else if (which <= subtitles.size()) {
+                currentSubtitleIndex = which - 1;
+                loadSubtitleTrack(currentSubtitleIndex);
+                if (subBtn != null) subBtn.setText(getSubtitleButtonLabel());
+                updateQuickSubSyncVisibility();
+            } else if (which == idxOnline) {
+                searchOnlineSubtitles();
+            } else if (which == idxSync) {
+                showSubtitleSyncDialog();
+            } else if (which == idxSize) {
+                showSubtitleSizeDialog();
+            } else if (which == idxStyle) {
+                showSubtitleStyleDialog();
+            }
+        });
     }
 
     private void showSubtitleStyleDialog() {
