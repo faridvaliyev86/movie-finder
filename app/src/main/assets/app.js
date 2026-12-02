@@ -550,6 +550,7 @@
       const now = Date.now();
       if (key) map[key] = now;
       if (hit && hit.key && hit.key !== key) map[hit.key] = now;
+      removeFromWatchlist(item);
     } else {
       if (key) delete map[key];
       if (hit && hit.key) delete map[hit.key];
@@ -1203,6 +1204,22 @@
     return loadWatchlist().some(x => x.key === k || (item.imdbId && x.imdbId === item.imdbId));
   }
 
+  function removeFromWatchlist(itemOrKey) {
+    if (!itemOrKey) return false;
+    const k = typeof itemOrKey === 'string' ? itemOrKey : getTitleKey(itemOrKey);
+    const imdb = typeof itemOrKey === 'object' ? (itemOrKey.imdbId || '') : '';
+    if (!k && !imdb) return false;
+    const list = loadWatchlist();
+    const filtered = list.filter(x => !(
+      (k && x.key === k)
+      || (imdb && x.imdbId === imdb)
+      || (k && x.imdbId && ('imdb:' + x.imdbId) === k)
+    ));
+    if (filtered.length === list.length) return false;
+    saveWatchlist(filtered);
+    return true;
+  }
+
   function toggleWatchlist(item) {
     const k = getTitleKey(item);
     if (!k) return false;
@@ -1243,8 +1260,14 @@
   function setKeyWatched(key, watched) {
     if (!key) return;
     const map = Object.assign({}, loadWatchedMap());
-    if (watched) map[key] = Date.now();
-    else delete map[key];
+    if (watched) {
+      map[key] = Date.now();
+      if (!/#s\d+e\d+$/i.test(key)) {
+        removeFromWatchlist(key);
+      }
+    } else {
+      delete map[key];
+    }
     localStorage.setItem(WATCHED_KEY, JSON.stringify(map));
     invalidateLibraryCaches();
   }
@@ -5429,7 +5452,8 @@
         const next = !isItemWatched(item);
         setItemWatched(item, next);
         showToast(next ? t('toastWatched') : t('toastUnwatched'));
-        if (displayedItems.length > 0) renderMovieCards(displayedItems);
+        if (queryState.scope === 'watchlist') runImdbQuery(false);
+        else if (displayedItems.length > 0) renderMovieCards(displayedItems);
         renderHomeRails();
         renderForYouRail();
       } else if (val === 'share') {
@@ -5666,12 +5690,14 @@
     els.miniPlayPause.textContent = '';
     els.miniPlayPause.appendChild(createSvgPathIcon(playing ? 'M6 5h4v14H6zm8 0h4v14h-4z' : 'M8 5v14l11-7z', 18));
 
-    const volPct = Math.round((Number(state.volume) || 0) * 100);
+    const rawVol = Number(state.volume);
+    const volUnknown = !Number.isFinite(rawVol) || rawVol < 0;
+    const volPct = volUnknown ? 50 : Math.round(rawVol * 100);
     const volGuarded = isSlidingVol || Date.now() < volGuardUntilMs;
     if (!volGuarded) {
       els.volumeSlider.value = volPct;
       setSliderFill(els.volumeSlider);
-      els.volumePct.textContent = state.muted ? t('muteLabel') : (volPct + '%');
+      els.volumePct.textContent = state.muted ? t('muteLabel') : (volUnknown ? 'TV' : (volPct + '%'));
       if (els.btnMute) {
         els.btnMute.setAttribute('aria-pressed', String(Boolean(state.muted)));
       }
@@ -6257,7 +6283,7 @@
       const next = !isItemWatched(currentMovie);
       setItemWatched(currentMovie, next);
       renderMovieHeader();
-      if (queryState.scope === 'watchlist' && myListState.filter === 'unwatched') {
+      if (queryState.scope === 'watchlist') {
         runImdbQuery(false);
       } else if (displayedItems.length > 0) {
         renderMovieCards(displayedItems);

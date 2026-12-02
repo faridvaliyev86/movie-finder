@@ -385,7 +385,7 @@ public final class StreamProxyService extends Service {
                 acquireWifiLock();
             } else {
                 mainHandler.removeCallbacks(pauseLockReleaseTask);
-                mainHandler.postDelayed(pauseLockReleaseTask, 120_000L);
+                mainHandler.postDelayed(pauseLockReleaseTask, 900_000L);
             }
             currentPosMs = Math.max(0L, posMs);
             currentDurMs = Math.max(0L, durMs);

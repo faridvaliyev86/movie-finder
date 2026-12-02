@@ -1586,17 +1586,30 @@ public final class MainActivity extends AppCompatActivity {
         });
     }
 
-    /** One list with Google TV / Chromecast routes and DLNA TVs together, plus a 1-tap reconnect row. */
+    /** One list with Google TV / Chromecast routes and DLNA TVs together, scanning live with MulticastLock. */
     private void showUnifiedChooserDialog() {
         if (isFinishing() || isDestroyed()) return;
         List<TvRow> rows = new ArrayList<>();
         List<String> labels = new ArrayList<>();
         List<TvRow> castRows = new ArrayList<>();
         List<TvRow> dlnaRows = new ArrayList<>();
-        final boolean[] dlnaScanDone = {false};
+        final boolean[] scanWindowDone = {false};
+        final android.os.Handler scanHandler = new android.os.Handler(android.os.Looper.getMainLooper());
         SharedPreferences tvSp = getSharedPreferences(PREFS_TV_CACHE, MODE_PRIVATE);
         final String lastName = tvSp.getString("last_name", "");
         final String lastProtocol = tvSp.getString("last_protocol", "");
+
+        // Hold a Wi-Fi MulticastLock while scanning so Samsung/Android doesn't drop mDNS/SSDP replies
+        android.net.wifi.WifiManager.MulticastLock mLock = null;
+        try {
+            android.net.wifi.WifiManager wm = (android.net.wifi.WifiManager) getApplicationContext().getSystemService(WIFI_SERVICE);
+            if (wm != null) {
+                mLock = wm.createMulticastLock("MovieFinder:TvScan");
+                mLock.setReferenceCounted(false);
+                mLock.acquire();
+            }
+        } catch (Exception ignored) {}
+        final android.net.wifi.WifiManager.MulticastLock finalMulticastLock = mLock;
 
         android.widget.ArrayAdapter<String> adapter = new android.widget.ArrayAdapter<>(
             this, android.R.layout.simple_list_item_1, labels
@@ -1609,12 +1622,12 @@ public final class MainActivity extends AppCompatActivity {
             }
             rows.addAll(castRows);
             rows.addAll(dlnaRows);
-            if (!dlnaScanDone[0]) {
+            if (!scanWindowDone[0]) {
                 rows.add(new TvRow("info", "", "Scanning Wi-Fi for TVs…"));
             } else if (castRows.isEmpty() && dlnaRows.isEmpty()) {
-                rows.add(new TvRow("info", "", "No TVs found. Check the TV is on and on the same Wi-Fi."));
+                rows.add(new TvRow("info", "", "No TVs found. Check the TV is on the same Wi-Fi."));
+                rows.add(new TvRow("rescan", "", "↻  Scan again"));
             }
-            rows.add(new TvRow("castpicker", "", "Other Google TV / Chromecast…"));
             labels.clear();
             for (TvRow r : rows) labels.add(r.label);
             adapter.notifyDataSetChanged();
@@ -1664,7 +1677,8 @@ public final class MainActivity extends AppCompatActivity {
                     }
                 };
                 router.addCallback(selector, routerCallback,
-                    androidx.mediarouter.media.MediaRouter.CALLBACK_FLAG_PERFORM_ACTIVE_SCAN);
+                    androidx.mediarouter.media.MediaRouter.CALLBACK_FLAG_PERFORM_ACTIVE_SCAN
+                        | androidx.mediarouter.media.MediaRouter.CALLBACK_FLAG_REQUEST_DISCOVERY);
             } catch (Exception ignored) {
                 router = null;
                 routerCallback = null;
@@ -1680,12 +1694,40 @@ public final class MainActivity extends AppCompatActivity {
             .setNegativeButton("Cancel", (d, w) -> pendingUnifiedCast = null)
             .setOnCancelListener(d -> pendingUnifiedCast = null)
             .create();
+        Runnable finishScanTimer = () -> {
+            if (isFinishing() || isDestroyed() || !dialog.isShowing()) return;
+            scanWindowDone[0] = true;
+            refreshCast.run();
+            rebuild.run();
+        };
         dialog.setOnDismissListener(d -> {
+            scanHandler.removeCallbacks(finishScanTimer);
             if (finalRouter != null && finalCallback != null) {
                 try { finalRouter.removeCallback(finalCallback); } catch (Exception ignored) {}
             }
+            if (finalMulticastLock != null && finalMulticastLock.isHeld()) {
+                try { finalMulticastLock.release(); } catch (Exception ignored) {}
+            }
         });
         dialog.show();
+
+        // Give Chromecast mDNS up to 5.5s to respond before declaring scan complete
+        scanHandler.postDelayed(finishScanTimer, 5500L);
+
+        Runnable runDlnaScan = () -> {
+            if (dlnaController != null) {
+                dlnaController.discoverDevices(found -> {
+                    if (isFinishing() || isDestroyed() || !dialog.isShowing()) return;
+                    dlnaRows.clear();
+                    for (DlnaController.DlnaDevice dev : found) {
+                        dlnaRows.add(new TvRow("dlna", dev.udn, dev.friendlyName + "  ·  Samsung / DLNA"));
+                    }
+                    refreshCast.run();
+                    rebuild.run();
+                });
+            }
+        };
+        runDlnaScan.run();
 
         android.widget.ListView listView = dialog.getListView();
         if (listView != null) {
@@ -1693,6 +1735,15 @@ public final class MainActivity extends AppCompatActivity {
                 if (which < 0 || which >= rows.size()) return;
                 TvRow row = rows.get(which);
                 if ("info".equals(row.kind)) return;
+                if ("rescan".equals(row.kind)) {
+                    scanWindowDone[0] = false;
+                    refreshCast.run();
+                    rebuild.run();
+                    scanHandler.removeCallbacks(finishScanTimer);
+                    scanHandler.postDelayed(finishScanTimer, 5500L);
+                    runDlnaScan.run();
+                    return;
+                }
                 if ("reconnect".equals(row.kind)) {
                     dialog.dismiss();
                     reconnectLastTv(true);
@@ -1701,13 +1752,12 @@ public final class MainActivity extends AppCompatActivity {
                 CastController.PendingCastRequest req = pendingUnifiedCast;
                 pendingUnifiedCast = null;
                 dialog.dismiss();
-                if ("castpicker".equals(row.kind) || "cast".equals(row.kind)) {
+                if ("cast".equals(row.kind)) {
                     if (dlnaController != null && dlnaController.isConnected()) dlnaController.disconnect();
                     if (castController == null) return;
-                    boolean direct = "cast".equals(row.kind) && castController.connectToRouteId(row.id, req);
+                    boolean direct = castController.connectToRouteId(row.id, req);
                     if (!direct) {
-                        if (req != null) castController.castMedia(req);
-                        else castController.openCastPicker();
+                        emitEventToUi("error", "Could not connect to TV. Try scanning again.");
                     }
                 } else if ("dlna".equals(row.kind) && dlnaController != null) {
                     DlnaController.DlnaDevice dev = dlnaController.getKnownDevice(row.id);
@@ -1717,22 +1767,6 @@ public final class MainActivity extends AppCompatActivity {
                     if (req != null) dlnaController.castMedia(req);
                 }
             });
-        }
-
-        if (dlnaController != null) {
-            dlnaController.discoverDevices(found -> {
-                if (isFinishing() || isDestroyed() || !dialog.isShowing()) return;
-                dlnaScanDone[0] = true;
-                dlnaRows.clear();
-                for (DlnaController.DlnaDevice dev : found) {
-                    dlnaRows.add(new TvRow("dlna", dev.udn, dev.friendlyName + "  ·  Samsung / DLNA"));
-                }
-                refreshCast.run();
-                rebuild.run();
-            });
-        } else {
-            dlnaScanDone[0] = true;
-            rebuild.run();
         }
     }
 

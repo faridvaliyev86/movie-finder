@@ -13,6 +13,7 @@ import androidx.mediarouter.app.MediaRouteDialogFactory;
 import androidx.mediarouter.media.MediaRouteSelector;
 import androidx.mediarouter.media.MediaRouter;
 
+import com.google.android.gms.cast.Cast;
 import com.google.android.gms.cast.CastDevice;
 import com.google.android.gms.cast.MediaInfo;
 import com.google.android.gms.cast.MediaLoadOptions;
@@ -140,7 +141,41 @@ public final class CastController {
     private double currentPlaybackRate = 1.0;
     private boolean polling;
     private boolean activityVisible = true;
+    private boolean volumeKnown = false;
+    private boolean userInitiatedDisconnect = false;
+    private String lastConnectedRouteId = "";
+    private long lastActiveMediaMs = 0L;
+    private long lastHeartbeatMs = 0L;
+    private int autoReconnectAttempts = 0;
+    private static final long[] RECONNECT_DELAYS_MS = {2500L, 6000L, 12000L, 20000L};
+    private MediaRouter.Callback passiveDiscoveryCallback;
+    private boolean passiveDiscoveryActive = false;
     private volatile boolean holdingProxyForReconnect = false;
+    private final Cast.Listener castVolumeListener = new Cast.Listener() {
+        @Override
+        public void onVolumeChanged() {
+            volumeKnown = true;
+            emitState();
+        }
+    };
+    private final Runnable autoReconnectTask = new Runnable() {
+        @Override
+        public void run() {
+            if (isConnected() || userInitiatedDisconnect) {
+                autoReconnectAttempts = 0;
+                return;
+            }
+            if (lastConnectedRouteId.isEmpty() || autoReconnectAttempts >= RECONNECT_DELAYS_MS.length) {
+                return;
+            }
+            autoReconnectAttempts++;
+            Log.i(TAG, "Auto-reconnecting Cast session (attempt " + autoReconnectAttempts + ")");
+            boolean triggered = connectToRouteId(lastConnectedRouteId, null);
+            if (!triggered && autoReconnectAttempts < RECONNECT_DELAYS_MS.length) {
+                handler.postDelayed(this, RECONNECT_DELAYS_MS[autoReconnectAttempts]);
+            }
+        }
+    };
     private final Runnable delayedProxyStopTask = new Runnable() {
         @Override
         public void run() {
@@ -164,6 +199,12 @@ public final class CastController {
         @Override
         public void run() {
             if (!polling) return;
+            long now = System.currentTimeMillis();
+            RemoteMediaClient client = getRemoteMediaClient();
+            if (client != null && now - lastHeartbeatMs >= 45_000L) {
+                lastHeartbeatMs = now;
+                try { client.requestStatus(); } catch (Exception ignored) {}
+            }
             emitState();
             // Slow down (not stop) while the app is in the background: lock-screen card and resume
             // position still need occasional updates, but 1s polling wastes battery when nobody looks.
@@ -194,6 +235,9 @@ public final class CastController {
         @Override
         public void onSessionStarted(@NonNull CastSession session, @NonNull String sessionId) {
             holdingProxyForReconnect = false;
+            userInitiatedDisconnect = false;
+            autoReconnectAttempts = 0;
+            handler.removeCallbacks(autoReconnectTask);
             handler.removeCallbacks(delayedProxyStopTask);
             attachSession(session);
             String name = getDeviceName(session);
@@ -229,28 +273,42 @@ public final class CastController {
         public void onSessionEnded(@NonNull CastSession session, int error) {
             detachSession();
             handler.removeCallbacks(delayedProxyStopTask);
-            if (error == 0) {
+            handler.removeCallbacks(autoReconnectTask);
+            boolean recentlyPlaying = (System.currentTimeMillis() - lastActiveMediaMs) < 30_000L;
+            boolean proxyActive = LocalStreamProxy.getInstance().isActivelyStreaming();
+            boolean unexpectedDrop = !userInitiatedDisconnect && (error != 0 || proxyActive || recentlyPlaying);
+            userInitiatedDisconnect = false;
+            if (!unexpectedDrop) {
                 holdingProxyForReconnect = false;
                 StreamProxyService.stop(activity);
+                listener.onCastEvent("disconnected", "Disconnected from TV");
             } else {
-                // Keep local stream proxy alive during unexpected drops (60s+, extended while TV keeps fetching video)
+                // Keep local stream proxy alive during unexpected drops and silently rejoin the TV session
                 holdingProxyForReconnect = true;
-                Log.w(TAG, "Cast session ended unexpectedly (code " + error + "), holding proxy 60s+");
-                handler.postDelayed(delayedProxyStopTask, 60_000L);
+                Log.w(TAG, "Cast session ended unexpectedly (code " + error + "), holding proxy & auto-reconnecting");
+                handler.postDelayed(delayedProxyStopTask, 90_000L);
+                if (!lastConnectedRouteId.isEmpty() && autoReconnectAttempts < RECONNECT_DELAYS_MS.length) {
+                    handler.postDelayed(autoReconnectTask, RECONNECT_DELAYS_MS[autoReconnectAttempts]);
+                } else {
+                    listener.onCastEvent("disconnected", "Disconnected from TV");
+                }
             }
-            listener.onCastEvent("disconnected", "Disconnected from TV");
             emitState();
         }
 
         @Override
         public void onSessionResuming(@NonNull CastSession session, @NonNull String sessionId) {
             holdingProxyForReconnect = false;
+            handler.removeCallbacks(autoReconnectTask);
             handler.removeCallbacks(delayedProxyStopTask);
         }
 
         @Override
         public void onSessionResumed(@NonNull CastSession session, boolean wasSuspended) {
             holdingProxyForReconnect = false;
+            userInitiatedDisconnect = false;
+            autoReconnectAttempts = 0;
+            handler.removeCallbacks(autoReconnectTask);
             handler.removeCallbacks(delayedProxyStopTask);
             attachSession(session);
             emitState();
@@ -336,10 +394,37 @@ public final class CastController {
 
     public void setActivityVisible(boolean visible) {
         activityVisible = visible;
+        if (visible) {
+            startPassiveDiscovery();
+        } else {
+            stopPassiveDiscovery();
+        }
         if (visible && polling) {
             handler.removeCallbacks(pollTask);
             handler.post(pollTask);
         }
+    }
+
+    public void startPassiveDiscovery() {
+        if (passiveDiscoveryActive || castContext == null) return;
+        try {
+            MediaRouteSelector selector = castContext.getMergedSelector();
+            MediaRouter router = MediaRouter.getInstance(activity);
+            if (selector == null || router == null) return;
+            if (passiveDiscoveryCallback == null) {
+                passiveDiscoveryCallback = new MediaRouter.Callback() {};
+            }
+            router.addCallback(selector, passiveDiscoveryCallback, MediaRouter.CALLBACK_FLAG_REQUEST_DISCOVERY);
+            passiveDiscoveryActive = true;
+        } catch (Exception ignored) {}
+    }
+
+    public void stopPassiveDiscovery() {
+        if (!passiveDiscoveryActive || passiveDiscoveryCallback == null) return;
+        passiveDiscoveryActive = false;
+        try {
+            MediaRouter.getInstance(activity).removeCallback(passiveDiscoveryCallback);
+        } catch (Exception ignored) {}
     }
 
     public CastController(AppCompatActivity activity, StateListener listener) {
@@ -385,6 +470,9 @@ public final class CastController {
 
     public void onDestroy() {
         holdingProxyForReconnect = false;
+        userInitiatedDisconnect = true;
+        stopPassiveDiscovery();
+        handler.removeCallbacks(autoReconnectTask);
         handler.removeCallbacks(delayedProxyStopTask);
         stopPolling();
         if (sessionManager != null) {
@@ -393,8 +481,11 @@ public final class CastController {
             } catch (Exception ignored) {}
         }
         castWorker.shutdownNow();
-        if (currentSession != null && currentSession.getRemoteMediaClient() != null) {
-            currentSession.getRemoteMediaClient().unregisterCallback(mediaCallback);
+        if (currentSession != null) {
+            try { currentSession.removeCastListener(castVolumeListener); } catch (Exception ignored) {}
+            if (currentSession.getRemoteMediaClient() != null) {
+                currentSession.getRemoteMediaClient().unregisterCallback(mediaCallback);
+            }
         }
     }
 
@@ -683,6 +774,7 @@ public final class CastController {
             if (currentSession != null && currentSession.isConnected()) {
                 try {
                     double clamped = Math.max(0.0, Math.min(1.0, level));
+                    volumeKnown = true;
                     currentSession.setVolume(clamped);
                     emitState();
                 } catch (Exception ignored) {
@@ -695,7 +787,9 @@ public final class CastController {
         activity.runOnUiThread(() -> {
             if (currentSession != null && currentSession.isConnected()) {
                 try {
-                    double next = Math.max(0.0, Math.min(1.0, currentSession.getVolume() + delta));
+                    double base = volumeKnown ? currentSession.getVolume() : 0.5;
+                    double next = Math.max(0.0, Math.min(1.0, base + delta));
+                    volumeKnown = true;
                     currentSession.setVolume(next);
                     emitState();
                 } catch (Exception ignored) {
@@ -729,6 +823,9 @@ public final class CastController {
 
     public void disconnect() {
         activity.runOnUiThread(() -> {
+            userInitiatedDisconnect = true;
+            autoReconnectAttempts = 0;
+            handler.removeCallbacks(autoReconnectTask);
             pendingCast = null;
             boolean endedViaSessionManager = false;
             try {
@@ -772,7 +869,11 @@ public final class CastController {
             boolean connected = isConnected();
             obj.put("connected", connected);
             obj.put("deviceName", connected ? getDeviceName(currentSession) : "");
-            obj.put("volume", connected ? currentSession.getVolume() : 0.5);
+            double rawVol = connected ? currentSession.getVolume() : 0.5;
+            if (connected && !Double.isNaN(rawVol) && rawVol > 0.001) {
+                volumeKnown = true;
+            }
+            obj.put("volume", connected ? (volumeKnown ? rawVol : -1.0) : 0.5);
             obj.put("muted", connected && currentSession.isMute());
 
             RemoteMediaClient client = getRemoteMediaClient();
@@ -780,6 +881,7 @@ public final class CastController {
                 int state = client.getPlayerState();
                 MediaInfo info = client.getMediaInfo();
                 boolean hasMedia = info != null && state != MediaStatus.PLAYER_STATE_IDLE && state != MediaStatus.PLAYER_STATE_UNKNOWN;
+                if (hasMedia) lastActiveMediaMs = System.currentTimeMillis();
                 obj.put("playerState", hasMedia ? playerStateName(state) : "IDLE");
                 obj.put("positionSec", hasMedia ? Math.max(0.0, client.getApproximateStreamPosition() / 1000.0) : 0.0);
                 long dur = hasMedia ? client.getStreamDuration() : 0L;
@@ -858,11 +960,24 @@ public final class CastController {
     }
 
     private void attachSession(CastSession session) {
-        if (currentSession != null && currentSession.getRemoteMediaClient() != null) {
-            currentSession.getRemoteMediaClient().unregisterCallback(mediaCallback);
+        if (currentSession != null) {
+            try { currentSession.removeCastListener(castVolumeListener); } catch (Exception ignored) {}
+            if (currentSession.getRemoteMediaClient() != null) {
+                currentSession.getRemoteMediaClient().unregisterCallback(mediaCallback);
+            }
         }
         currentSession = session;
+        volumeKnown = session != null && !Double.isNaN(session.getVolume()) && session.getVolume() > 0.001;
         connectedFlag = session != null && session.isConnected();
+        if (session != null) {
+            try { session.addCastListener(castVolumeListener); } catch (Exception ignored) {}
+            try {
+                MediaRouter.RouteInfo route = MediaRouter.getInstance(activity).getSelectedRoute();
+                if (route != null && !route.isDefault() && route.getId() != null && !route.getId().isEmpty()) {
+                    lastConnectedRouteId = route.getId();
+                }
+            } catch (Exception ignored) {}
+        }
         RemoteMediaClient client = getRemoteMediaClient();
         if (client != null) {
             client.registerCallback(mediaCallback);
@@ -873,10 +988,14 @@ public final class CastController {
 
     private void detachSession() {
         stopPolling();
-        if (currentSession != null && currentSession.getRemoteMediaClient() != null) {
-            currentSession.getRemoteMediaClient().unregisterCallback(mediaCallback);
+        if (currentSession != null) {
+            try { currentSession.removeCastListener(castVolumeListener); } catch (Exception ignored) {}
+            if (currentSession.getRemoteMediaClient() != null) {
+                currentSession.getRemoteMediaClient().unregisterCallback(mediaCallback);
+            }
         }
         currentSession = null;
+        volumeKnown = false;
         connectedFlag = false;
     }
 

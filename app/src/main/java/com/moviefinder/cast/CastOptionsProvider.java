@@ -33,7 +33,8 @@ public final class CastOptionsProvider implements OptionsProvider {
             .setReceiverApplicationId(CastMediaControlIntent.DEFAULT_MEDIA_RECEIVER_APPLICATION_ID)
             .setCastMediaOptions(mediaOptions)
             .setLaunchOptions(launchOptions)
-            .setStopReceiverApplicationWhenEndingSession(true)
+            .setStopReceiverApplicationWhenEndingSession(false)
+            .setEnableReconnectionService(true)
             .setResumeSavedSession(true)
             .build();
     }

@@ -1588,10 +1588,19 @@
 
 .remote-footer-actions {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: var(--sp-2);
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
   border-top: 1px solid var(--nf-divider);
   padding-top: var(--sp-3);
+}
+
+.remote-footer-actions > .nf-btn {
+  min-width: 0;
+  padding-left: 6px;
+  padding-right: 6px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* ==========================================================================
