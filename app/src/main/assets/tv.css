@@ -13,6 +13,11 @@ body.is-tv {
   -webkit-font-smoothing: antialiased;
 }
 
+body.is-tv *:focus,
+body.is-tv *:focus-visible {
+  outline: none !important;
+}
+
 /* Hide phone-only chrome AND duplicate top horizontal scope tabs on TV */
 body.is-tv .nf-topbar,
 body.is-tv .nf-bottom-nav,
@@ -21,11 +26,6 @@ body.is-tv #connectedBanner,
 body.is-tv #homeNavPills,
 body.is-tv #detailCastBtn,
 body.is-tv #downloadMovieBtn,
-body.is-tv *:focus,
-body.is-tv *:focus-visible {
-  outline: none !important;
-}
-
 body.is-tv #detailShareBtn,
 body.is-tv #detailOpenOnTvBtn,
 body.is-tv #searchBackBtn,
