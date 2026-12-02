@@ -222,6 +222,8 @@ public final class MainActivity extends AppCompatActivity {
     private volatile double nextCastDurationSec = 0.0;
     private String pendingExtractReqId = null;
     private boolean extractAutoHid = false;
+    private final android.os.Handler extractHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+    private Runnable pendingChallengeRevealTask = null;
     private CastController.PendingCastRequest pendingUnifiedCast = null;
 
     @SuppressLint({"SetJavaScriptEnabled", "SourceLockedOrientationActivity"})
@@ -1840,17 +1842,35 @@ public final class MainActivity extends AppCompatActivity {
         });
     }
 
+    private void cancelPendingChallengeReveal() {
+        if (pendingChallengeRevealTask != null) {
+            extractHandler.removeCallbacks(pendingChallengeRevealTask);
+            pendingChallengeRevealTask = null;
+        }
+    }
+
     private void handleRezkaExtractResult(String json) {
         String reqId = pendingExtractReqId;
         if (reqId == null) return;
         try {
             JSONObject obj = new JSONObject(json);
             if (obj.optBoolean("challenge", false)) {
-                // Let the user's browser complete the site's own verification visibly; keep pendingExtractReqId active
-                extractAutoHid = true;
-                siteContainer.setVisibility(View.VISIBLE);
+                // Most JS checks (e.g. Anubis) auto-pass in 2-4s without user interaction.
+                // Wait silently for 6s before showing the browser overlay so playback never flashes HDRezka.
+                if (pendingChallengeRevealTask == null && siteContainer.getVisibility() != View.VISIBLE) {
+                    final String waitingReq = reqId;
+                    pendingChallengeRevealTask = () -> {
+                        pendingChallengeRevealTask = null;
+                        if (waitingReq.equals(pendingExtractReqId) && !isFinishing() && !isDestroyed()) {
+                            extractAutoHid = true;
+                            siteContainer.setVisibility(View.VISIBLE);
+                        }
+                    };
+                    extractHandler.postDelayed(pendingChallengeRevealTask, 6500L);
+                }
                 return;
             }
+            cancelPendingChallengeReveal();
             pendingExtractReqId = null;
             if (extractAutoHid) {
                 extractAutoHid = false;
@@ -1863,6 +1883,7 @@ public final class MainActivity extends AppCompatActivity {
                 replyToJs(reqId, true, json);
             }
         } catch (Exception e) {
+            cancelPendingChallengeReveal();
             pendingExtractReqId = null;
             replyToJs(reqId, false, "Could not parse movie details");
         }
