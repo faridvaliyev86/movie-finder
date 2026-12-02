@@ -321,13 +321,45 @@
   position: absolute;
   top: 5px;
   left: 5px;
-  padding: 2px 5px;
-  border-radius: 3px;
+  padding: 2px 6px;
+  border-radius: 5px;
   background: rgba(0, 0, 0, 0.78);
   color: var(--nf-scrim-gold);
   font-size: 10px;
   font-weight: 800;
   line-height: 1.2;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+/* Color-coded IMDb rating tiers for instant visual scanning */
+.nf-poster-rating.tier-elite {
+  background: rgba(180, 128, 8, 0.90);
+  color: #FFF8DC;
+  border-color: rgba(255, 215, 64, 0.78);
+}
+
+.nf-poster-rating.tier-great {
+  background: rgba(18, 128, 66, 0.90);
+  color: #E8FFF1;
+  border-color: rgba(74, 222, 128, 0.58);
+}
+
+.nf-poster-rating.tier-good {
+  background: rgba(29, 98, 184, 0.88);
+  color: #EBF4FF;
+  border-color: rgba(96, 165, 250, 0.54);
+}
+
+.nf-poster-rating.tier-mid {
+  background: rgba(48, 48, 56, 0.90);
+  color: #E4E4E7;
+  border-color: rgba(255, 255, 255, 0.20);
+}
+
+.nf-poster-rating.tier-low {
+  background: rgba(165, 36, 36, 0.90);
+  color: #FFE4E6;
+  border-color: rgba(248, 113, 113, 0.55);
 }
 
 .nf-poster-watched {

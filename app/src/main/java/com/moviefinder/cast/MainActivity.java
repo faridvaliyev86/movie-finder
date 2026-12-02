@@ -466,6 +466,18 @@ public final class MainActivity extends AppCompatActivity {
                         }
                     });
                 }
+
+                @Override
+                public void onSearchQuery(String queryText) {
+                    runOnUiThread(() -> {
+                        if (uiWebView != null && !isDestroyed()) {
+                            uiWebView.evaluateJavascript(
+                                "window.__onVoiceSearchResult && window.__onVoiceSearchResult(" + JSONObject.quote(queryText) + ")",
+                                null
+                            );
+                        }
+                    });
+                }
             });
             tvSyncServer.start();
         }
@@ -2074,6 +2086,15 @@ public final class MainActivity extends AppCompatActivity {
             workers.execute(() -> TvSyncServer.openMovieOnTv(
                 MainActivity.this,
                 movieJson,
+                (ok, msg) -> replyToJs(requestId, ok, msg)
+            ));
+        }
+
+        @JavascriptInterface
+        public void sendSearchToTvApp(String requestId, String query) {
+            workers.execute(() -> TvSyncServer.sendSearchToTv(
+                MainActivity.this,
+                query,
                 (ok, msg) -> replyToJs(requestId, ok, msg)
             ));
         }

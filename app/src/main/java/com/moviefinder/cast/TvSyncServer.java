@@ -43,6 +43,7 @@ public final class TvSyncServer {
     public interface SyncListener {
         void onSyncPayload(String jsonPayload);
         void onOpenMovie(String movieJson);
+        void onSearchQuery(String queryText);
     }
 
     public interface PushCallback {
@@ -195,7 +196,7 @@ public final class TvSyncServer {
                 writeResponse(s.getOutputStream(), 200, "application/json", latestLibraryJson);
                 return;
             }
-            if (!"POST".equals(method) || (!"/sync".equals(path) && !"/open".equals(path))) {
+            if (!"POST".equals(method) || (!"/sync".equals(path) && !"/open".equals(path) && !"/search".equals(path))) {
                 writeResponse(s.getOutputStream(), 404, "text/plain", "Not Found");
                 return;
             }
@@ -217,6 +218,7 @@ public final class TvSyncServer {
             String json = new String(body, StandardCharsets.UTF_8);
             if (listener != null) {
                 if ("/open".equals(path)) listener.onOpenMovie(json);
+                else if ("/search".equals(path)) listener.onSearchQuery(json);
                 else listener.onSyncPayload(json);
             }
             writeResponse(s.getOutputStream(), 200, "text/plain", "OK");
@@ -395,6 +397,30 @@ public final class TvSyncServer {
                 cb.onResult(true, "Opening on " + tv.name);
             } else {
                 cb.onResult(false, "TV could not open movie (HTTP " + code + ")");
+            }
+        } catch (Exception e) {
+            cb.onResult(false, "Could not reach TV: " + e.getMessage());
+        }
+    }
+
+    /** Phone-side helper: sends a search query typed on the phone straight to the TV app. */
+    public static void sendSearchToTv(Context ctx, String query, PushCallback cb) {
+        String q = query == null ? "" : query.trim();
+        if (q.isEmpty()) {
+            cb.onResult(false, "Type a movie name first");
+            return;
+        }
+        DiscoveredTv tv = discoverTv(ctx, "", 2200);
+        if (tv == null) {
+            cb.onResult(false, "Movie Finder TV not found on Wi-Fi. Open Movie Finder on your Google TV first.");
+            return;
+        }
+        try {
+            int code = httpPostJson("http://" + tv.host + ":" + tv.port + "/search", q);
+            if (code >= 200 && code < 300) {
+                cb.onResult(true, "Searching on " + tv.name);
+            } else {
+                cb.onResult(false, "TV could not search (HTTP " + code + ")");
             }
         } catch (Exception e) {
             cb.onResult(false, "Could not reach TV: " + e.getMessage());

@@ -5681,9 +5681,19 @@
       item.rating = parseFloat(item.ratingText) || 0;
     }
 
+    const ratingTierClass = (txt) => {
+      const n = parseFloat(txt);
+      if (!Number.isFinite(n) || n <= 0) return '';
+      if (n >= 9.0) return ' tier-elite';
+      if (n >= 8.0) return ' tier-great';
+      if (n >= 7.0) return ' tier-good';
+      if (n >= 6.0) return ' tier-mid';
+      return ' tier-low';
+    };
+
     if (item.ratingText) {
       const ratingTag = document.createElement('span');
-      ratingTag.className = 'nf-poster-rating';
+      ratingTag.className = 'nf-poster-rating' + ratingTierClass(item.ratingText);
       ratingTag.textContent = '★ ' + item.ratingText;
       card.appendChild(ratingTag);
     } else if (item.imdbId && /^tt\d+$/i.test(item.imdbId)) {
@@ -5694,7 +5704,7 @@
         item.ratingText = val;
         item.rating = parseFloat(val) || 0;
         const tag = document.createElement('span');
-        tag.className = 'nf-poster-rating';
+        tag.className = 'nf-poster-rating' + ratingTierClass(val);
         tag.textContent = '★ ' + val;
         card.appendChild(tag);
       };
@@ -7326,6 +7336,35 @@
   if (tvVoiceSearchBtn) {
     tvVoiceSearchBtn.addEventListener('click', () => {
       if (native && native.startVoiceSearch) native.startVoiceSearch();
+    });
+  }
+  const sendSearchToTvBtn = document.getElementById('sendSearchToTvBtn');
+  if (sendSearchToTvBtn) {
+    sendSearchToTvBtn.addEventListener('click', () => {
+      const q = els.searchInput ? els.searchInput.value.trim() : '';
+      if (!q) {
+        showToast(t('searchPlaceholder'));
+        return;
+      }
+      if (!native || !native.sendSearchToTvApp) {
+        showToast(t('toastAndroidOnly'));
+        return;
+      }
+      const reqId = 'tvq' + (++reqSeq);
+      new Promise((resolve, reject) => {
+        pendingRequests.set(reqId, { resolve, reject });
+        native.sendSearchToTvApp(reqId, q);
+        setTimeout(() => {
+          if (pendingRequests.has(reqId)) {
+            pendingRequests.delete(reqId);
+            reject(new Error('Timeout'));
+          }
+        }, 8000);
+      }).then((msg) => {
+        showToast(msg || 'Searching on Google TV');
+      }).catch((err) => {
+        showToast(t('tvSyncFailed', { err: err && err.message ? err.message : String(err) }));
+      });
     });
   }
   const tvSyncAddressEl = document.getElementById('tvSyncAddress');
