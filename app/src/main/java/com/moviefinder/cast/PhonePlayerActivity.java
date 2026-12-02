@@ -294,6 +294,16 @@ public final class PhonePlayerActivity extends AppCompatActivity {
     // Sleep timer state
     private long sleepDeadlineMs = 0L;
     private boolean sleepEndOfVideo = false;
+    private boolean activityStopped = false;
+    private String lastSubtitleText = "";
+    private final Runnable sleepTimerTask = () -> {
+        if (sleepDeadlineMs <= 0L) return;
+        sleepDeadlineMs = 0L;
+        updateSleepButtonLabel();
+        if (player != null && player.isPlaying()) player.pause();
+        showHud(tr("Sleep timer paused playback", "Таймер сна поставил паузу"));
+        setControlsVisible(true);
+    };
 
     private final List<String> qualities = new ArrayList<>();
     private final List<StreamVariant> streams = new ArrayList<>();
@@ -384,9 +394,10 @@ public final class PhonePlayerActivity extends AppCompatActivity {
                 updateSubtitleOverlay((int) pos);
                 updateSkipIntroVisibility(pos, dur);
                 updatePlayPauseLabel();
-                syncPlaybackNotification();
             }
-            handler.postDelayed(this, 250L);
+            if (!activityStopped) {
+                handler.postDelayed(this, 250L);
+            }
         }
     };
 
@@ -804,7 +815,10 @@ public final class PhonePlayerActivity extends AppCompatActivity {
             @Override
             public void onStopTrackingTouch(SeekBar bar) {
                 isSeeking = false;
-                if (player != null) player.seekTo(bar.getProgress());
+                if (player != null) {
+                    player.seekTo(bar.getProgress());
+                    syncPlaybackNotification();
+                }
                 scheduleHideControls();
             }
         });
@@ -1004,6 +1018,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
             .setTitle(tr("Sleep Timer", "Таймер сна"))
             .setItems(labels, (d, which) -> {
                 int m = mins[which];
+                handler.removeCallbacks(sleepTimerTask);
                 if (m == 0) {
                     sleepDeadlineMs = 0L;
                     sleepEndOfVideo = false;
@@ -1014,7 +1029,9 @@ public final class PhonePlayerActivity extends AppCompatActivity {
                     showHud(tr("Will pause at end of video", "Пауза в конце видео"));
                 } else {
                     sleepEndOfVideo = false;
-                    sleepDeadlineMs = System.currentTimeMillis() + m * 60_000L;
+                    long delayMs = m * 60_000L;
+                    sleepDeadlineMs = System.currentTimeMillis() + delayMs;
+                    handler.postDelayed(sleepTimerTask, delayMs);
                     showHud(tr("Sleep: ", "Сон: ") + labels[which]);
                 }
                 updateSleepButtonLabel();
@@ -1152,7 +1169,15 @@ public final class PhonePlayerActivity extends AppCompatActivity {
 
         Map<String, String> headers = new HashMap<>();
         if (!referer.isEmpty()) headers.put("Referer", referer);
-        if (!cookie.isEmpty()) headers.put("Cookie", cookie);
+        if (!cookie.isEmpty() && !referer.isEmpty()) {
+            try {
+                String streamHost = new URL(streamUrl).getHost();
+                String refHost = new URL(referer).getHost();
+                if (sameDomainHost(streamHost, refHost)) {
+                    headers.put("Cookie", cookie);
+                }
+            } catch (Exception ignored) {}
+        }
 
         DefaultHttpDataSource.Factory httpFactory = new DefaultHttpDataSource.Factory()
             .setAllowCrossProtocolRedirects(true)
@@ -1603,6 +1628,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         if (dur > 0) target = Math.min(dur, target);
         player.seekTo(target);
         elapsedText.setText(formatMs((int) target));
+        syncPlaybackNotification();
     }
 
     private void setControlsVisible(boolean visible) {
@@ -1655,7 +1681,10 @@ public final class PhonePlayerActivity extends AppCompatActivity {
             .setSingleChoiceItems(speedLabels, checked, (dialog, which) -> {
                 dialog.dismiss();
                 currentSpeed = SPEEDS[which];
-                if (player != null) player.setPlaybackParameters(new PlaybackParameters(currentSpeed));
+                if (player != null) {
+                    player.setPlaybackParameters(new PlaybackParameters(currentSpeed));
+                    syncPlaybackNotification();
+                }
                 if (speedBtn != null) speedBtn.setText(String.format(Locale.US, "%.2gx", currentSpeed));
                 showHud(String.format(Locale.US, "%.2gx", currentSpeed));
                 scheduleHideControls();
@@ -2028,9 +2057,13 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         }
 
         if (found != null && !found.isEmpty()) {
-            subtitleView.setText(found);
+            if (!found.equals(lastSubtitleText)) {
+                lastSubtitleText = found;
+                subtitleView.setText(found);
+            }
             if (subtitleView.getVisibility() != View.VISIBLE) subtitleView.setVisibility(View.VISIBLE);
         } else if (subtitleView.getVisibility() != View.GONE) {
+            lastSubtitleText = "";
             subtitleView.setVisibility(View.GONE);
         }
     }
@@ -2326,6 +2359,16 @@ public final class PhonePlayerActivity extends AppCompatActivity {
     }
 
     @Override
+    protected void onStart() {
+        super.onStart();
+        activityStopped = false;
+        if (player != null) {
+            handler.removeCallbacks(tickTask);
+            handler.post(tickTask);
+        }
+    }
+
+    @Override
     protected void onResume() {
         super.onResume();
         if (!inPipMode) {
@@ -2349,6 +2392,8 @@ public final class PhonePlayerActivity extends AppCompatActivity {
     @Override
     protected void onStop() {
         super.onStop();
+        activityStopped = true;
+        handler.removeCallbacks(tickTask);
         saveCurrentProgress(completedSent);
         syncPlaybackNotification();
     }

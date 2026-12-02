@@ -71,6 +71,7 @@ public final class PhonePlaybackService extends Service {
 
     private static volatile PlaybackCommandListener commandListener;
     private static volatile PhonePlaybackService activeService;
+    private static volatile boolean startRequested = false;
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final ExecutorService artExecutor = Executors.newSingleThreadExecutor();
@@ -86,11 +87,16 @@ public final class PhonePlaybackService extends Service {
     private boolean currentHasNext = false;
     private float currentSpeed = 1.0f;
     private long lastNotifUpdateMs = 0L;
-    // Last metadata pushed to the MediaSession; the player ticks 4x/s, so only re-send on change.
+    // Last metadata/state pushed to the MediaSession; only re-send on meaningful change.
     private String lastMetaTitle = null;
     private String lastMetaSubtitle = null;
     private long lastMetaDurMs = -1L;
     private Bitmap lastMetaPoster = null;
+    private int lastPbState = -1;
+    private float lastPbSpeed = -1f;
+    private boolean lastPbHasNext = false;
+    private long lastPbPosMs = -1L;
+    private long lastPbSentAtMs = 0L;
 
     public static void setCommandListener(PlaybackCommandListener listener) {
         commandListener = listener;
@@ -105,6 +111,8 @@ public final class PhonePlaybackService extends Service {
             svc.applyStateUpdate(title, subtitle, posterUrl, playing, posMs, durMs, hasNext, speed);
             return;
         }
+        if (startRequested) return;
+        startRequested = true;
         Intent intent = new Intent(context, PhonePlaybackService.class);
         intent.setAction(ACTION_UPDATE);
         intent.putExtra(EXTRA_TITLE, title == null ? "Movie Finder" : title);
@@ -118,10 +126,12 @@ public final class PhonePlaybackService extends Service {
         try {
             context.startForegroundService(intent);
         } catch (Exception ignored) {
+            startRequested = false;
         }
     }
 
     public static void stop(Context context) {
+        startRequested = false;
         try {
             Intent intent = new Intent(context, PhonePlaybackService.class);
             intent.setAction(ACTION_STOP_SERVICE);
@@ -182,10 +192,11 @@ public final class PhonePlaybackService extends Service {
             maybeFetchPoster(intent.getStringExtra(EXTRA_POSTER));
         }
 
-        updateSessionMetadataAndState();
+        updateSessionMetadataAndState(true);
         try {
             startForeground(NOTIFICATION_ID, buildNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
         } catch (Exception e) {
+            startRequested = false;
             stopSelf();
         }
         return START_NOT_STICKY;
@@ -203,6 +214,7 @@ public final class PhonePlaybackService extends Service {
                 || !cleanSub.equals(currentSubtitle)
                 || playing != currentPlaying
                 || hasNext != currentHasNext
+                || Math.abs(speed - currentSpeed) > 0.01f
                 || (currentDurMs == 0L && durMs > 0L);
 
             currentTitle = cleanTitle;
@@ -214,10 +226,9 @@ public final class PhonePlaybackService extends Service {
             currentSpeed = Math.max(0.25f, speed);
             maybeFetchPoster(posterUrl);
 
-            updateSessionMetadataAndState();
-            long now = System.currentTimeMillis();
-            if (importantChanged || now - lastNotifUpdateMs > 2500L) {
-                lastNotifUpdateMs = now;
+            updateSessionMetadataAndState(importantChanged);
+            if (importantChanged) {
+                lastNotifUpdateMs = System.currentTimeMillis();
                 NotificationManager nm = getSystemService(NotificationManager.class);
                 if (nm != null) {
                     nm.notify(NOTIFICATION_ID, buildNotification());
@@ -297,7 +308,7 @@ public final class PhonePlaybackService extends Service {
         mediaSession.setActive(true);
     }
 
-    private void updateSessionMetadataAndState() {
+    private void updateSessionMetadataAndState(boolean forceState) {
         if (mediaSession == null) return;
         boolean metaChanged = !currentTitle.equals(lastMetaTitle)
             || !currentSubtitle.equals(lastMetaSubtitle)
@@ -321,6 +332,28 @@ public final class PhonePlaybackService extends Service {
             mediaSession.setMetadata(meta.build());
         }
 
+        int pbState = currentPlaying ? PlaybackStateCompat.STATE_PLAYING : PlaybackStateCompat.STATE_PAUSED;
+        float effSpeed = currentPlaying ? currentSpeed : 0.0f;
+        long now = System.currentTimeMillis();
+        long elapsed = now - lastPbSentAtMs;
+        long expectedPos = lastPbPosMs < 0L
+            ? -1L
+            : lastPbPosMs + (lastPbState == PlaybackStateCompat.STATE_PLAYING ? (long) (elapsed * Math.max(0f, lastPbSpeed)) : 0L);
+        boolean drifted = expectedPos < 0L || Math.abs(currentPosMs - expectedPos) > 3000L;
+        boolean stateChanged = forceState
+            || pbState != lastPbState
+            || Math.abs(effSpeed - lastPbSpeed) > 0.01f
+            || currentHasNext != lastPbHasNext
+            || drifted
+            || elapsed >= 15_000L;
+        if (!stateChanged) return;
+
+        lastPbState = pbState;
+        lastPbSpeed = effSpeed;
+        lastPbHasNext = currentHasNext;
+        lastPbPosMs = currentPosMs;
+        lastPbSentAtMs = now;
+
         // Android 13-15 / One UI maps the 5 lock-screen widget buttons directly from PlaybackStateCompat:
         // [Custom1 (-10s or Next)] [Prev (-10s)] [Play/Pause] [Next (+10s)] [Custom2 (Stop)]
         long actions = PlaybackStateCompat.ACTION_PLAY
@@ -333,10 +366,9 @@ public final class PhonePlaybackService extends Service {
             | PlaybackStateCompat.ACTION_REWIND
             | PlaybackStateCompat.ACTION_FAST_FORWARD;
 
-        int pbState = currentPlaying ? PlaybackStateCompat.STATE_PLAYING : PlaybackStateCompat.STATE_PAUSED;
         PlaybackStateCompat.Builder sb = new PlaybackStateCompat.Builder()
             .setActions(actions)
-            .setState(pbState, currentPosMs, currentPlaying ? currentSpeed : 0.0f);
+            .setState(pbState, currentPosMs, effSpeed);
 
         if (currentHasNext) {
             sb.addCustomAction(new PlaybackStateCompat.CustomAction.Builder(
@@ -359,7 +391,27 @@ public final class PhonePlaybackService extends Service {
         if (clean.equals(currentPosterUrl)) return;
         currentPosterUrl = clean;
         currentPosterBitmap = null;
-        if (clean.isEmpty() || !clean.startsWith("http")) return;
+        if (clean.isEmpty()) return;
+        if (clean.startsWith("file://")) {
+            artExecutor.execute(() -> {
+                try (java.io.FileInputStream fis = new java.io.FileInputStream(new java.io.File(java.net.URI.create(clean)))) {
+                    Bitmap bmp = decodeScaledBitmap(fis, 512);
+                    if (bmp != null) {
+                        mainHandler.post(() -> {
+                            if (activeService == this && clean.equals(currentPosterUrl)) {
+                                currentPosterBitmap = bmp;
+                                updateSessionMetadataAndState(false);
+                                NotificationManager nm = getSystemService(NotificationManager.class);
+                                if (nm != null) nm.notify(NOTIFICATION_ID, buildNotification());
+                            }
+                        });
+                    }
+                } catch (Exception ignored) {
+                }
+            });
+            return;
+        }
+        if (!clean.startsWith("http")) return;
         artExecutor.execute(() -> {
             HttpURLConnection conn = null;
             try {
@@ -373,7 +425,7 @@ public final class PhonePlaybackService extends Service {
                         mainHandler.post(() -> {
                             if (activeService == this && clean.equals(currentPosterUrl)) {
                                 currentPosterBitmap = bmp;
-                                updateSessionMetadataAndState();
+                                updateSessionMetadataAndState(false);
                                 NotificationManager nm = getSystemService(NotificationManager.class);
                                 if (nm != null) nm.notify(NOTIFICATION_ID, buildNotification());
                             }
@@ -486,6 +538,7 @@ public final class PhonePlaybackService extends Service {
     @Override
     public void onDestroy() {
         activeService = null;
+        startRequested = false;
         mainHandler.removeCallbacksAndMessages(null);
         artExecutor.shutdownNow();
         if (mediaSession != null) {

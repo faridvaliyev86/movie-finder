@@ -93,6 +93,7 @@ public final class OfflineDownloadManager {
         public volatile String referer;
         public final String userAgent;
         public volatile String cookie;
+        public volatile String translatorId = "";
         public volatile String mimeType;
         public volatile String videoPath;
         public final String posterUrl;
@@ -161,6 +162,7 @@ public final class OfflineDownloadManager {
                 o.put("downloadUrl", downloadUrl);
                 o.put("referer", referer);
                 o.put("userAgent", userAgent == null ? "" : userAgent);
+                o.put("translatorId", translatorId == null ? "" : translatorId);
                 o.put("mimeType", mimeType);
                 o.put("videoPath", videoPath);
                 o.put("videoUri", new File(videoPath).toURI().toString());
@@ -193,6 +195,14 @@ public final class OfflineDownloadManager {
                 o.put("createdAt", createdAt);
             } catch (Exception ignored) {
             }
+            return o;
+        }
+
+        public JSONObject toIndexJson() {
+            JSONObject o = toJson();
+            try {
+                if (cookie != null && !cookie.isEmpty()) o.put("cookie", cookie);
+            } catch (Exception ignored) {}
             return o;
         }
 
@@ -236,6 +246,7 @@ public final class OfflineDownloadManager {
             item.hlsSegmentCount = Math.max(0, o.optInt("hlsSegmentCount", 0));
             item.hlsDurationMs = Math.max(0L, o.optLong("hlsDurationMs", 0L));
             item.hlsMediaOffset = Math.max(0L, o.optLong("hlsMediaOffset", 0L));
+            item.translatorId = o.optString("translatorId", "");
             return item;
         }
     }
@@ -545,10 +556,13 @@ public final class OfflineDownloadManager {
 
     private void abortActiveConnection(String id) {
         Set<HttpURLConnection> set = activeConnections.remove(id);
-        if (set == null) return;
-        for (HttpURLConnection conn : set) {
-            try { conn.disconnect(); } catch (Exception ignored) {}
-        }
+        if (set == null || set.isEmpty()) return;
+        List<HttpURLConnection> snapshot = new ArrayList<>(set);
+        controlExecutor.execute(() -> {
+            for (HttpURLConnection conn : snapshot) {
+                try { conn.disconnect(); } catch (Exception ignored) {}
+            }
+        });
     }
 
     private Object lockForItem(String id) {
@@ -619,6 +633,7 @@ public final class OfflineDownloadManager {
         if (flag != null) flag.set(true);
         abortActiveConnection(id);
         DownloadItem item = items.remove(id);
+        itemLocks.remove(id);
         if (item != null) {
             deleteQuietly(item.videoPath);
             deleteQuietly(item.posterPath);
@@ -1573,7 +1588,8 @@ public final class OfflineDownloadManager {
     private void downloadSubtitleAsVtt(String url, String referer, String ua, String cookie, File dest) {
         try {
             boolean ext = url.contains("strem.io");
-            String text = fetchString(url, ext ? "" : referer, ua, ext ? "" : cookie, null, null);
+            byte[] raw = fetchBytes(url, ext ? "" : referer, ua, ext ? "" : cookie, null, null);
+            String text = LocalStreamProxy.decodeSubtitleBytes(raw);
             if (text != null && !text.isEmpty()) {
                 String vtt = LocalStreamProxy.convertSrtToVtt(text);
                 try (FileOutputStream fos = new FileOutputStream(dest)) {
@@ -1584,7 +1600,7 @@ public final class OfflineDownloadManager {
         }
     }
 
-    private String fetchString(String url, String referer, String ua, String cookie, String itemId, AtomicBoolean cancelled) throws Exception {
+    private byte[] fetchBytes(String url, String referer, String ua, String cookie, String itemId, AtomicBoolean cancelled) throws Exception {
         HttpURLConnection conn = openConnection(url, referer, ua, cookie, 0L, -1L, itemId, cancelled);
         try {
             if (conn.getResponseCode() < 200 || conn.getResponseCode() >= 300) {
@@ -1602,11 +1618,15 @@ public final class OfflineDownloadManager {
                     out.write(buf, 0, n);
                 }
             }
-            return out.toString(StandardCharsets.UTF_8.name());
+            return out.toByteArray();
         } finally {
             untrackConnection(itemId, conn);
             conn.disconnect();
         }
+    }
+
+    private String fetchString(String url, String referer, String ua, String cookie, String itemId, AtomicBoolean cancelled) throws Exception {
+        return new String(fetchBytes(url, referer, ua, cookie, itemId, cancelled), StandardCharsets.UTF_8);
     }
 
     private static boolean sameDomain(String hostA, String hostB) {
@@ -1734,7 +1754,7 @@ public final class OfflineDownloadManager {
             JSONArray arr = new JSONArray();
             synchronized (items) {
                 for (DownloadItem it : items.values()) {
-                    arr.put(it.toJson());
+                    arr.put(it.toIndexJson());
                 }
             }
             File tmp = new File(indexFile.getParentFile(), indexFile.getName() + ".tmp");

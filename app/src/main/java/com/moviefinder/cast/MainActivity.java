@@ -195,6 +195,8 @@ public final class MainActivity extends AppCompatActivity {
     private String pendingDeepLinkImdbId = "";
     private boolean pendingOpenRemote = false;
     private boolean uiReady = false;
+    private boolean activityStopped = false;
+    private Boolean lastCastBtnConnected = null;
     private View rootView;
     private String currentThemeMode = "auto";
     private String currentAppLang = "en";
@@ -431,6 +433,7 @@ public final class MainActivity extends AppCompatActivity {
             public void onStop() {
                 if (dlnaController != null && dlnaController.isConnected()) dlnaController.stopPlayback();
                 else if (castController != null) castController.stopPlayback();
+                StreamProxyService.clearGraceAndStop(MainActivity.this);
             }
 
             @Override
@@ -581,6 +584,7 @@ public final class MainActivity extends AppCompatActivity {
     @Override
     protected void onStart() {
         super.onStart();
+        activityStopped = false;
         if (castController != null) castController.setActivityVisible(true);
         if (uiReady && uiWebView != null) {
             uiWebView.evaluateJavascript("window.__onAppVisibility && window.__onAppVisibility(true)", null);
@@ -589,6 +593,7 @@ public final class MainActivity extends AppCompatActivity {
 
     @Override
     protected void onStop() {
+        activityStopped = true;
         if (castController != null) castController.setActivityVisible(false);
         if (uiReady && uiWebView != null) {
             uiWebView.evaluateJavascript("window.__onAppVisibility && window.__onAppVisibility(false)", null);
@@ -598,6 +603,9 @@ public final class MainActivity extends AppCompatActivity {
 
     @Override
     protected void onDestroy() {
+        for (String ajaxId : new ArrayList<>(pendingRezkaAjaxIds)) {
+            pendingRezkaAjaxIds.remove(ajaxId);
+        }
         PhonePlayerActivity.setStreamSwitchListener(null);
         StreamProxyService.setRemoteActionHandler(null);
         if (downloadManager != null) downloadManager.setListener(null);
@@ -1033,7 +1041,25 @@ public final class MainActivity extends AppCompatActivity {
                 if (urlInput != null && !urlInput.hasFocus()) {
                     urlInput.setText(url);
                 }
+                for (String ajaxId : new ArrayList<>(pendingRezkaAjaxIds)) {
+                    if (pendingRezkaAjaxIds.remove(ajaxId)) {
+                        replyToJs(ajaxId, false, "Page navigated");
+                    }
+                }
                 clearDetectedStreams();
+            }
+
+            @Override
+            public void onReceivedError(WebView view, WebResourceRequest request, android.webkit.WebResourceError error) {
+                super.onReceivedError(view, request, error);
+                if (request != null && request.isForMainFrame() && pendingExtractReqId != null) {
+                    String reqId = pendingExtractReqId;
+                    pendingExtractReqId = null;
+                    extractAutoHid = false;
+                    String desc = (error != null && error.getDescription() != null)
+                        ? error.getDescription().toString() : "Page load failed";
+                    replyToJs(reqId, false, desc);
+                }
             }
 
             @Override
@@ -1042,8 +1068,17 @@ public final class MainActivity extends AppCompatActivity {
                 if (urlInput != null && !urlInput.hasFocus()) {
                     urlInput.setText(url);
                 }
-                view.evaluateJavascript(STREAM_SNIFFER_JS, null);
+                if (siteContainer != null && siteContainer.getVisibility() == View.VISIBLE) {
+                    view.evaluateJavascript(STREAM_SNIFFER_JS, null);
+                }
                 if (pendingExtractReqId != null) {
+                    if (url == null || url.startsWith("chrome-error:") || "about:blank".equals(url)) {
+                        String reqId = pendingExtractReqId;
+                        pendingExtractReqId = null;
+                        extractAutoHid = false;
+                        replyToJs(reqId, false, "Mirror unreachable");
+                        return;
+                    }
                     view.postDelayed(() -> {
                         if (pendingExtractReqId != null && siteWebView != null) {
                             siteWebView.evaluateJavascript(REZKA_EXTRACT_JS, null);
@@ -1161,6 +1196,8 @@ public final class MainActivity extends AppCompatActivity {
 
     private void updateSiteCastButton(boolean connected, String deviceName) {
         if (siteCastStatusBtn == null) return;
+        if (lastCastBtnConnected != null && lastCastBtnConnected == connected) return;
+        lastCastBtnConnected = connected;
         GradientDrawable bg = new GradientDrawable();
         bg.setCornerRadius(dp(6));
         if (connected) {
@@ -1182,6 +1219,7 @@ public final class MainActivity extends AppCompatActivity {
         runOnUiThread(() -> {
             currentSiteTitle = title == null ? "" : title;
             currentSitePoster = posterUrl == null ? "" : posterUrl;
+            if (siteWebView != null) siteWebView.onResume();
             siteContainer.setVisibility(View.VISIBLE);
             if (url != null && !url.isEmpty()) {
                 loadSiteUrl(url);
@@ -1198,6 +1236,7 @@ public final class MainActivity extends AppCompatActivity {
                 replyToJs(cancelledReq, false, "Cancelled");
             }
             pauseSiteVideos();
+            if (siteWebView != null) siteWebView.onPause();
             siteContainer.setVisibility(View.GONE);
             if (switchToRemote && uiWebView != null) {
                 uiWebView.evaluateJavascript("window.__openRemoteTab && window.__openRemoteTab()", null);
@@ -1258,12 +1297,16 @@ public final class MainActivity extends AppCompatActivity {
 
     private void registerSubtitle(String url, String label) {
         if (url == null || !url.startsWith("http")) return;
+        boolean added = false;
         synchronized (detectedStreams) {
             if (!detectedSubtitles.containsKey(url)) {
                 detectedSubtitles.put(url, (label == null || label.isEmpty()) ? "Subtitle" : label);
+                added = true;
             }
         }
-        runOnUiThread(this::refreshStreamBar);
+        if (added) {
+            runOnUiThread(this::refreshStreamBar);
+        }
     }
 
     private String pickBestStreamUrl() {
@@ -1412,7 +1455,7 @@ public final class MainActivity extends AppCompatActivity {
                     StreamProxyService.stop(this);
                 }
             }
-            if (uiWebView != null) {
+            if (uiWebView != null && !activityStopped) {
                 uiWebView.evaluateJavascript(
                     "window.__onCastState && window.__onCastState(" + state.toString() + ")", null
                 );
@@ -1758,7 +1801,6 @@ public final class MainActivity extends AppCompatActivity {
         String imdbId, boolean isSeries, String season, String episode, boolean autoNext, String lang,
         String posterUrl
     ) {
-        requestNotificationPermission();
         Intent intent = new Intent(this, PhonePlayerActivity.class);
         intent.putExtra(PhonePlayerActivity.EXTRA_URL, url);
         intent.putExtra(PhonePlayerActivity.EXTRA_FALLBACK_URL, fallbackUrl == null ? "" : fallbackUrl);
@@ -1930,8 +1972,8 @@ public final class MainActivity extends AppCompatActivity {
                 try {
                     JSONArray arr = new JSONArray(urlsJson == null || urlsJson.isEmpty() ? "[]" : urlsJson);
                     int count = Math.min(arr.length(), 6);
-                    final double[] results = new double[count];
-                    for (int i = 0; i < count; i++) results[i] = -1.0;
+                    final java.util.concurrent.atomic.AtomicLongArray results = new java.util.concurrent.atomic.AtomicLongArray(count);
+                    for (int i = 0; i < count; i++) results.set(i, -1L);
                     if (count == 0) {
                         replyToJs(requestId, true, "[]");
                         return;
@@ -1939,22 +1981,26 @@ public final class MainActivity extends AppCompatActivity {
                     final String cookie = (referer != null && !referer.isEmpty())
                         ? CookieManager.getInstance().getCookie(referer) : "";
                     CountDownLatch latch = new CountDownLatch(count);
+                    List<java.util.concurrent.Future<?>> futures = new ArrayList<>(count);
                     for (int i = 0; i < count; i++) {
                         final int idx = i;
                         final String url = arr.optString(i, "");
-                        probeWorkers.execute(() -> {
+                        futures.add(probeWorkers.submit(() -> {
                             try {
-                                results[idx] = probeSingleHlsDuration(url, referer, cookie);
+                                results.set(idx, Math.round(probeSingleHlsDuration(url, referer, cookie)));
                             } catch (Exception ignored) {
-                                results[idx] = -1.0;
+                                results.set(idx, -1L);
                             } finally {
                                 latch.countDown();
                             }
-                        });
+                        }));
                     }
                     latch.await(7, TimeUnit.SECONDS);
+                    for (java.util.concurrent.Future<?> f : futures) {
+                        if (!f.isDone()) f.cancel(true);
+                    }
                     JSONArray out = new JSONArray();
-                    for (int i = 0; i < count; i++) out.put(Math.round(results[i]));
+                    for (int i = 0; i < count; i++) out.put(results.get(i));
                     Log.d("MovieFinder", "probeStreamDurations(" + count + "): " + out);
                     replyToJs(requestId, true, out.toString());
                 } catch (Exception e) {
@@ -2081,12 +2127,14 @@ public final class MainActivity extends AppCompatActivity {
                 final Uri finalPosterUri = posterUri;
                 final String finalText = text.toString();
                 runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
                     Intent send = new Intent(Intent.ACTION_SEND);
                     send.putExtra(Intent.EXTRA_SUBJECT, title == null ? "Movie Finder" : title);
                     send.putExtra(Intent.EXTRA_TEXT, finalText);
                     if (finalPosterUri != null) {
                         send.setType("image/jpeg");
                         send.putExtra(Intent.EXTRA_STREAM, finalPosterUri);
+                        send.setClipData(android.content.ClipData.newRawUri("Poster", finalPosterUri));
                         send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
                     } else {
                         send.setType("text/plain");
@@ -2203,13 +2251,27 @@ public final class MainActivity extends AppCompatActivity {
             String title, String quality, String mediaKey, String imdbId, String pageUrl,
             String downloadUrl, String referer, String posterUrl, String subtitleLabel, String subtitleUrl
         ) {
+            return startDownloadV2(title, quality, mediaKey, imdbId, pageUrl, downloadUrl, referer, posterUrl, subtitleLabel, subtitleUrl, "");
+        }
+
+        @JavascriptInterface
+        public String startDownloadV2(
+            String title, String quality, String mediaKey, String imdbId, String pageUrl,
+            String downloadUrl, String referer, String posterUrl, String subtitleLabel, String subtitleUrl,
+            String translatorId
+        ) {
             if (downloadManager == null || downloadUrl == null || downloadUrl.isEmpty()) return "";
             String cookie = referer != null && !referer.isEmpty()
                 ? CookieManager.getInstance().getCookie(referer) : "";
-            return downloadManager.startDownload(
+            String id = downloadManager.startDownload(
                 title, quality, mediaKey, imdbId, pageUrl, downloadUrl,
                 referer, DEFAULT_UA, cookie, posterUrl, subtitleLabel, subtitleUrl
             );
+            if (id != null && !id.isEmpty() && translatorId != null && !translatorId.isEmpty()) {
+                OfflineDownloadManager.DownloadItem it = downloadManager.getItem(id);
+                if (it != null) it.translatorId = translatorId;
+            }
+            return id;
         }
 
         @JavascriptInterface
@@ -2297,10 +2359,12 @@ public final class MainActivity extends AppCompatActivity {
                 .getLong("pos_" + mKey, 0L);
             final String finalSubsJson = subsJson;
             final int finalSubIdx = subIdx;
+            String localPoster = (item.posterPath != null && !item.posterPath.isEmpty() && new java.io.File(item.posterPath).exists())
+                ? new java.io.File(item.posterPath).toURI().toString() : item.posterUrl;
             runOnUiThread(() -> launchPhonePlayer(
                 videoUri, "", item.title, "", "", (int) (savedSec * 1000L),
                 "[]", "[]", 0, "[]", "", finalSubsJson, finalSubIdx, 0,
-                false, false, mKey, item.imdbId, false, "", "", false, currentAppLang, item.posterUrl
+                false, false, mKey, item.imdbId, false, "", "", false, currentAppLang, localPoster
             ));
         }
 
@@ -2336,8 +2400,10 @@ public final class MainActivity extends AppCompatActivity {
             String mKey = item.mediaKey.isEmpty() ? ("offline:" + item.id) : item.mediaKey;
             long savedSec = getSharedPreferences(PhonePlayerActivity.PREFS_PROGRESS, MODE_PRIVATE)
                 .getLong("pos_" + mKey, 0L);
+            String localPoster = (item.posterPath != null && !item.posterPath.isEmpty() && new java.io.File(item.posterPath).exists())
+                ? new java.io.File(item.posterPath).toURI().toString() : item.posterUrl;
             CastController.PendingCastRequest req = new CastController.PendingCastRequest(
-                videoUri, item.title, "Offline · " + item.quality, item.posterUrl,
+                videoUri, item.title, "Offline · " + item.quality, localPoster,
                 item.mimeType, "", DEFAULT_UA, "", subsJson, subIdx, 0, savedSec, true, false
             );
             dispatchCastRequest(req);
@@ -2434,6 +2500,7 @@ public final class MainActivity extends AppCompatActivity {
                 extractAutoHid = false;
                 currentSiteUrl = url;
                 if (urlInput != null) urlInput.setText(url);
+                siteWebView.onResume();
                 siteWebView.loadUrl(url);
             });
         }
@@ -2615,6 +2682,7 @@ public final class MainActivity extends AppCompatActivity {
         public void stopPlayback() {
             if (dlnaController != null && dlnaController.isConnected()) dlnaController.stopPlayback();
             else if (castController != null) castController.stopPlayback();
+            StreamProxyService.clearGraceAndStop(MainActivity.this);
         }
 
         @JavascriptInterface
@@ -2656,7 +2724,7 @@ public final class MainActivity extends AppCompatActivity {
         public void disconnectCast() {
             runOnUiThread(() -> {
                 if (dlnaController != null && dlnaController.isConnected()) dlnaController.disconnect();
-                if (castController != null) castController.disconnect();
+                if (castController != null && castController.isConnected()) castController.disconnect();
             });
         }
 
