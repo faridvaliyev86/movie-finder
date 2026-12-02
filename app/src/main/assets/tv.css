@@ -353,7 +353,9 @@ body.is-tv .nf-see-all {
 
 body.is-tv .nf-rail {
   gap: 14px;
-  padding: 12px 8px 16px;
+  padding: 14px 18px 18px;
+  scroll-padding-left: 18px;
+  scroll-padding-right: 18px;
   overflow-x: auto;
   overflow-y: visible;
 }
@@ -383,7 +385,7 @@ body.is-tv .nf-poster-rating {
 body.is-tv .nf-grid-3 {
   grid-template-columns: repeat(6, minmax(0, 1fr)) !important;
   gap: 16px;
-  padding: 10px 6px;
+  padding: 14px 18px 18px;
 }
 
 /* --------------------------------------------------------------------------

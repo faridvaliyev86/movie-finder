@@ -3246,15 +3246,16 @@
     els.detailTabEpisodes.hidden = !currentMovie.isSeries;
     selectDetailTab(currentMovie.isSeries ? 'episodes' : 'similar');
     els.detailCastBtn.classList.toggle('connected', Boolean(lastCastState.connected));
-    els.detailPlayBtn.disabled = true;
+    const tvNow = Boolean(document.body && document.body.classList.contains('is-tv'));
+    els.detailPlayBtn.disabled = !tvNow;
     els.detailDownloadBtn.disabled = true;
-    els.detailPlayLabel.textContent = t('loadingStream');
+    els.detailPlayLabel.textContent = tvNow ? t('play') : t('loadingStream');
     els.detailHdBadge.hidden = true;
     els.detailCcBadge.hidden = true;
     els.detailStreamBar.hidden = true;
     renderMovieHeader();
     els.detailDesc.classList.remove('expanded');
-    els.detailStatus.hidden = false;
+    els.detailStatus.hidden = tvNow;
     els.detailStatus.textContent = item.url
       ? t('loadingStreams')
       : t('findingStreams', { title: currentMovie.title });
@@ -4363,9 +4364,11 @@
     els.detailStreamBar.hidden = visiblePills === 0;
 
     if (currentMovie.isLoadingStreams) {
-      els.detailPlayLabel.textContent = t('loadingStream');
-      els.detailPlayBtn.disabled = true;
+      const tvNow = Boolean(document.body && document.body.classList.contains('is-tv'));
+      els.detailPlayLabel.textContent = tvNow ? t('play') : t('loadingStream');
+      els.detailPlayBtn.disabled = !tvNow;
       els.detailDownloadBtn.disabled = true;
+      if (tvNow) els.detailStatus.hidden = true;
     } else if (currentMovie.streams.length > 0) {
       const chosen = currentMovie.streams[currentMovie.selectedQualityIndex] || currentMovie.streams[0];
       const tvConnected = Boolean(lastCastState.connected);
@@ -6556,6 +6559,11 @@
     selectDetailTab('info');
   });
   els.detailPlayBtn.addEventListener('click', () => {
+    if (currentMovie && currentMovie.isLoadingStreams) {
+      currentMovie.autoPlay = true;
+      showToast(t('toastPlayingTitle', { title: currentMovie.title || 'Movie' }));
+      return;
+    }
     if (lastCastState.connected) castCurrentMovie();
     else launchCurrentMovieOnPhone();
   });
