@@ -11,9 +11,40 @@
   <script defer src="rezka.js"></script>
   <script defer src="storage.js"></script>
   <script defer src="mdsync.js"></script>
+  <script defer src="tv.js"></script>
   <script defer src="app.js"></script>
 </head>
 <body>
+  <!-- GOOGLE TV LEFT RAIL SIDEBAR (shown only in TV mode) -->
+  <nav id="tvSidebar" class="tv-sidebar" aria-label="TV Navigation">
+    <div class="tv-brand">
+      <img src="logo-m.png" width="34" height="34" alt="" aria-hidden="true">
+    </div>
+    <button id="tvNavHome" class="tv-nav-btn" type="button" aria-selected="true">
+      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5.5v-6.5h-5V21H4a1 1 0 0 1-1-1z"/></svg>
+      <span data-i18n="navHome">Home</span>
+    </button>
+    <button id="tvNavSearch" class="tv-nav-btn" type="button" aria-selected="false">
+      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+      <span data-i18n="searchTitle">Search</span>
+    </button>
+    <button id="tvNavMyList" class="tv-nav-btn" type="button" aria-selected="false">
+      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+      <span data-i18n="scopeMyList">My List</span>
+    </button>
+    <button id="tvNavHistory" class="tv-nav-btn" type="button" aria-selected="false">
+      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/></svg>
+      <span data-i18n="navHistory">History</span>
+    </button>
+    <button id="tvNavRatings" class="tv-nav-btn" type="button" aria-selected="false">
+      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><polygon points="12 2 15.1 8.3 22 9.3 17 14.1 18.2 21 12 17.8 5.8 21 7 14.1 2 9.3 8.9 8.3 12 2"/></svg>
+      <span data-i18n="tvNavRatings">Ratings</span>
+    </button>
+    <button id="tvNavSettings" class="tv-nav-btn" type="button" aria-selected="false">
+      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+      <span data-i18n="settingsTitle">Settings</span>
+    </button>
+  </nav>
   <!-- MINIMAL NETFLIX TOP BAR -->
   <header id="topbar" class="nf-topbar">
     <div class="nf-brand">
@@ -601,6 +632,19 @@
         <button id="importBackupBtn" type="button" class="nf-btn nf-btn--sm nf-btn--dark" style="flex:1" data-i18n="importJson">Import JSON</button>
       </div>
       <p class="hint" data-i18n="settingsBackupHint">Saves My List, Watched history, Ratings, Continue Watching, and Settings.</p>
+
+      <h3 data-i18n="settingsTvSyncSection">Google TV Wi-Fi sync</h3>
+      <div class="phone-only-setting">
+        <button id="syncToTvBtn" type="button" class="nf-btn nf-btn--sm nf-btn--white nf-btn--block" data-i18n="syncToTvBtn">Sync library to Google TV</button>
+        <p class="hint" data-i18n="tvSyncHintPhone">Sends your ratings, watched list, and My List straight to Movie Finder on your Google TV over Wi-Fi.</p>
+      </div>
+      <div class="tv-only-setting">
+        <div class="tv-sync-box">
+          <span class="hint" data-i18n="tvSyncListening">Ready to receive sync from your phone on Wi-Fi:</span>
+          <span id="tvSyncAddress" class="tv-sync-addr">--</span>
+        </div>
+        <p class="hint" data-i18n="tvSyncHintTv">Open Movie Finder on your phone -> Settings -> Sync library to Google TV.</p>
+      </div>
 
       <h3 data-i18n="settingsMdSyncSection">Markdown ratings sync</h3>
       <label class="nf-switch-row">

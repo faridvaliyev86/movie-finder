@@ -183,6 +183,8 @@ public final class MainActivity extends AppCompatActivity {
     private CastController castController;
     private DlnaController dlnaController;
     private OfflineDownloadManager downloadManager;
+    private TvSyncServer tvSyncServer;
+    private boolean isTvDevice = false;
     private ActivityResultLauncher<Intent> phonePlayerLauncher;
     private ActivityResultLauncher<String> exportBackupLauncher;
     private ActivityResultLauncher<String[]> importBackupLauncher;
@@ -222,11 +224,17 @@ public final class MainActivity extends AppCompatActivity {
     private boolean extractAutoHid = false;
     private CastController.PendingCastRequest pendingUnifiedCast = null;
 
-    @SuppressLint("SetJavaScriptEnabled")
+    @SuppressLint({"SetJavaScriptEnabled", "SourceLockedOrientationActivity"})
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        requestNotificationPermission();
+        isTvDevice = detectTvDevice();
+        setRequestedOrientation(isTvDevice
+            ? android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            : android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
+        if (!isTvDevice) {
+            requestNotificationPermission();
+        }
 
         FrameLayout root = new FrameLayout(this);
         rootView = root;
@@ -410,6 +418,18 @@ public final class MainActivity extends AppCompatActivity {
         downloadManager = OfflineDownloadManager.getInstance(this);
         downloadManager.setListener(this::emitDownloadsToUi);
 
+        if (isTvDevice) {
+            tvSyncServer = new TvSyncServer(jsonPayload -> runOnUiThread(() -> {
+                if (uiWebView != null && !isDestroyed()) {
+                    uiWebView.evaluateJavascript(
+                        "window.__onBackupImported && window.__onBackupImported(" + JSONObject.quote(jsonPayload) + ")",
+                        null
+                    );
+                }
+            }));
+            tvSyncServer.start();
+        }
+
         StreamProxyService.setRemoteActionHandler(new StreamProxyService.RemoteActionHandler() {
             @Override
             public void onTogglePlayPause() {
@@ -524,6 +544,17 @@ public final class MainActivity extends AppCompatActivity {
         }
     }
 
+    private boolean detectTvDevice() {
+        try {
+            android.app.UiModeManager umm = (android.app.UiModeManager) getSystemService(UI_MODE_SERVICE);
+            if (umm != null && umm.getCurrentModeType() == Configuration.UI_MODE_TYPE_TELEVISION) return true;
+        } catch (Exception ignored) {}
+        try {
+            return getPackageManager().hasSystemFeature(PackageManager.FEATURE_LEANBACK);
+        } catch (Exception ignored) {}
+        return false;
+    }
+
     private boolean isSystemNightMode() {
         int mask = getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
         return mask != Configuration.UI_MODE_NIGHT_NO;
@@ -611,6 +642,7 @@ public final class MainActivity extends AppCompatActivity {
         if (downloadManager != null) downloadManager.setListener(null);
         if (castController != null) castController.onDestroy();
         if (dlnaController != null) dlnaController.onDestroy();
+        if (tvSyncServer != null) tvSyncServer.stop();
         if (isFinishing()) {
             StreamProxyService.stop(this);
         }
@@ -641,6 +673,21 @@ public final class MainActivity extends AppCompatActivity {
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
         int action = event.getAction();
+        if (action == KeyEvent.ACTION_DOWN && isTvDevice && uiWebView != null
+            && (siteContainer == null || siteContainer.getVisibility() != View.VISIBLE)) {
+            int code = event.getKeyCode();
+            String dir = null;
+            if (code == KeyEvent.KEYCODE_DPAD_UP) dir = "up";
+            else if (code == KeyEvent.KEYCODE_DPAD_DOWN) dir = "down";
+            else if (code == KeyEvent.KEYCODE_DPAD_LEFT) dir = "left";
+            else if (code == KeyEvent.KEYCODE_DPAD_RIGHT) dir = "right";
+            else if (code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER) dir = "enter";
+            if (dir != null) {
+                final String finalDir = dir;
+                uiWebView.evaluateJavascript("window.__tvKey && window.__tvKey(" + JSONObject.quote(finalDir) + ")", null);
+                return true;
+            }
+        }
         if (action == KeyEvent.ACTION_DOWN || action == KeyEvent.ACTION_UP) {
             int code = event.getKeyCode();
             if (code == KeyEvent.KEYCODE_VOLUME_UP || code == KeyEvent.KEYCODE_VOLUME_DOWN) {
@@ -1895,6 +1942,26 @@ public final class MainActivity extends AppCompatActivity {
     }
 
     private final class UiBridge {
+        @JavascriptInterface
+        public boolean isTvMode() {
+            return isTvDevice;
+        }
+
+        @JavascriptInterface
+        public String getTvSyncAddress() {
+            return tvSyncServer != null ? tvSyncServer.getDisplayAddress() : TvSyncServer.getLanIpAddress();
+        }
+
+        @JavascriptInterface
+        public void syncLibraryToTv(String requestId, String backupJson, String manualHost) {
+            workers.execute(() -> TvSyncServer.discoverAndPushToTv(
+                MainActivity.this,
+                backupJson,
+                manualHost,
+                (ok, msg) -> replyToJs(requestId, ok, msg)
+            ));
+        }
+
         @JavascriptInterface
         public String getAppVersion() {
             try {

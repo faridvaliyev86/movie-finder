@@ -267,6 +267,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
     private String episode = "";
     private boolean autoNextEnabled = true;
     private boolean isRu = false;
+    private boolean isTvDevice = false;
     private String posterUrl = "";
 
     private int resumeMs = 0;
@@ -424,18 +425,25 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         }
 
         SharedPreferences prefs = getSharedPreferences(PREFS_PROGRESS, MODE_PRIVATE);
-        subtitleSizeSp = prefs.getInt(PREF_SUB_SIZE_SP, 18);
+        isTvDevice = isRunningOnTv();
+        subtitleSizeSp = prefs.getInt(PREF_SUB_SIZE_SP, isTvDevice ? 24 : 18);
         subtitleColorMode = prefs.getInt(PREF_SUB_COLOR, 0);
         subtitleBgMode = prefs.getInt(PREF_SUB_BG, 1);
         if (subtitleOffsetMs == 0 && !mediaKey.isEmpty()) {
             subtitleOffsetMs = prefs.getInt("sub_off_" + mediaKey, 0);
         }
 
+        if (isTvDevice) {
+            setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
+        }
+
         FrameLayout root = buildUi();
         setContentView(root);
         applySubtitleAppearance();
         enterImmersiveMode();
-        setupOrientationSensor();
+        if (!isTvDevice) {
+            setupOrientationSensor();
+        }
         updateRotateButtonLabel();
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override
@@ -444,10 +452,105 @@ public final class PhonePlayerActivity extends AppCompatActivity {
                     revealUnlockButton();
                     return;
                 }
+                if (isTvDevice && controlsVisible) {
+                    setControlsVisible(false);
+                    return;
+                }
                 finishWithAction("closed");
             }
         });
         initPlayer();
+    }
+
+    private boolean isRunningOnTv() {
+        try {
+            android.app.UiModeManager umm = (android.app.UiModeManager) getSystemService(Context.UI_MODE_SERVICE);
+            if (umm != null && umm.getCurrentModeType() == Configuration.UI_MODE_TYPE_TELEVISION) return true;
+        } catch (Exception ignored) {}
+        try {
+            return getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_LEANBACK);
+        } catch (Exception ignored) {}
+        return false;
+    }
+
+    @Override
+    public boolean dispatchKeyEvent(android.view.KeyEvent event) {
+        int code = event.getKeyCode();
+        int action = event.getAction();
+        if (action == android.view.KeyEvent.ACTION_DOWN) {
+            if (code == android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE) {
+                togglePlayPause();
+                showHud(player != null && player.isPlaying() ? tr("Playing", "Воспроизведение") : tr("Paused", "Пауза"));
+                return true;
+            }
+            if (code == android.view.KeyEvent.KEYCODE_MEDIA_PLAY) {
+                if (player != null) { player.play(); updatePlayPauseLabel(); showHud(tr("Playing", "Воспроизведение")); }
+                return true;
+            }
+            if (code == android.view.KeyEvent.KEYCODE_MEDIA_PAUSE) {
+                if (player != null) { player.pause(); updatePlayPauseLabel(); showHud(tr("Paused", "Пауза")); }
+                return true;
+            }
+            if (code == android.view.KeyEvent.KEYCODE_MEDIA_REWIND) {
+                seekByMs(-10_000L);
+                showHud("-10s");
+                return true;
+            }
+            if (code == android.view.KeyEvent.KEYCODE_MEDIA_FAST_FORWARD) {
+                seekByMs(10_000L);
+                showHud("+10s");
+                return true;
+            }
+            if (code == android.view.KeyEvent.KEYCODE_MEDIA_NEXT && hasNext) {
+                requestEpisodeSwitch("nextEpisode");
+                return true;
+            }
+            if (code == android.view.KeyEvent.KEYCODE_MEDIA_PREVIOUS && hasPrev) {
+                requestEpisodeSwitch("prevEpisode");
+                return true;
+            }
+            if (isTvDevice && !screenLocked) {
+                if (!controlsVisible) {
+                    if (code == android.view.KeyEvent.KEYCODE_DPAD_CENTER || code == android.view.KeyEvent.KEYCODE_ENTER) {
+                        if (skipIntroBar != null && skipIntroBar.getVisibility() == View.VISIBLE) {
+                            skipIntroDone = true;
+                            skipIntroBar.setVisibility(View.GONE);
+                            seekByMs(SKIP_INTRO_JUMP_MS);
+                            showHud(tr("Intro skipped", "Заставка пропущена"));
+                            return true;
+                        }
+                        togglePlayPause();
+                        setControlsVisible(true);
+                        if (playPauseBtn != null) playPauseBtn.requestFocus();
+                        return true;
+                    }
+                    if (code == android.view.KeyEvent.KEYCODE_DPAD_LEFT) {
+                        seekByMs(-10_000L);
+                        showHud("« 10s");
+                        return true;
+                    }
+                    if (code == android.view.KeyEvent.KEYCODE_DPAD_RIGHT) {
+                        seekByMs(10_000L);
+                        showHud("10s »");
+                        return true;
+                    }
+                    if (code == android.view.KeyEvent.KEYCODE_DPAD_UP
+                        || code == android.view.KeyEvent.KEYCODE_DPAD_DOWN
+                        || code == android.view.KeyEvent.KEYCODE_MENU) {
+                        setControlsVisible(true);
+                        if (code == android.view.KeyEvent.KEYCODE_DPAD_DOWN && subBtn != null) {
+                            subBtn.requestFocus();
+                        } else if (playPauseBtn != null) {
+                            playPauseBtn.requestFocus();
+                        }
+                        return true;
+                    }
+                } else {
+                    scheduleHideControls();
+                }
+            }
+        }
+        return super.dispatchKeyEvent(event);
     }
 
     private void readExtras() {
@@ -734,6 +837,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
             LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
         );
         lockLp.rightMargin = dp(6);
+        if (isTvDevice) lockBtn.setVisibility(View.GONE);
         topBar.addView(lockBtn, lockLp);
 
         TextView pipBtn = makePillButton("PiP", false, v -> enterPipNow());
@@ -741,9 +845,11 @@ public final class PhonePlayerActivity extends AppCompatActivity {
             LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
         );
         pipLp.rightMargin = dp(6);
+        if (isTvDevice) pipBtn.setVisibility(View.GONE);
         topBar.addView(pipBtn, pipLp);
 
         TextView castBtn = makePillButton(tr("Cast TV", "На ТВ"), true, v -> finishWithAction("castFromPhone"));
+        if (isTvDevice) castBtn.setVisibility(View.GONE);
         topBar.addView(castBtn);
 
         overlay.addView(topBar, new FrameLayout.LayoutParams(
@@ -838,6 +944,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
             LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
         );
         rotLp.leftMargin = dp(10);
+        if (isTvDevice) rotateBtn.setVisibility(View.GONE);
         scrubRow.addView(rotateBtn, rotLp);
 
         bottomBar.addView(scrubRow);
@@ -1551,11 +1658,19 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
         tv.setTypeface(Typeface.DEFAULT_BOLD);
         tv.setPadding(dp(12), dp(7), dp(12), dp(7));
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(primary ? Color.WHITE : Color.parseColor("#B8141414"));
-        bg.setCornerRadius(dp(6));
-        if (!primary) bg.setStroke(dp(1), Color.parseColor("#38FFFFFF"));
-        tv.setBackground(bg);
+        tv.setFocusable(true);
+        GradientDrawable normal = new GradientDrawable();
+        normal.setColor(primary ? Color.WHITE : Color.parseColor("#B8141414"));
+        normal.setCornerRadius(dp(6));
+        if (!primary) normal.setStroke(dp(1), Color.parseColor("#38FFFFFF"));
+        GradientDrawable focused = new GradientDrawable();
+        focused.setColor(primary ? Color.WHITE : Color.parseColor("#DD282828"));
+        focused.setCornerRadius(dp(6));
+        focused.setStroke(dp(3), Color.parseColor("#E50914"));
+        android.graphics.drawable.StateListDrawable sld = new android.graphics.drawable.StateListDrawable();
+        sld.addState(new int[]{android.R.attr.state_focused}, focused);
+        sld.addState(new int[]{}, normal);
+        tv.setBackground(sld);
         tv.setOnClickListener(v -> {
             scheduleHideControls();
             listener.onClick(v);
@@ -1568,11 +1683,19 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         iv.setImageResource(drawableRes);
         iv.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
         iv.setPadding(dp(10), dp(7), dp(10), dp(7));
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(Color.parseColor("#B8141414"));
-        bg.setCornerRadius(dp(6));
-        bg.setStroke(dp(1), Color.parseColor("#38FFFFFF"));
-        iv.setBackground(bg);
+        iv.setFocusable(true);
+        GradientDrawable normal = new GradientDrawable();
+        normal.setColor(Color.parseColor("#B8141414"));
+        normal.setCornerRadius(dp(6));
+        normal.setStroke(dp(1), Color.parseColor("#38FFFFFF"));
+        GradientDrawable focused = new GradientDrawable();
+        focused.setColor(Color.parseColor("#DD282828"));
+        focused.setCornerRadius(dp(6));
+        focused.setStroke(dp(3), Color.parseColor("#E50914"));
+        android.graphics.drawable.StateListDrawable sld = new android.graphics.drawable.StateListDrawable();
+        sld.addState(new int[]{android.R.attr.state_focused}, focused);
+        sld.addState(new int[]{}, normal);
+        iv.setBackground(sld);
         iv.setOnClickListener(v -> {
             scheduleHideControls();
             listener.onClick(v);
@@ -1587,11 +1710,19 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         iv.setImageTintList(ColorStateList.valueOf(primary ? Color.BLACK : Color.WHITE));
         int pad = dp(primary ? 18 : 14);
         iv.setPadding(pad, pad, pad, pad);
-        GradientDrawable bg = new GradientDrawable();
-        bg.setShape(GradientDrawable.OVAL);
-        bg.setColor(primary ? Color.WHITE : Color.parseColor("#99000000"));
-        if (!primary) bg.setStroke(dp(1), Color.parseColor("#55FFFFFF"));
-        iv.setBackground(bg);
+        iv.setFocusable(true);
+        GradientDrawable normal = new GradientDrawable();
+        normal.setShape(GradientDrawable.OVAL);
+        normal.setColor(primary ? Color.WHITE : Color.parseColor("#99000000"));
+        if (!primary) normal.setStroke(dp(1), Color.parseColor("#55FFFFFF"));
+        GradientDrawable focused = new GradientDrawable();
+        focused.setShape(GradientDrawable.OVAL);
+        focused.setColor(primary ? Color.WHITE : Color.parseColor("#DD282828"));
+        focused.setStroke(dp(3), Color.parseColor("#E50914"));
+        android.graphics.drawable.StateListDrawable sld = new android.graphics.drawable.StateListDrawable();
+        sld.addState(new int[]{android.R.attr.state_focused}, focused);
+        sld.addState(new int[]{}, normal);
+        iv.setBackground(sld);
         iv.setLayoutParams(new LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp)));
         iv.setOnClickListener(v -> {
             scheduleHideControls();
@@ -1643,7 +1774,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
     private void scheduleHideControls() {
         handler.removeCallbacks(hideControlsTask);
         if (controlsVisible && player != null && player.isPlaying() && !isSeeking) {
-            handler.postDelayed(hideControlsTask, 3500L);
+            handler.postDelayed(hideControlsTask, isTvDevice ? 5500L : 3500L);
         }
     }
 

@@ -905,6 +905,7 @@
 
     els.sheetList.appendChild(actions);
     els.sheetBackdrop.hidden = false;
+    if (window.TvNav) window.TvNav.focusFirst(els.sheetBackdrop);
   }
 
   function openSurpriseMe() {
@@ -946,7 +947,7 @@
     });
   }
 
-  function exportLibraryBackup() {
+  function buildLibraryBackupJson() {
     const payload = {
       version: 3,
       exportedAt: new Date().toISOString(),
@@ -958,12 +959,40 @@
       continueList: loadContinueList(),
       watchHistory: loadWatchHistory()
     };
-    const json = JSON.stringify(payload, null, 2);
+    return JSON.stringify(payload, null, 2);
+  }
+
+  function exportLibraryBackup() {
+    const json = buildLibraryBackupJson();
     if (native && native.exportBackupJson) {
       native.exportBackupJson(json);
     } else {
       showToast(t('toastAndroidOnly'));
     }
+  }
+
+  function syncLibraryToTvNow() {
+    if (!native || !native.syncLibraryToTv) {
+      showToast(t('toastAndroidOnly'));
+      return;
+    }
+    showToast(t('tvSyncing'));
+    const json = buildLibraryBackupJson();
+    const reqId = 'tvs' + (++reqSeq);
+    new Promise((resolve, reject) => {
+      pendingRequests.set(reqId, { resolve, reject });
+      native.syncLibraryToTv(reqId, json, '');
+      setTimeout(() => {
+        if (pendingRequests.has(reqId)) {
+          pendingRequests.delete(reqId);
+          reject(new Error('Timeout'));
+        }
+      }, 12000);
+    }).then((msg) => {
+      showToast(msg || 'Synced to Google TV');
+    }).catch((err) => {
+      showToast(t('tvSyncFailed', { err: err && err.message ? err.message : String(err) }));
+    });
   }
 
   window.__onBackupImported = (rawJson) => {
@@ -1340,6 +1369,7 @@
       els.sheetList.appendChild(btn);
     }
     els.sheetBackdrop.hidden = false;
+    if (window.TvNav) window.TvNav.focusFirst(els.sheetBackdrop);
   }
 
   function closeSheet() {
@@ -6984,6 +7014,7 @@
       });
     });
     els.sheetBackdrop.hidden = false;
+    if (window.TvNav) window.TvNav.focusFirst(els.sheetBackdrop);
   }
 
   // --- Offline rating queue: retry MOVIES.md writes that failed (no network / Drive offline) ---
@@ -7068,4 +7099,74 @@
   renderTvQueueRow();
   updateReconnectButton();
   updateRemoteSleepBtn();
+
+  // --- Google TV Mode & Phone-to-TV Wi-Fi Sync ---
+  const isTvMode = Boolean((native && native.isTvMode && native.isTvMode()) || /[?&]tv=1/.test(location.search));
+  const syncToTvBtn = document.getElementById('syncToTvBtn');
+  if (syncToTvBtn) syncToTvBtn.addEventListener('click', syncLibraryToTvNow);
+  const tvSyncAddressEl = document.getElementById('tvSyncAddress');
+  if (els.settingsDialog && tvSyncAddressEl) {
+    const refreshTvAddr = () => {
+      if (isTvMode && native && native.getTvSyncAddress) {
+        tvSyncAddressEl.textContent = native.getTvSyncAddress() || '--';
+      }
+    };
+    els.settingsButton.addEventListener('click', refreshTvAddr);
+  }
+  if (isTvMode) {
+    document.body.classList.add('is-tv');
+    const tvBtns = {
+      home: document.getElementById('tvNavHome'),
+      search: document.getElementById('tvNavSearch'),
+      mylist: document.getElementById('tvNavMyList'),
+      history: document.getElementById('tvNavHistory'),
+      ratings: document.getElementById('tvNavRatings'),
+      settings: document.getElementById('tvNavSettings')
+    };
+    const setTvNavActive = (key) => {
+      Object.entries(tvBtns).forEach(([k, b]) => {
+        if (b) b.setAttribute('aria-selected', String(k === key));
+      });
+    };
+    if (tvBtns.home) tvBtns.home.addEventListener('click', () => {
+      setTvNavActive('home');
+      if (queryState.scope === 'watchlist') {
+        queryState.scope = 'movies';
+        runImdbQuery(false);
+      }
+      switchTab('find');
+      if (window.TvNav) window.TvNav.focusFirst(els.viewFind);
+    });
+    if (tvBtns.search) tvBtns.search.addEventListener('click', () => {
+      setTvNavActive('search');
+      switchTab('search');
+      if (window.TvNav) window.TvNav.focusFirst(els.viewSearch);
+    });
+    if (tvBtns.mylist) tvBtns.mylist.addEventListener('click', () => {
+      setTvNavActive('mylist');
+      switchTab('find');
+      queryState.scope = 'watchlist';
+      runImdbQuery(false);
+      if (window.TvNav) window.TvNav.focusFirst(els.viewFind);
+    });
+    if (tvBtns.history) tvBtns.history.addEventListener('click', () => {
+      setTvNavActive('history');
+      switchTab('history');
+      if (window.TvNav) window.TvNav.focusFirst(els.viewHistory);
+    });
+    if (tvBtns.ratings) tvBtns.ratings.addEventListener('click', () => {
+      setTvNavActive('ratings');
+      openRatingsBrowser();
+    });
+    if (tvBtns.settings) tvBtns.settings.addEventListener('click', () => {
+      if (tvSyncAddressEl && native && native.getTvSyncAddress) {
+        tvSyncAddressEl.textContent = native.getTvSyncAddress() || '--';
+      }
+      els.settingsButton.click();
+      if (window.TvNav) window.TvNav.focusFirst(els.settingsDialog);
+    });
+    if (window.TvNav) {
+      setTimeout(() => window.TvNav.focusFirst(els.viewFind), 350);
+    }
+  }
 })();

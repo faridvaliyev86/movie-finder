@@ -1,0 +1,240 @@
+/* ==========================================================================
+   GOOGLE TV / ANDROID TV 10-FOOT WIDESCREEN LAYOUT
+   Active only when body.is-tv is set (never affects phone layout).
+   ========================================================================== */
+
+body.is-tv {
+  --tv-sidebar-w: 96px;
+  font-size: 16px;
+  overscroll-behavior: none;
+}
+
+/* Hide phone-only chrome on TV */
+body.is-tv .nf-topbar,
+body.is-tv .nf-bottom-nav,
+body.is-tv .mini-player,
+body.is-tv #connectedBanner,
+body.is-tv #detailCastBtn,
+body.is-tv #downloadMovieBtn,
+body.is-tv #detailShareBtn,
+body.is-tv #movieOpenWebBtn,
+body.is-tv #detailDownloadAllBtn {
+  display: none !important;
+}
+
+/* Left Netflix-style TV Sidebar */
+.tv-sidebar {
+  display: none;
+}
+
+body.is-tv .tv-sidebar {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  position: fixed;
+  top: 0;
+  left: 0;
+  bottom: 0;
+  width: var(--tv-sidebar-w);
+  padding: 22px 10px;
+  background: linear-gradient(90deg, #000000 0%, rgba(10, 10, 10, 0.94) 85%, transparent 100%);
+  border-right: 1px solid var(--nf-divider);
+  z-index: 40;
+}
+
+body.is-tv .tv-brand {
+  margin-bottom: 12px;
+  display: grid;
+  place-items: center;
+}
+
+body.is-tv .tv-brand svg {
+  width: 34px;
+  height: 34px;
+}
+
+body.is-tv .tv-nav-btn {
+  width: 72px;
+  min-height: 58px;
+  padding: 8px 4px;
+  border: 2px solid transparent;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--nf-text-2);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: transform 0.14s ease, background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+body.is-tv .tv-nav-btn[aria-selected="true"] {
+  color: var(--nf-white);
+  background: rgba(229, 9, 20, 0.18);
+}
+
+body.is-tv .tv-nav-btn.tv-focus,
+body.is-tv .tv-nav-btn:focus {
+  color: var(--nf-white);
+  background: rgba(255, 255, 255, 0.14);
+  border-color: var(--nf-white);
+  transform: scale(1.06);
+  outline: none;
+}
+
+/* Main TV canvas beside sidebar */
+body.is-tv .nf-shell {
+  max-width: none !important;
+  margin-left: var(--tv-sidebar-w);
+  padding: 24px 36px 48px !important;
+}
+
+/* Universal crisp 10-foot TV focus ring */
+body.is-tv .tv-focus {
+  outline: 3px solid #FFFFFF !important;
+  outline-offset: 2px !important;
+  transform: scale(1.045);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.72), 0 0 0 5px rgba(229, 9, 20, 0.45) !important;
+  z-index: 8;
+  position: relative;
+}
+
+body.is-tv .nf-btn.tv-focus,
+body.is-tv .nf-chip.tv-focus,
+body.is-tv .nf-tab.tv-focus,
+body.is-tv .nf-sheet-option.tv-focus {
+  outline: 3px solid #FFFFFF !important;
+  outline-offset: 2px !important;
+  box-shadow: 0 0 0 5px rgba(229, 9, 20, 0.5) !important;
+  transform: scale(1.04);
+}
+
+/* Bigger cinematic Hero Banner on TV */
+body.is-tv .hero-billboard {
+  min-height: 330px;
+  max-height: 410px;
+  border-radius: 14px;
+  margin-bottom: 24px;
+}
+
+body.is-tv .hero-title {
+  font-size: 36px;
+}
+
+body.is-tv .hero-meta,
+body.is-tv .hero-overview {
+  max-width: 620px;
+  font-size: 15px;
+}
+
+body.is-tv .hero-actions {
+  max-width: 380px;
+}
+
+/* Bigger horizontal rails and 5-column poster grids on widescreen TV */
+body.is-tv .poster-rail {
+  gap: 14px;
+  padding-top: 8px;
+  padding-bottom: 12px;
+}
+
+body.is-tv .rail-card {
+  width: 156px;
+  flex: 0 0 156px;
+}
+
+body.is-tv .poster-grid {
+  grid-template-columns: repeat(5, minmax(0, 1fr)) !important;
+  gap: 16px;
+}
+
+body.is-tv .continue-card {
+  width: 220px;
+  flex: 0 0 220px;
+}
+
+/* Widescreen Movie Details on TV */
+body.is-tv .detail-shell {
+  margin: 0;
+  border-radius: 14px;
+  overflow: hidden;
+}
+
+body.is-tv .detail-banner {
+  max-height: 310px;
+}
+
+body.is-tv .detail-body {
+  padding: 20px 28px 36px;
+  max-width: 980px;
+}
+
+body.is-tv .detail-title {
+  font-size: 32px;
+}
+
+body.is-tv .detail-cta-stack {
+  max-width: 420px;
+}
+
+/* Centered TV Modal Sheet (replaces bottom sheet on 10-foot screen) */
+body.is-tv .nf-sheet-backdrop {
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+}
+
+body.is-tv .nf-sheet {
+  max-width: 520px;
+  width: 100%;
+  max-height: 78vh;
+  border-radius: 14px;
+  padding-bottom: 16px;
+}
+
+body.is-tv .nf-sheet-handle {
+  display: none;
+}
+
+/* Settings dialog on TV */
+body.is-tv #settingsDialog {
+  max-width: 640px;
+  width: 90vw;
+  max-height: 84vh;
+  border-radius: 14px;
+}
+
+/* Hide phone-only settings rows on TV, show TV-only sync info */
+body.is-tv .phone-only-setting {
+  display: none !important;
+}
+
+.tv-only-setting {
+  display: none;
+}
+
+body.is-tv .tv-only-setting {
+  display: grid;
+  gap: 8px;
+}
+
+.tv-sync-box {
+  padding: 12px 14px;
+  border-radius: var(--r-sm);
+  background: var(--nf-surface-2);
+  border: 1px solid var(--nf-divider);
+  display: grid;
+  gap: 6px;
+}
+
+.tv-sync-addr {
+  font-family: monospace;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--nf-white);
+}
