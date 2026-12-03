@@ -46,17 +46,20 @@ public final class StreamDetector {
 
     public static boolean isBlockedAdUrl(String url) {
         if (url == null || url.isEmpty()) return false;
+        String host = null;
         try {
-            URI uri = URI.create(url);
-            String host = uri.getHost();
-            if (host == null) return false;
-            String lower = host.toLowerCase(Locale.ROOT);
-            for (String blocked : AD_HOSTS) {
-                if (lower.equals(blocked) || lower.endsWith("." + blocked)) {
-                    return true;
-                }
-            }
+            host = URI.create(url).getHost();
         } catch (Exception ignored) {
+            try {
+                host = new java.net.URL(url).getHost();
+            } catch (Exception ignored2) {}
+        }
+        if (host == null) return false;
+        String lower = host.toLowerCase(Locale.ROOT);
+        for (String blocked : AD_HOSTS) {
+            if (lower.equals(blocked) || lower.endsWith("." + blocked)) {
+                return true;
+            }
         }
         return false;
     }

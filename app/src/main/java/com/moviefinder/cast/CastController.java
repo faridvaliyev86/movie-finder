@@ -866,15 +866,16 @@ public final class CastController {
     public JSONObject buildStateJson() {
         JSONObject obj = new JSONObject();
         try {
-            boolean connected = isConnected();
+            CastSession session = currentSession;
+            boolean connected = session != null && isConnected();
             obj.put("connected", connected);
-            obj.put("deviceName", connected ? getDeviceName(currentSession) : "");
-            double rawVol = connected ? currentSession.getVolume() : 0.5;
+            obj.put("deviceName", connected ? getDeviceName(session) : "");
+            double rawVol = connected ? session.getVolume() : 0.5;
             if (connected && !Double.isNaN(rawVol) && rawVol > 0.001) {
                 volumeKnown = true;
             }
             obj.put("volume", connected ? (volumeKnown ? rawVol : -1.0) : 0.5);
-            obj.put("muted", connected && currentSession.isMute());
+            obj.put("muted", connected && session.isMute());
 
             RemoteMediaClient client = getRemoteMediaClient();
             if (connected && client != null) {

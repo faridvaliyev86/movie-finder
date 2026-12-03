@@ -1774,7 +1774,11 @@ public final class PhonePlayerActivity extends AppCompatActivity {
                 subtitleLoadGen.incrementAndGet();
                 activeCues = new ArrayList<>();
                 lastCueIndex = 0;
-                if (subtitleView != null) subtitleView.setVisibility(View.GONE);
+                if (tvDrawerBackdrop != null && tvDrawerBackdrop.getVisibility() == View.VISIBLE) {
+            closeTvSideDrawer();
+        }
+        lastSubtitleText = "";
+        if (subtitleView != null) subtitleView.setVisibility(View.GONE);
             }
         } catch (Exception e) {
             spinner.setVisibility(View.GONE);
@@ -2418,6 +2422,10 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         subtitleLoadGen.incrementAndGet();
         activeCues = new ArrayList<>();
         lastCueIndex = 0;
+        if (tvDrawerBackdrop != null && tvDrawerBackdrop.getVisibility() == View.VISIBLE) {
+            closeTvSideDrawer();
+        }
+        lastSubtitleText = "";
         if (subtitleView != null) subtitleView.setVisibility(View.GONE);
         if (nextUpBanner != null) nextUpBanner.setVisibility(View.GONE);
         if (skipIntroBar != null) skipIntroBar.setVisibility(View.GONE);

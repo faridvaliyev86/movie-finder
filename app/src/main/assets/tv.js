@@ -222,10 +222,17 @@
     currentEl.click();
   }
 
+  function isTextInputEl(el) {
+    if (!el) return false;
+    if (el.tagName === 'TEXTAREA') return true;
+    if (el.tagName !== 'INPUT') return false;
+    return !/^(checkbox|radio|button|submit|reset|range)$/i.test(String(el.type || 'text'));
+  }
+
   window.__tvKey = function (dir) {
     if (!isTvActive()) return;
     const ae = document.activeElement;
-    if (ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA')) {
+    if (isTextInputEl(ae)) {
       if (dir === 'down' || dir === 'up') {
         ae.blur();
       } else if (dir === 'enter') {
@@ -288,7 +295,7 @@
 
   document.addEventListener('keydown', (e) => {
     if (!isTvActive()) return;
-    if (document.activeElement && (document.activeElement.tagName === 'INPUT' || document.activeElement.tagName === 'TEXTAREA')) {
+    if (isTextInputEl(document.activeElement)) {
       if (e.key === 'Escape') {
         document.activeElement.blur();
         e.preventDefault();

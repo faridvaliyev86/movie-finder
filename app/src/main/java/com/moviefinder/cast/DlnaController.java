@@ -377,7 +377,9 @@ public final class DlnaController {
                     if (castGen.get() != myGen || activeDevice != dev) return;
                     String rawTarget = candidates.get(i);
                     String lowerTarget = rawTarget.toLowerCase(Locale.ROOT);
-                    String hintMime = req.contentType == null ? "" : req.contentType.toLowerCase(Locale.ROOT);
+                    // Only inherit req.contentType for the primary URL; alternate MP4 candidates must be detected by URL/extension
+                    String hintMime = (rawTarget.equals(req.url) && req.contentType != null)
+                        ? req.contentType.toLowerCase(Locale.ROOT) : "";
                     boolean isHlsTarget = lowerTarget.contains(".m3u8") || hintMime.contains("mpegurl");
                     boolean isTsTarget = !isHlsTarget && (lowerTarget.contains(".ts") || hintMime.contains("mp2t"));
                     boolean isWebmTarget = !isHlsTarget && !isTsTarget && (lowerTarget.contains(".webm") || hintMime.contains("webm"));

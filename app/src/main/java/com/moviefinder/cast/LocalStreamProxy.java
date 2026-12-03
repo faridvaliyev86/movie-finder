@@ -120,7 +120,7 @@ public final class LocalStreamProxy {
     private final ExecutorService workers = new java.util.concurrent.ThreadPoolExecutor(
         4, 32, 60L, java.util.concurrent.TimeUnit.SECONDS,
         new java.util.concurrent.LinkedBlockingQueue<>(64),
-        new java.util.concurrent.ThreadPoolExecutor.DiscardOldestPolicy()
+        new java.util.concurrent.ThreadPoolExecutor.AbortPolicy()
     );
     private final java.util.concurrent.atomic.AtomicInteger activeTransfers = new java.util.concurrent.atomic.AtomicInteger(0);
     private volatile File allowedLocalRoot;
@@ -280,7 +280,9 @@ public final class LocalStreamProxy {
         port = serverSocket.getLocalPort();
         running = true;
         final ServerSocket bound = serverSocket;
-        workers.execute(() -> acceptLoop(bound));
+        Thread acceptThread = new Thread(() -> acceptLoop(bound), "LocalStreamProxy-Accept");
+        acceptThread.setDaemon(true);
+        acceptThread.start();
         Log.i(TAG, "Proxy started on port " + port);
     }
 
@@ -323,7 +325,11 @@ public final class LocalStreamProxy {
         while (running && serverSocket == bound && !bound.isClosed()) {
             try {
                 Socket client = bound.accept();
-                workers.execute(() -> handleClient(client));
+                try {
+                    workers.execute(() -> handleClient(client));
+                } catch (java.util.concurrent.RejectedExecutionException rex) {
+                    try { client.close(); } catch (IOException ignored) {}
+                }
             } catch (IOException e) {
                 if (running && serverSocket == bound) {
                     Log.w(TAG, "Accept error: " + e.getMessage());

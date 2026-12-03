@@ -100,16 +100,28 @@ public final class DownloadService extends Service {
         });
     }
 
+    private volatile boolean promotedForeground = false;
+
     @Override
     public void onCreate() {
         super.onCreate();
         stopping = false;
+        promotedForeground = false;
         active = this;
         ensureChannel();
     }
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
+        if (!promotedForeground) {
+            try {
+                String initTitle = intent != null ? intent.getStringExtra(EXTRA_TITLE) : "Movie";
+                int initPct = intent != null ? intent.getIntExtra(EXTRA_PCT, 0) : 0;
+                int initCount = intent != null ? Math.max(1, intent.getIntExtra(EXTRA_ACTIVE_COUNT, 1)) : 1;
+                startForeground(NOTIFICATION_ID, buildNotification(initTitle, initPct, initCount), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
+                promotedForeground = true;
+            } catch (Exception ignored) {}
+        }
         if (intent == null) {
             stopSelf();
             return START_NOT_STICKY;
@@ -124,6 +136,7 @@ public final class DownloadService extends Service {
         int count = Math.max(1, intent.getIntExtra(EXTRA_ACTIVE_COUNT, 1));
         try {
             startForeground(NOTIFICATION_ID, buildNotification(title, pct, count), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
+            promotedForeground = true;
         } catch (Exception e) {
             stopSelf();
         }

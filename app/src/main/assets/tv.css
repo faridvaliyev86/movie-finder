@@ -211,12 +211,19 @@ body.is-tv .ep-card {
 
 body.is-tv .nf-poster.tv-focus,
 body.is-tv .cw-card.tv-focus,
-body.is-tv .radar-card.tv-focus,
-body.is-tv .hist-card.tv-focus,
-body.is-tv .ep-card.tv-focus {
+body.is-tv .radar-card.tv-focus {
   outline: none !important;
   transform: scale(1.09);
   box-shadow: 0 0 0 2.5px rgba(255, 255, 255, 0.96), 0 18px 36px rgba(0, 0, 0, 0.88) !important;
+  z-index: 16;
+  position: relative;
+}
+
+body.is-tv .hist-card.tv-focus,
+body.is-tv .ep-card.tv-focus {
+  outline: none !important;
+  transform: scale(1.02);
+  box-shadow: 0 0 0 2.5px rgba(255, 255, 255, 0.96), 0 12px 28px rgba(0, 0, 0, 0.85) !important;
   z-index: 16;
   position: relative;
 }
@@ -536,14 +543,21 @@ body.is-tv .nf-grid-3 {
 /* --------------------------------------------------------------------------
    WIDESCREEN MOVIE DETAILS ON TV
    -------------------------------------------------------------------------- */
+body.is-tv .nf-tab {
+  padding: 8px 16px !important;
+}
+
 body.is-tv .detail-shell {
   margin: 0;
   border-radius: 16px;
-  overflow: hidden;
+  overflow: visible;
   background: #0B0B0E;
 }
 
 body.is-tv .detail-banner {
+  border-top-left-radius: 16px;
+  border-top-right-radius: 16px;
+  overflow: hidden;
   aspect-ratio: auto !important;
   height: 215px !important;
   max-height: 215px !important;

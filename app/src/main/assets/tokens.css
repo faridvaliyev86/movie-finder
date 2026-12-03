@@ -174,9 +174,11 @@
     --nf-text-body: #27272a;
     --nf-text-2: #52525b;
     --nf-text-3: #71717a;
-    --nf-border: rgba(0, 0, 0, 0.10);
-    --nf-border-strong: rgba(0, 0, 0, 0.22);
+    --nf-border: rgba(0, 0, 0, 0.12);
+    --nf-border-strong: rgba(0, 0, 0, 0.24);
     --nf-divider: rgba(0, 0, 0, 0.08);
+    --nf-chip-bg: #ffffff;
+    --nf-hero-shadow: 0 14px 34px rgba(0, 0, 0, 0.18);
   }
 }
 

@@ -1102,7 +1102,7 @@
   const RUNTIMES = [
     { value: '', label: 'Any length' },
     { value: 'short', label: 'Under 100 min' },
-    { value: 'mid', label: '100-130 min' },
+    { value: 'mid', label: '100-120 min' },
     { value: 'long', label: 'Over 2 hours' }
   ];
 

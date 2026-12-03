@@ -1464,10 +1464,13 @@
         btn.appendChild(chk);
       }
       btn.addEventListener('click', () => {
+        const tabBefore = activeTab;
         activeSheetCancel = null;
         els.sheetBackdrop.hidden = true;
         onSelect(opt.value, opt);
-        if (window.TvNav && els.sheetBackdrop.hidden && (!els.settingsDialog || !els.settingsDialog.open)) {
+        if (window.TvNav && activeTab === tabBefore && els.sheetBackdrop.hidden
+          && (!els.settingsDialog || !els.settingsDialog.open)
+          && (!els.inputDialog || !els.inputDialog.open)) {
           window.TvNav.restoreFocus();
         }
       });
@@ -1826,8 +1829,9 @@
     }
     if (activeTab === 'movie') {
       const targetTab = (prevTab === 'search' || prevTab === 'downloads' || prevTab === 'history' || prevTab === 'remote') ? prevTab : 'find';
-      switchTab(targetTab);
-      if (window.TvNav) window.TvNav.restoreFocus(targetTab === 'search' ? els.viewSearch : els.viewFind);
+      switchTab(targetTab, { skipTvFocus: true });
+      const fb = targetTab === 'search' ? els.viewSearch : (targetTab === 'history' ? els.viewHistory : els.viewFind);
+      if (window.TvNav) window.TvNav.restoreFocus(fb);
       return true;
     }
     if (activeTab === 'search' || activeTab === 'history' || activeTab === 'remote' || activeTab === 'downloads') {
@@ -2991,6 +2995,7 @@
 
       playBadge.addEventListener('click', handleResumeClick);
       wrap.addEventListener('click', handleResumeClick);
+      card.addEventListener('click', handleResumeClick);
       card.appendChild(wrap);
 
       const track = document.createElement('div');
@@ -3166,9 +3171,9 @@
     if (tab === 'history') renderWatchHistory();
     if (tab === 'remote') syncRemoteMovieControls();
     if (tab === 'downloads') refreshDownloadsFromNative();
-    if (!skipTvFocus && window.TvNav && !window.TvNav.isInSidebar()) {
+    if (!skipTvFocus && window.TvNav) {
       if (tab === 'movie') window.TvNav.focusFirst(els.viewMovie);
-      if (tab === 'find') window.TvNav.focusFirst(els.viewFind);
+      else if (tab === 'find' && !window.TvNav.isInSidebar()) window.TvNav.focusFirst(els.viewFind);
     }
     updateMiniPlayerVisibility();
   }
@@ -4039,13 +4044,14 @@
     movieRef.streams = [];
     movieRef.isLoadingStreams = true;
 
-    els.detailStatus.hidden = false;
+    const tvNow = document.body && document.body.classList.contains('is-tv');
+    els.detailStatus.hidden = tvNow;
     els.detailStatus.textContent = tried.size > 0
       ? t('tryingTranslator', { name: tr.name })
       : t('loadingStreams');
-    els.detailPlayBtn.disabled = true;
+    els.detailPlayBtn.disabled = !tvNow;
     els.detailDownloadBtn.disabled = true;
-    els.detailPlayLabel.textContent = t('loadingStream');
+    els.detailPlayLabel.textContent = tvNow ? t('play') : t('loadingStream');
 
     try {
       const raw = await callNativeAsync(id => native.fetchRezkaStreams(
@@ -5962,9 +5968,10 @@
   function renderMovieCards(items, appendOnly) {
     const applyHide = settings.hideWatched && queryState.scope !== 'watchlist' && !queryState.person;
     const visible = applyHide ? items.filter(x => !isItemWatched(x)) : items;
-    // Keep complete 3-column rows while more catalog pages are available (overflow items appear in next batch)
-    const toRender = (canLoadMoreCatalog && visible.length >= 3)
-      ? visible.slice(0, Math.floor(visible.length / 3) * 3)
+    // Keep complete grid rows while more catalog pages are available (3 cols on phone, 6 cols on TV)
+    const gridCols = (document.body && document.body.classList.contains('is-tv')) ? 6 : 3;
+    const toRender = (canLoadMoreCatalog && visible.length >= gridCols)
+      ? visible.slice(0, Math.floor(visible.length / gridCols) * gridCols)
       : visible;
     els.resultCount.textContent = formatTitleCount(toRender.length);
     const n = renderedCardKeys.length;
@@ -6307,7 +6314,10 @@
       }
       if (val === '-1') {
         const wasOn = Boolean(currentMovie && currentMovie.selectedSubtitleIndex >= 0);
-        if (currentMovie) currentMovie.selectedSubtitleIndex = -1;
+        if (currentMovie) {
+          currentMovie.selectedSubtitleIndex = -1;
+          rememberShowSubtitle(currentMovie);
+        }
         if (isRemote && native) {
           if (lastCastState.protocol === 'dlna') {
             // DLNA TVs take captions only with the media URL: reload without them at the same position.
@@ -6323,6 +6333,7 @@
           const idx = trackId - 1;
           if (idx >= 0 && idx < currentMovie.subtitles.length) {
             currentMovie.selectedSubtitleIndex = idx;
+            rememberShowSubtitle(currentMovie);
           }
         }
       } else if (val.startsWith('idx:') && currentMovie) {
@@ -7553,6 +7564,10 @@
       tvNavHistory: 'history'
     };
     const activateTvSection = (key, focusContent) => {
+      if (tvSidebarHoverTimer) {
+        clearTimeout(tvSidebarHoverTimer);
+        tvSidebarHoverTimer = null;
+      }
       const changed = currentTvSection !== key;
       currentTvSection = key;
       setTvNavActive(key);
@@ -7622,7 +7637,6 @@
       if (els.collectionsBtn) els.collectionsBtn.click();
     });
     if (tvBtns.tonight) tvBtns.tonight.addEventListener('click', () => {
-      setTvNavActive('tonight');
       if (els.surpriseMeBtn) els.surpriseMeBtn.click();
     });
     if (tvBtns.search) tvBtns.search.addEventListener('click', () => activateTvSection('search', true));
