@@ -1,6 +1,7 @@
 package com.moviefinder.cast;
 
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.net.wifi.WifiManager;
 import android.os.Build;
 import android.util.Log;
@@ -14,15 +15,21 @@ import java.net.DatagramSocket;
 import java.net.HttpURLConnection;
 import java.net.Inet4Address;
 import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.InterfaceAddress;
 import java.net.NetworkInterface;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Enumeration;
+import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * LAN-only sync & handoff server for Google TV + auto-discovery client for Phone.
@@ -250,6 +257,98 @@ public final class TvSyncServer {
         out.flush();
     }
 
+    private static final String PREFS_NAME = "mf_tv_sync_prefs";
+    private static final String KEY_LAST_HOST = "last_tv_host";
+    private static final String KEY_LAST_NAME = "last_tv_name";
+
+    private static void saveLastTv(Context ctx, DiscoveredTv tv) {
+        if (ctx == null || tv == null || tv.host == null || tv.host.isEmpty()) return;
+        try {
+            ctx.getApplicationContext()
+                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putString(KEY_LAST_HOST, tv.host)
+                .putString(KEY_LAST_NAME, tv.name != null ? tv.name : "Google TV")
+                .apply();
+        } catch (Exception ignored) {}
+    }
+
+    private static boolean pingTvHost(String host, int port, int connectTimeoutMs) {
+        if (host == null || host.isEmpty()) return false;
+        HttpURLConnection conn = null;
+        try {
+            conn = (HttpURLConnection) new URL("http://" + host + ":" + port + "/ping").openConnection();
+            conn.setConnectTimeout(connectTimeoutMs);
+            conn.setReadTimeout(connectTimeoutMs);
+            if (conn.getResponseCode() == 200) {
+                return true;
+            }
+        } catch (Exception ignored) {
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+        return false;
+    }
+
+    private static List<InetAddress> getBroadcastAddresses() {
+        List<InetAddress> out = new ArrayList<>();
+        try {
+            out.add(InetAddress.getByName("255.255.255.255"));
+        } catch (Exception ignored) {}
+        try {
+            Enumeration<NetworkInterface> ifaces = NetworkInterface.getNetworkInterfaces();
+            while (ifaces != null && ifaces.hasMoreElements()) {
+                NetworkInterface iface = ifaces.nextElement();
+                if (!iface.isUp() || iface.isLoopback() || iface.isVirtual()) continue;
+                for (InterfaceAddress ia : iface.getInterfaceAddresses()) {
+                    InetAddress bcast = ia.getBroadcast();
+                    if (bcast != null && !out.contains(bcast)) {
+                        out.add(bcast);
+                    }
+                }
+            }
+        } catch (Exception ignored) {}
+        return out;
+    }
+
+    private static DiscoveredTv scanLanForTv() {
+        String myIp = getLanIpAddress();
+        if (myIp == null || myIp.isEmpty()) return null;
+        int lastDot = myIp.lastIndexOf('.');
+        if (lastDot <= 0) return null;
+        final String prefix = myIp.substring(0, lastDot + 1);
+        final AtomicReference<DiscoveredTv> found = new AtomicReference<>(null);
+        ExecutorService pool = Executors.newFixedThreadPool(32);
+        List<Future<?>> tasks = new ArrayList<>();
+        try {
+            for (int i = 1; i <= 254; i++) {
+                final String candidate = prefix + i;
+                if (candidate.equals(myIp)) continue;
+                tasks.add(pool.submit(() -> {
+                    if (found.get() != null) return;
+                    try (Socket s = new Socket()) {
+                        s.connect(new InetSocketAddress(candidate, HTTP_PORT), 320);
+                    } catch (Exception ignored) {
+                        return;
+                    }
+                    if (found.get() == null && pingTvHost(candidate, HTTP_PORT, 600)) {
+                        found.compareAndSet(null, new DiscoveredTv(candidate, HTTP_PORT, "Google TV"));
+                    }
+                }));
+            }
+            long deadline = System.currentTimeMillis() + 1800L;
+            for (Future<?> f : tasks) {
+                if (found.get() != null) break;
+                long rem = deadline - System.currentTimeMillis();
+                if (rem <= 0) break;
+                try { f.get(rem, java.util.concurrent.TimeUnit.MILLISECONDS); } catch (Exception ignored) {}
+            }
+        } finally {
+            pool.shutdownNow();
+        }
+        return found.get();
+    }
+
     private static DiscoveredTv discoverTv(Context ctx, String manualHost, int timeoutMs) {
         String targetHost = manualHost == null ? "" : manualHost.trim();
         String tvName = "Google TV";
@@ -264,13 +363,29 @@ public final class TvSyncServer {
                 try { targetPort = Integer.parseInt(targetHost.substring(colon + 1)); } catch (Exception ignored) {}
                 targetHost = targetHost.substring(0, colon);
             }
-            return targetHost.isEmpty() ? null : new DiscoveredTv(targetHost, targetPort, tvName);
+            if (targetHost.isEmpty()) return null;
+            DiscoveredTv manual = new DiscoveredTv(targetHost, targetPort, tvName);
+            saveLastTv(ctx, manual);
+            return manual;
         }
 
+        // 1. Fast path: try last known TV IP first (instant if TV is open, bypasses UDP broadcast drops)
+        if (ctx != null) {
+            try {
+                SharedPreferences sp = ctx.getApplicationContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+                String lastHost = sp.getString(KEY_LAST_HOST, "");
+                String lastName = sp.getString(KEY_LAST_NAME, "Google TV");
+                if (lastHost != null && !lastHost.isEmpty() && pingTvHost(lastHost, HTTP_PORT, 550)) {
+                    return new DiscoveredTv(lastHost, HTTP_PORT, lastName);
+                }
+            } catch (Exception ignored) {}
+        }
+
+        // 2. UDP discovery across both 255.255.255.255 and Wi-Fi subnet broadcast
         WifiManager.MulticastLock lock = null;
         DatagramSocket sock = null;
         try {
-            WifiManager wm = (WifiManager) ctx.getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+            WifiManager wm = ctx != null ? (WifiManager) ctx.getApplicationContext().getSystemService(Context.WIFI_SERVICE) : null;
             if (wm != null) {
                 lock = wm.createMulticastLock("MovieFinder:TvSync");
                 lock.setReferenceCounted(false);
@@ -278,12 +393,16 @@ public final class TvSyncServer {
             }
             sock = new DatagramSocket();
             sock.setBroadcast(true);
-            sock.setSoTimeout(timeoutMs);
+            sock.setSoTimeout(Math.min(timeoutMs, 1100));
             byte[] req = DISCOVER_REQ.getBytes(StandardCharsets.UTF_8);
-            DatagramPacket pkt = new DatagramPacket(req, req.length, InetAddress.getByName("255.255.255.255"), UDP_PORT);
-            sock.send(pkt);
-            try { Thread.sleep(250L); } catch (InterruptedException ignored) {}
-            sock.send(pkt);
+            List<InetAddress> targets = getBroadcastAddresses();
+            for (InetAddress addr : targets) {
+                try { sock.send(new DatagramPacket(req, req.length, addr, UDP_PORT)); } catch (Exception ignored) {}
+            }
+            try { Thread.sleep(200L); } catch (InterruptedException ignored) {}
+            for (InetAddress addr : targets) {
+                try { sock.send(new DatagramPacket(req, req.length, addr, UDP_PORT)); } catch (Exception ignored) {}
+            }
 
             byte[] buf = new byte[256];
             DatagramPacket resp = new DatagramPacket(buf, buf.length);
@@ -295,7 +414,9 @@ public final class TvSyncServer {
                 if (parts.length >= 2) {
                     try { targetPort = Integer.parseInt(parts[1]); } catch (Exception ignored) {}
                 }
-                return new DiscoveredTv(resp.getAddress().getHostAddress(), targetPort, tvName);
+                DiscoveredTv found = new DiscoveredTv(resp.getAddress().getHostAddress(), targetPort, tvName);
+                saveLastTv(ctx, found);
+                return found;
             }
         } catch (Exception ignored) {
         } finally {
@@ -303,6 +424,13 @@ public final class TvSyncServer {
             if (lock != null && lock.isHeld()) {
                 try { lock.release(); } catch (Exception ignored) {}
             }
+        }
+
+        // 3. Fallback: fast parallel /24 LAN TCP probe on port 48291 (works even when router blocks UDP broadcast!)
+        DiscoveredTv scanned = scanLanForTv();
+        if (scanned != null) {
+            saveLastTv(ctx, scanned);
+            return scanned;
         }
         return null;
     }

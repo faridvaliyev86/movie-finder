@@ -5747,7 +5747,7 @@
       try { window.__mfRatingCache = JSON.parse(localStorage.getItem(ratingCacheKey) || '{}'); }
       catch (_) { window.__mfRatingCache = {}; }
       window.__mfRatingQueue = [];
-      window.__mfRatingInFlight = new Set();
+      window.__mfRatingInFlight = new Map();
       window.__mfRatingRunning = 0;
       window.__mfRatingFlushTimer = null;
     }
@@ -5787,10 +5787,11 @@
         card.appendChild(tag);
       };
       const pump = () => {
-        while (window.__mfRatingRunning < 5 && window.__mfRatingQueue.length > 0) {
+        while (window.__mfRatingRunning < 6 && window.__mfRatingQueue.length > 0) {
           const job = window.__mfRatingQueue.shift();
+          const cbs = window.__mfRatingInFlight.get(job.id) || [];
           if (rCache[job.id]) {
-            job.cbs.forEach(fn => fn(rCache[job.id]));
+            cbs.forEach(fn => fn(rCache[job.id]));
             window.__mfRatingInFlight.delete(job.id);
             continue;
           }
@@ -5813,7 +5814,8 @@
                   } catch (_) {}
                 }, 1500);
               }
-              job.cbs.forEach(fn => fn(val));
+              const liveCbs = window.__mfRatingInFlight.get(job.id) || [];
+              liveCbs.forEach(fn => fn(val));
             }
           }).catch(() => {}).finally(() => {
             window.__mfRatingRunning--;
@@ -5822,12 +5824,11 @@
           });
         }
       };
-      const existing = window.__mfRatingQueue.find(j => j.id === id);
-      if (existing) {
-        existing.cbs.push(applyBadge);
-      } else if (!window.__mfRatingInFlight.has(id)) {
-        window.__mfRatingInFlight.add(id);
-        window.__mfRatingQueue.push({ id, cType, cbs: [applyBadge] });
+      if (window.__mfRatingInFlight.has(id)) {
+        window.__mfRatingInFlight.get(id).push(applyBadge);
+      } else {
+        window.__mfRatingInFlight.set(id, [applyBadge]);
+        window.__mfRatingQueue.push({ id, cType });
         pump();
       }
     }
