@@ -50,8 +50,8 @@
       if (!isVisible(el)) return false;
       const hiddenParent = el.closest('[hidden], .view[hidden]');
       if (hiddenParent && container.contains(hiddenParent)) return false;
-      // Avoid focusing nested buttons inside a card if the card itself is the focus target (except explicit action buttons)
-      if (el.classList.contains('cw-more-btn')) return false;
+      // Avoid focusing nested buttons inside a card if the card itself is the focus target
+      if (el.classList.contains('cw-more-btn') || el.classList.contains('cw-play-badge') || el.classList.contains('hist-play-badge')) return false;
       return true;
     });
   }
@@ -110,7 +110,7 @@
     const list = Array.from(root.querySelectorAll(FOCUS_SELECTOR)).filter(el => {
       if (!isVisible(el)) return false;
       if (root === document.body && el.closest('.tv-sidebar')) return false;
-      if (el.classList.contains('cw-more-btn')) return false;
+      if (el.classList.contains('cw-more-btn') || el.classList.contains('cw-play-badge') || el.classList.contains('hist-play-badge')) return false;
       const hiddenParent = el.closest('[hidden]');
       return !(hiddenParent && root.contains(hiddenParent));
     });
@@ -201,7 +201,7 @@
 
     if (best) {
       setFocus(best, true);
-    } else if (dir === 'left' && !inSidebar) {
+    } else if (dir === 'left' && !inSidebar && getActiveContainer() === document.body) {
       const activeNav = document.querySelector('.tv-sidebar .tv-nav-btn[aria-selected="true"]')
         || document.querySelector('.tv-sidebar .tv-nav-btn');
       if (activeNav && isVisible(activeNav)) setFocus(activeNav, false);
@@ -224,6 +224,20 @@
 
   window.__tvKey = function (dir) {
     if (!isTvActive()) return;
+    const ae = document.activeElement;
+    if (ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA')) {
+      if (dir === 'down' || dir === 'up') {
+        ae.blur();
+      } else if (dir === 'enter') {
+        if (ae.form && ae.form.dispatchEvent) {
+          ae.form.dispatchEvent(new Event('submit', { cancelable: true }));
+        }
+        ae.blur();
+        return;
+      } else {
+        return;
+      }
+    }
     if (dir === 'enter') activateFocused();
     else moveDirection(dir);
   };

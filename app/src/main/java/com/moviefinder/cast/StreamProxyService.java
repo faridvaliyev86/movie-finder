@@ -152,16 +152,19 @@ public final class StreamProxyService extends Service {
         }
     }
 
+    private static volatile boolean stopping = false;
+
     public static void updateRemoteState(
         Context context, String title, String deviceName, String posterUrl,
         boolean playing, long posMs, long durMs, double volume, boolean muted, boolean hasNext
     ) {
         StreamProxyService svc = activeService;
-        if (svc != null) {
+        if (svc != null && !stopping) {
             svc.applyStateUpdate(title, deviceName, posterUrl, playing, posMs, durMs, volume, muted, hasNext);
             return;
         }
         if (title != null && !title.isEmpty()) {
+            stopping = false;
             lastStartAtMs = System.currentTimeMillis();
             int gen = startGen.incrementAndGet();
             Intent intent = new Intent(context, StreamProxyService.class);
@@ -184,6 +187,7 @@ public final class StreamProxyService extends Service {
     }
 
     public static void stop(Context context) {
+        stopping = true;
         cancelSleepTimer();
         Intent intent = new Intent(context, StreamProxyService.class);
         intent.setAction(ACTION_STOP);
@@ -297,8 +301,17 @@ public final class StreamProxyService extends Service {
         audioModeListenerObj = null;
     }
 
+    private volatile boolean promotedForeground = false;
+
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
+        stopping = false;
+        if (!promotedForeground) {
+            try {
+                startForeground(NOTIFICATION_ID, buildNotification());
+                promotedForeground = true;
+            } catch (Exception ignored) {}
+        }
         if (intent == null) {
             stopSelf();
             return START_NOT_STICKY;

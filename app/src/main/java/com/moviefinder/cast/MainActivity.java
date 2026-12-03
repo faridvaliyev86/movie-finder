@@ -202,7 +202,7 @@ public final class MainActivity extends AppCompatActivity {
     private Boolean lastCastBtnConnected = null;
     private View rootView;
     private String currentThemeMode = "auto";
-    private String currentAppLang = "en";
+    private volatile String currentAppLang = "en";
     private WebView uiWebView;
     private WebView siteWebView;
     private LinearLayout siteContainer;
@@ -219,13 +219,14 @@ public final class MainActivity extends AppCompatActivity {
     private String currentSitePoster = "";
     private String currentSiteUrl = "";
     private String selectedStreamUrl = "";
-    private boolean useProxyForCast = true;
+    private volatile boolean useProxyForCast = true;
     private volatile double nextCastDurationSec = 0.0;
     private String pendingExtractReqId = null;
     private boolean extractAutoHid = false;
     private final android.os.Handler extractHandler = new android.os.Handler(android.os.Looper.getMainLooper());
     private Runnable pendingChallengeRevealTask = null;
     private CastController.PendingCastRequest pendingUnifiedCast = null;
+    private AlertDialog activeTvChooserDialog = null;
 
     @SuppressLint({"SetJavaScriptEnabled", "SourceLockedOrientationActivity"})
     @Override
@@ -442,7 +443,7 @@ public final class MainActivity extends AppCompatActivity {
         downloadManager.setListener(this::emitDownloadsToUi);
 
         if (isTvDevice) {
-            tvSyncServer = new TvSyncServer(new TvSyncServer.SyncListener() {
+            tvSyncServer = new TvSyncServer(this, new TvSyncServer.SyncListener() {
                 @Override
                 public void onSyncPayload(String jsonPayload) {
                     runOnUiThread(() -> {
@@ -458,6 +459,12 @@ public final class MainActivity extends AppCompatActivity {
                 @Override
                 public void onOpenMovie(String movieJson) {
                     runOnUiThread(() -> {
+                        PhonePlayerActivity.closeIfActive();
+                        try {
+                            Intent bringFront = new Intent(MainActivity.this, MainActivity.class);
+                            bringFront.addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+                            startActivity(bringFront);
+                        } catch (Exception ignored) {}
                         if (uiWebView != null && !isDestroyed()) {
                             uiWebView.evaluateJavascript(
                                 "window.__openTvHandoff && window.__openTvHandoff(" + JSONObject.quote(movieJson) + ")",
@@ -470,6 +477,12 @@ public final class MainActivity extends AppCompatActivity {
                 @Override
                 public void onSearchQuery(String queryText) {
                     runOnUiThread(() -> {
+                        PhonePlayerActivity.closeIfActive();
+                        try {
+                            Intent bringFront = new Intent(MainActivity.this, MainActivity.class);
+                            bringFront.addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+                            startActivity(bringFront);
+                        } catch (Exception ignored) {}
                         if (uiWebView != null && !isDestroyed()) {
                             uiWebView.evaluateJavascript(
                                 "window.__onVoiceSearchResult && window.__onVoiceSearchResult(" + JSONObject.quote(queryText) + ")",
@@ -692,6 +705,11 @@ public final class MainActivity extends AppCompatActivity {
         PhonePlayerActivity.setStreamSwitchListener(null);
         StreamProxyService.setRemoteActionHandler(null);
         if (downloadManager != null) downloadManager.setListener(null);
+        extractHandler.removeCallbacksAndMessages(null);
+        if (activeTvChooserDialog != null) {
+            try { activeTvChooserDialog.dismiss(); } catch (Exception ignored) {}
+            activeTvChooserDialog = null;
+        }
         if (castController != null) castController.onDestroy();
         if (dlnaController != null) dlnaController.onDestroy();
         if (tvSyncServer != null) tvSyncServer.stop();
@@ -725,7 +743,7 @@ public final class MainActivity extends AppCompatActivity {
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
         int action = event.getAction();
-        if (action == KeyEvent.ACTION_DOWN && isTvDevice && uiWebView != null
+        if ((action == KeyEvent.ACTION_DOWN || action == KeyEvent.ACTION_UP) && isTvDevice && uiWebView != null
             && (siteContainer == null || siteContainer.getVisibility() != View.VISIBLE)) {
             int code = event.getKeyCode();
             String dir = null;
@@ -735,8 +753,10 @@ public final class MainActivity extends AppCompatActivity {
             else if (code == KeyEvent.KEYCODE_DPAD_RIGHT) dir = "right";
             else if (code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER) dir = "enter";
             if (dir != null) {
-                final String finalDir = dir;
-                uiWebView.evaluateJavascript("window.__tvKey && window.__tvKey(" + JSONObject.quote(finalDir) + ")", null);
+                if (action == KeyEvent.ACTION_DOWN) {
+                    final String finalDir = dir;
+                    uiWebView.evaluateJavascript("window.__tvKey && window.__tvKey(" + JSONObject.quote(finalDir) + ")", null);
+                }
                 return true;
             }
         }
@@ -1830,6 +1850,7 @@ public final class MainActivity extends AppCompatActivity {
             rebuild.run();
         };
         dialog.setOnDismissListener(d -> {
+            if (activeTvChooserDialog == dialog) activeTvChooserDialog = null;
             scanHandler.removeCallbacks(finishScanTimer);
             if (finalRouter != null && finalCallback != null) {
                 try { finalRouter.removeCallback(finalCallback); } catch (Exception ignored) {}
@@ -1838,6 +1859,10 @@ public final class MainActivity extends AppCompatActivity {
                 try { finalMulticastLock.release(); } catch (Exception ignored) {}
             }
         });
+        if (activeTvChooserDialog != null) {
+            try { activeTvChooserDialog.dismiss(); } catch (Exception ignored) {}
+        }
+        activeTvChooserDialog = dialog;
         dialog.show();
 
         Runnable runDlnaScan = () -> {

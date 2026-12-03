@@ -72,14 +72,17 @@ public final class TvSyncServer {
         }
     }
 
+    private final Context appContext;
     private final SyncListener listener;
     private final ExecutorService executor = Executors.newCachedThreadPool();
     private volatile boolean running = false;
     private volatile String latestLibraryJson = "{}";
     private ServerSocket serverSocket;
     private DatagramSocket udpSocket;
+    private WifiManager.MulticastLock serverMulticastLock;
 
-    public TvSyncServer(SyncListener listener) {
+    public TvSyncServer(Context context, SyncListener listener) {
+        this.appContext = context != null ? context.getApplicationContext() : null;
         this.listener = listener;
     }
 
@@ -92,6 +95,16 @@ public final class TvSyncServer {
     public synchronized void start() {
         if (running) return;
         running = true;
+        if (appContext != null) {
+            try {
+                WifiManager wm = (WifiManager) appContext.getSystemService(Context.WIFI_SERVICE);
+                if (wm != null) {
+                    serverMulticastLock = wm.createMulticastLock("MovieFinder:TvSyncServer");
+                    serverMulticastLock.setReferenceCounted(false);
+                    serverMulticastLock.acquire();
+                }
+            } catch (Exception ignored) {}
+        }
         executor.execute(this::runHttpLoop);
         executor.execute(this::runUdpLoop);
     }
@@ -102,6 +115,11 @@ public final class TvSyncServer {
         try { if (udpSocket != null) udpSocket.close(); } catch (Exception ignored) {}
         serverSocket = null;
         udpSocket = null;
+        if (serverMulticastLock != null && serverMulticastLock.isHeld()) {
+            try { serverMulticastLock.release(); } catch (Exception ignored) {}
+        }
+        serverMulticastLock = null;
+        executor.shutdownNow();
     }
 
     public static String getLanIpAddress() {
@@ -133,7 +151,9 @@ public final class TvSyncServer {
 
     private void runUdpLoop() {
         try {
-            udpSocket = new DatagramSocket(UDP_PORT);
+            udpSocket = new DatagramSocket(null);
+            udpSocket.setReuseAddress(true);
+            udpSocket.bind(new InetSocketAddress(UDP_PORT));
             udpSocket.setBroadcast(true);
             byte[] buf = new byte[256];
             while (running && udpSocket != null && !udpSocket.isClosed()) {
@@ -156,7 +176,9 @@ public final class TvSyncServer {
 
     private void runHttpLoop() {
         try {
-            serverSocket = new ServerSocket(HTTP_PORT);
+            serverSocket = new ServerSocket();
+            serverSocket.setReuseAddress(true);
+            serverSocket.bind(new InetSocketAddress(HTTP_PORT));
             while (running && serverSocket != null && !serverSocket.isClosed()) {
                 Socket client = serverSocket.accept();
                 executor.execute(() -> handleClient(client));
@@ -318,7 +340,7 @@ public final class TvSyncServer {
         if (lastDot <= 0) return null;
         final String prefix = myIp.substring(0, lastDot + 1);
         final AtomicReference<DiscoveredTv> found = new AtomicReference<>(null);
-        ExecutorService pool = Executors.newFixedThreadPool(32);
+        ExecutorService pool = Executors.newFixedThreadPool(64);
         List<Future<?>> tasks = new ArrayList<>();
         try {
             for (int i = 1; i <= 254; i++) {
@@ -327,7 +349,7 @@ public final class TvSyncServer {
                 tasks.add(pool.submit(() -> {
                     if (found.get() != null) return;
                     try (Socket s = new Socket()) {
-                        s.connect(new InetSocketAddress(candidate, HTTP_PORT), 320);
+                        s.connect(new InetSocketAddress(candidate, HTTP_PORT), 240);
                     } catch (Exception ignored) {
                         return;
                     }
@@ -336,7 +358,7 @@ public final class TvSyncServer {
                     }
                 }));
             }
-            long deadline = System.currentTimeMillis() + 1800L;
+            long deadline = System.currentTimeMillis() + 3000L;
             for (Future<?> f : tasks) {
                 if (found.get() != null) break;
                 long rem = deadline - System.currentTimeMillis();
@@ -405,18 +427,23 @@ public final class TvSyncServer {
             }
 
             byte[] buf = new byte[256];
-            DatagramPacket resp = new DatagramPacket(buf, buf.length);
-            sock.receive(resp);
-            String reply = new String(resp.getData(), 0, resp.getLength(), StandardCharsets.UTF_8).trim();
-            if (reply.startsWith(DISCOVER_RESP_PREFIX)) {
-                String[] parts = reply.substring(DISCOVER_RESP_PREFIX.length()).split("\\|");
-                if (parts.length >= 1 && !parts[0].isEmpty()) tvName = parts[0];
-                if (parts.length >= 2) {
-                    try { targetPort = Integer.parseInt(parts[1]); } catch (Exception ignored) {}
+            long udpDeadline = System.currentTimeMillis() + Math.min(timeoutMs, 1200);
+            while (System.currentTimeMillis() < udpDeadline) {
+                int rem = (int) Math.max(80, udpDeadline - System.currentTimeMillis());
+                sock.setSoTimeout(rem);
+                DatagramPacket resp = new DatagramPacket(buf, buf.length);
+                sock.receive(resp);
+                String reply = new String(resp.getData(), 0, resp.getLength(), StandardCharsets.UTF_8).trim();
+                if (reply.startsWith(DISCOVER_RESP_PREFIX)) {
+                    String[] parts = reply.substring(DISCOVER_RESP_PREFIX.length()).split("\\|");
+                    if (parts.length >= 1 && !parts[0].isEmpty()) tvName = parts[0];
+                    if (parts.length >= 2) {
+                        try { targetPort = Integer.parseInt(parts[1]); } catch (Exception ignored) {}
+                    }
+                    DiscoveredTv found = new DiscoveredTv(resp.getAddress().getHostAddress(), targetPort, tvName);
+                    saveLastTv(ctx, found);
+                    return found;
                 }
-                DiscoveredTv found = new DiscoveredTv(resp.getAddress().getHostAddress(), targetPort, tvName);
-                saveLastTv(ctx, found);
-                return found;
             }
         } catch (Exception ignored) {
         } finally {

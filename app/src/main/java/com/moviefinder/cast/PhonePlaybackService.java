@@ -98,6 +98,9 @@ public final class PhonePlaybackService extends Service {
     private long lastPbPosMs = -1L;
     private long lastPbSentAtMs = 0L;
 
+    private static volatile boolean stopping = false;
+    private volatile boolean promotedForeground = false;
+
     public static void setCommandListener(PlaybackCommandListener listener) {
         commandListener = listener;
     }
@@ -107,11 +110,12 @@ public final class PhonePlaybackService extends Service {
         boolean playing, long posMs, long durMs, boolean hasNext, float speed
     ) {
         PhonePlaybackService svc = activeService;
-        if (svc != null) {
+        if (svc != null && !stopping) {
             svc.applyStateUpdate(title, subtitle, posterUrl, playing, posMs, durMs, hasNext, speed);
             return;
         }
-        if (startRequested) return;
+        if (startRequested && !stopping) return;
+        stopping = false;
         startRequested = true;
         Intent intent = new Intent(context, PhonePlaybackService.class);
         intent.setAction(ACTION_UPDATE);
@@ -131,6 +135,7 @@ public final class PhonePlaybackService extends Service {
     }
 
     public static void stop(Context context) {
+        stopping = true;
         startRequested = false;
         try {
             Intent intent = new Intent(context, PhonePlaybackService.class);
@@ -143,6 +148,8 @@ public final class PhonePlaybackService extends Service {
     @Override
     public void onCreate() {
         super.onCreate();
+        stopping = false;
+        promotedForeground = false;
         activeService = this;
         ensureChannel();
         initMediaSession();
@@ -150,6 +157,12 @@ public final class PhonePlaybackService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
+        if (!promotedForeground) {
+            try {
+                startForeground(NOTIFICATION_ID, buildNotification());
+                promotedForeground = true;
+            } catch (Exception ignored) {}
+        }
         if (intent == null) {
             stopSelf();
             return START_NOT_STICKY;

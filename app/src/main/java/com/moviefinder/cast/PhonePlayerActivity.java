@@ -470,6 +470,24 @@ public final class PhonePlayerActivity extends AppCompatActivity {
             }
         });
         initPlayer();
+        if (isTvDevice && playPauseBtn != null) {
+            playPauseBtn.post(() -> {
+                if (!isDestroyed() && playPauseBtn != null && controlsVisible) {
+                    playPauseBtn.requestFocus();
+                }
+            });
+        }
+    }
+
+    public static void closeIfActive() {
+        PhonePlayerActivity inst = activeInstance;
+        if (inst != null && !inst.isFinishing() && !inst.isDestroyed()) {
+            inst.runOnUiThread(() -> {
+                if (!inst.isFinishing() && !inst.isDestroyed()) {
+                    inst.finishWithAction("closed");
+                }
+            });
+        }
     }
 
     private void buildTvSideDrawer(FrameLayout root) {
@@ -516,6 +534,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
 
     private void closeTvSideDrawer() {
         if (tvDrawerBackdrop != null) tvDrawerBackdrop.setVisibility(View.GONE);
+        if (overlay != null) overlay.setDescendantFocusability(android.view.ViewGroup.FOCUS_AFTER_DESCENDANTS);
         scheduleHideControls();
         if (controlsVisible && playPauseBtn != null) playPauseBtn.requestFocus();
     }
@@ -576,6 +595,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
             tvDrawerList.addView(row, lp);
             if (i == selectedIdx || initialFocus == null) initialFocus = row;
         }
+        if (overlay != null) overlay.setDescendantFocusability(android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS);
         tvDrawerBackdrop.setVisibility(View.VISIBLE);
         tvDrawerBackdrop.bringToFront();
         if (initialFocus != null) {
@@ -885,7 +905,6 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         );
         nextLp.bottomMargin = dp(96);
         nextLp.rightMargin = dp(18);
-        root.addView(nextUpBanner, nextLp);
 
         // Loading spinner (Netflix Red tint)
         spinner = new ProgressBar(this);
@@ -896,6 +915,8 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         ));
 
         buildControlsOverlay(root);
+        // Add Next Up banner above controls overlay so taps/D-pad work even while controls are shown
+        root.addView(nextUpBanner, nextLp);
         buildSkipIntroBar(root);
         applyInsetsToRoot(root);
         return root;
@@ -1515,6 +1536,10 @@ public final class PhonePlayerActivity extends AppCompatActivity {
                     } else if (hasNext && autoNextEnabled && !autoNextCancelled && !inPipMode) {
                         autoNextCountdown = 8;
                         nextUpBanner.setVisibility(View.VISIBLE);
+                        if (isTvDevice && nextUpBanner != null && nextUpBanner.getChildCount() > 1) {
+                            View playNext = nextUpBanner.getChildAt(1);
+                            if (playNext != null) playNext.post(playNext::requestFocus);
+                        }
                         handler.removeCallbacks(autoNextTick);
                         handler.post(autoNextTick);
                     } else {
@@ -2344,7 +2369,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
             }
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            builder.setAutoEnterEnabled(playing);
+            builder.setAutoEnterEnabled(!isTvDevice && playing);
         }
         return builder.build();
     }
@@ -2413,7 +2438,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
     @Override
     protected void onUserLeaveHint() {
         super.onUserLeaveHint();
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S && player != null && player.isPlaying()) {
+        if (!isTvDevice && Build.VERSION.SDK_INT < Build.VERSION_CODES.S && player != null && player.isPlaying()) {
             enterPipNow();
         }
     }

@@ -386,7 +386,11 @@
   function applyTheme(mode, systemDarkOverride) {
     const clean = (mode === 'light' || mode === 'dark') ? mode : 'auto';
     let isDark = true;
-    if (clean === 'light') {
+    const tvNow = (document.body && document.body.classList.contains('is-tv'))
+      || Boolean((native && native.isTvMode && native.isTvMode()) || /[?&]tv=1/.test(location.search));
+    if (tvNow) {
+      isDark = true;
+    } else if (clean === 'light') {
       isDark = false;
     } else if (clean === 'dark') {
       isDark = true;
@@ -400,7 +404,7 @@
     document.documentElement.setAttribute('data-theme', isDark ? 'dark' : 'light');
     const metaTheme = document.querySelector('meta[name="theme-color"]');
     if (metaTheme) metaTheme.setAttribute('content', isDark ? '#000000' : '#f6f6f7');
-    if (native && native.setThemeMode) native.setThemeMode(clean);
+    if (native && native.setThemeMode) native.setThemeMode(tvNow ? 'dark' : clean);
   }
 
   window.__onSystemThemeChanged = (isDark) => {
@@ -834,6 +838,7 @@
     if (!movie) return;
     const key = getTitleKey(movie);
     const existing = getPersonalRating(key, movie);
+    if (window.TvNav) window.TvNav.rememberFocus();
     activeSheetCancel = null;
     els.sheetTitle.textContent = t('sheetRate', { title: movie.title });
     els.sheetList.textContent = '';
@@ -854,6 +859,7 @@
         if (displayedItems.length > 0) renderMovieCards(displayedItems);
         renderHomeRails();
         if (lastSearchItems.length > 0) renderSearchGrid(lastSearchItems);
+        if (window.TvNav) window.TvNav.restoreFocus();
       });
       grid.appendChild(btn);
     }
@@ -1007,11 +1013,15 @@
             merged[k] = val;
             newRatings++;
             if (settings.mdSyncEnabled && val.title && val.score) {
+              const entryIsSeries = val.type === 'series' || Boolean(val.isSeries);
               syncSingleRatingToMarkdown({
                 title: val.title,
                 year: val.year || '',
                 imdbId: val.imdbId || '',
-                isSeries: Boolean(val.isSeries)
+                type: entryIsSeries ? 'series' : 'movie',
+                isSeries: entryIsSeries,
+                genres: Array.isArray(val.genres) ? val.genres : [],
+                russianTitle: val.russianTitle || ''
               }, Number(val.score));
             }
           }
@@ -1457,6 +1467,9 @@
         activeSheetCancel = null;
         els.sheetBackdrop.hidden = true;
         onSelect(opt.value, opt);
+        if (window.TvNav && els.sheetBackdrop.hidden && (!els.settingsDialog || !els.settingsDialog.open)) {
+          window.TvNav.restoreFocus();
+        }
       });
       els.sheetList.appendChild(btn);
     }
@@ -3104,7 +3117,8 @@
     renderSearchGrid(pool.slice(0, 18));
   }
 
-  function switchTab(tab) {
+  function switchTab(tab, opts) {
+    const skipTvFocus = Boolean(opts && opts.skipTvFocus);
     if (tab === 'web') {
       openInWebOverlay(settings.mirror + '/', '', '');
       return;
@@ -3140,19 +3154,22 @@
     els.viewDownloads.hidden = tab !== 'downloads';
     els.viewMovie.hidden = tab !== 'movie';
     els.viewRemote.hidden = tab !== 'remote';
+    const tvNow = document.body && document.body.classList.contains('is-tv');
     if (tab === 'search') {
       renderHistory();
-      // Only pop the keyboard for a fresh search, not when coming Back to existing results.
+      // Only pop the keyboard on phone for a fresh search; on TV wait for OK on searchInput.
       if (!els.searchInput.value.trim()) {
         renderSearchTopSuggestions();
-        setTimeout(() => { try { els.searchInput.focus(); } catch (_) {} }, 40);
+        if (!tvNow) setTimeout(() => { try { els.searchInput.focus(); } catch (_) {} }, 40);
       }
     }
     if (tab === 'history') renderWatchHistory();
     if (tab === 'remote') syncRemoteMovieControls();
     if (tab === 'downloads') refreshDownloadsFromNative();
-    if (tab === 'movie' && window.TvNav) window.TvNav.focusFirst(els.viewMovie);
-    if (tab === 'find' && window.TvNav) window.TvNav.focusFirst(els.viewFind);
+    if (!skipTvFocus && window.TvNav && !window.TvNav.isInSidebar()) {
+      if (tab === 'movie') window.TvNav.focusFirst(els.viewMovie);
+      if (tab === 'find') window.TvNav.focusFirst(els.viewFind);
+    }
     updateMiniPlayerVisibility();
   }
 
@@ -3375,15 +3392,19 @@
       renderMovieControls();
       syncRemoteMovieControls();
       const needRestoreSelection = Boolean(item.savedTranslatorId || item.savedSeason || item.savedEpisode || switchedByPrefAudio);
+      const wantAutoPlay = Boolean(item.autoPlay || movieRef.autoPlay);
       if ((currentMovie.streams.length === 0 || needRestoreSelection) && currentMovie.id && currentMovie.selectedTranslatorId) {
-        await refreshStreamsForSelection(item.autoPlay ? (lastCastState.connected ? 'castResume' : 'phoneResume') : null, item.resumeSec || 0);
+        if (wantAutoPlay) movieRef.autoPlay = false;
+        await refreshStreamsForSelection(wantAutoPlay ? (lastCastState.connected ? 'castResume' : 'phoneResume') : null, item.resumeSec || 0);
       } else {
         const mySeq = ++streamReqSeq;
         const probeOutcome = await verifyStreamsNotStubs(currentMovie, new Set(), mySeq);
         if (currentMovie !== movieRef || mySeq !== streamReqSeq) return;
+        const wantAutoPlayNow = Boolean(item.autoPlay || movieRef.autoPlay);
         if (probeOutcome === 'retryTranslator') {
+          if (wantAutoPlayNow) movieRef.autoPlay = false;
           await refreshStreamsForSelection(
-            item.autoPlay ? (lastCastState.connected ? 'castResume' : 'phoneResume') : null,
+            wantAutoPlayNow ? (lastCastState.connected ? 'castResume' : 'phoneResume') : null,
             item.resumeSec || 0,
             new Set([String(activeTrans ? activeTrans.id : '')])
           );
@@ -3398,7 +3419,9 @@
         movieRef.isLoadingStreams = false;
         renderMovieControls();
         syncRemoteMovieControls();
-        if (item.autoPlay && currentMovie.streams.length > 0 && probeOutcome !== 'allStubs') {
+        const shouldAutoPlay = Boolean(item.autoPlay || movieRef.autoPlay);
+        if (shouldAutoPlay && currentMovie.streams.length > 0 && probeOutcome !== 'allStubs') {
+          movieRef.autoPlay = false;
           const rSec = typeof item.resumeSec === 'number' ? item.resumeSec : undefined;
           if (lastCastState.connected) castCurrentMovie(rSec);
           else launchCurrentMovieOnPhone(rSec);
@@ -5329,7 +5352,7 @@
         const recs = forYouItems.length > 0 ? forYouItems : await loadPersonalizedRecommendations();
         if (seq !== querySeq) return;
         // "Popular" on For You means our taste ranking: filter without re-sorting.
-        const filtered = (queryState.genre || queryState.year || queryState.minRating || queryState.sort !== 'popular')
+        const filtered = (queryState.genre || queryState.year || queryState.minRating || queryState.runtime || queryState.sort !== 'popular')
           ? imdb.applyFiltersAndSort(recs, Object.assign({}, queryState, { sort: queryState.sort === 'popular' ? 'keep' : queryState.sort }))
           : recs;
         displayedItems = filtered;
@@ -5424,10 +5447,11 @@
         }
       }
 
-      // Always pull Cinemeta for Series, Search, any Year/Decade/Classics filter, or if YTS returned few matches
+      // Always pull Cinemeta for Series, Search, Comics, any Year/Decade/Classics filter, or if YTS returned few matches
       const needCinemeta = queryState.type === 'series'
         || Boolean(queryState.query)
         || Boolean(queryState.year)
+        || String(queryState.genre || '').toLowerCase() === 'comics'
         || rawItems.length < 16;
 
       if (needCinemeta) {
@@ -5936,7 +5960,7 @@
 
   // appendOnly: infinite scroll adds the new tiles instead of rebuilding the whole grid.
   function renderMovieCards(items, appendOnly) {
-    const applyHide = settings.hideWatched && queryState.scope !== 'watchlist';
+    const applyHide = settings.hideWatched && queryState.scope !== 'watchlist' && !queryState.person;
     const visible = applyHide ? items.filter(x => !isItemWatched(x)) : items;
     // Keep complete 3-column rows while more catalog pages are available (overflow items appear in next batch)
     const toRender = (canLoadMoreCatalog && visible.length >= 3)
@@ -7266,6 +7290,7 @@
     if (els.continueSection) els.continueSection.hidden = true;
     if (els.radarSection) els.radarSection.hidden = true;
     els.loadMoreBtn.hidden = true;
+    els.searchSummary.hidden = true;
     els.resultsTitle.textContent = label;
     const items = entries
       .slice()
@@ -7285,6 +7310,7 @@
   }
 
   function openRatingsBrowser() {
+    if (window.TvNav) window.TvNav.rememberFocus();
     const stats = imdb.computeRatingStats(loadRatingsMap(), new Date().getFullYear());
     activeSheetCancel = null;
     els.sheetTitle.textContent = t('ratingsBrowserOpen');
@@ -7401,9 +7427,11 @@
   };
 
   // Init
+  const isTvMode = Boolean((native && native.isTvMode && native.isTvMode()) || /[?&]tv=1/.test(location.search));
+  if (isTvMode) document.body.classList.add('is-tv');
   const version = native && native.getAppVersion ? native.getAppVersion() : '6.0.0';
   els.appVersion.textContent = 'Movie Finder v' + version;
-  applyTheme(settings.theme);
+  applyTheme(isTvMode ? 'dark' : settings.theme);
   applyLanguage(settings.lang, true);
   setSliderFill(els.seekSlider);
   setSliderFill(els.volumeSlider);
@@ -7433,7 +7461,6 @@
   updateRemoteSleepBtn();
 
   // --- Google TV Mode & Phone-to-TV Wi-Fi Sync ---
-  const isTvMode = Boolean((native && native.isTvMode && native.isTvMode()) || /[?&]tv=1/.test(location.search));
   const syncToTvBtn = document.getElementById('syncToTvBtn');
   if (syncToTvBtn) syncToTvBtn.addEventListener('click', () => syncLibraryToTvNow(false));
   const detailOpenOnTvBtn = document.getElementById('detailOpenOnTvBtn');
@@ -7533,31 +7560,31 @@
         window.TvNav.clearLastContent();
       }
       if (key === 'home') {
-        if (changed || activeTab !== 'find' || queryState.scope !== 'movies') {
-          switchTab('find');
+        if (changed || activeTab !== 'find' || queryState.scope !== 'movies' || Boolean(queryState.person)) {
+          switchTab('find', { skipTvFocus: !focusContent });
           selectScope('movies');
         }
         if (focusContent && window.TvNav) window.TvNav.focusFirst(els.viewFind);
       } else if (key === 'series') {
-        if (changed || activeTab !== 'find' || queryState.scope !== 'series') {
-          switchTab('find');
+        if (changed || activeTab !== 'find' || queryState.scope !== 'series' || Boolean(queryState.person)) {
+          switchTab('find', { skipTvFocus: !focusContent });
           selectScope('series');
         }
         if (focusContent && window.TvNav) window.TvNav.focusFirst(els.viewFind);
       } else if (key === 'mylist') {
-        if (changed || activeTab !== 'find' || queryState.scope !== 'watchlist') {
-          switchTab('find');
+        if (changed || activeTab !== 'find' || queryState.scope !== 'watchlist' || Boolean(queryState.person)) {
+          switchTab('find', { skipTvFocus: !focusContent });
           selectScope('watchlist');
         }
         if (focusContent && window.TvNav) window.TvNav.focusFirst(els.viewFind);
       } else if (key === 'search') {
         if (changed || activeTab !== 'search') {
-          switchTab('search');
+          switchTab('search', { skipTvFocus: !focusContent });
         }
         if (focusContent && window.TvNav) window.TvNav.focusFirst(els.viewSearch);
       } else if (key === 'history') {
         if (changed || activeTab !== 'history') {
-          switchTab('history');
+          switchTab('history', { skipTvFocus: !focusContent });
         }
         if (focusContent && window.TvNav) window.TvNav.focusFirst(els.viewHistory);
       }
@@ -7602,6 +7629,7 @@
     if (tvBtns.mylist) tvBtns.mylist.addEventListener('click', () => activateTvSection('mylist', true));
     if (tvBtns.history) tvBtns.history.addEventListener('click', () => activateTvSection('history', true));
     if (tvBtns.ratings) tvBtns.ratings.addEventListener('click', () => {
+      currentTvSection = 'ratings';
       setTvNavActive('ratings');
       openRatingsBrowser();
     });

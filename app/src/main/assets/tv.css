@@ -160,7 +160,7 @@ body.is-tv .tv-nav-btn[aria-selected="true"]::before,
 body.is-tv .tv-nav-btn.tv-focus::before {
   content: "";
   position: absolute;
-  left: -8px;
+  left: -5px;
   top: 12px;
   bottom: 12px;
   width: 3px;
@@ -223,6 +223,11 @@ body.is-tv .ep-card.tv-focus {
 
 body.is-tv .nf-btn,
 body.is-tv .nf-pill,
+body.is-tv .nf-action,
+body.is-tv .nf-tab,
+body.is-tv .nf-icon-btn,
+body.is-tv .detail-trailer-chip,
+body.is-tv .search-clear-btn,
 body.is-tv .refine-chip,
 body.is-tv .refine-icon-btn,
 body.is-tv .nf-see-all,
@@ -235,6 +240,11 @@ body.is-tv .nf-rate-cell {
 
 body.is-tv .nf-btn.tv-focus,
 body.is-tv .nf-pill.tv-focus,
+body.is-tv .nf-action.tv-focus,
+body.is-tv .nf-tab.tv-focus,
+body.is-tv .nf-icon-btn.tv-focus,
+body.is-tv .detail-trailer-chip.tv-focus,
+body.is-tv .search-clear-btn.tv-focus,
 body.is-tv .refine-chip.tv-focus,
 body.is-tv .refine-icon-btn.tv-focus,
 body.is-tv .nf-see-all.tv-focus,
@@ -245,10 +255,37 @@ body.is-tv .nf-rate-cell.tv-focus {
   background: #FFFFFF !important;
   color: #08080A !important;
   border-color: transparent !important;
-  transform: scale(1.06);
+  transform: scale(1.05);
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.72) !important;
   z-index: 14;
   position: relative;
+}
+
+body.is-tv .nf-action.tv-focus span,
+body.is-tv .nf-action.tv-focus svg,
+body.is-tv .nf-icon-btn.tv-focus svg,
+body.is-tv .detail-trailer-chip.tv-focus *,
+body.is-tv .search-clear-btn.tv-focus * {
+  color: #08080A !important;
+  stroke: #08080A !important;
+}
+
+body.is-tv .hist-swipe-wrap {
+  overflow: visible !important;
+  background: transparent !important;
+}
+
+body.is-tv .nf-sheet-list {
+  padding: 6px 12px;
+}
+
+body.is-tv .nf-sheet-option.tv-focus {
+  transform: scale(1.02);
+}
+
+body.is-tv .home-refine-bar,
+body.is-tv .detail-stream-bar {
+  padding: 8px 10px !important;
 }
 
 body.is-tv #myListFiltersRow {

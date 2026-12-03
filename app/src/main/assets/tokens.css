@@ -50,6 +50,8 @@
   --nf-border: rgba(255, 255, 255, 0.12);
   --nf-border-strong: rgba(255, 255, 255, 0.24);
   --nf-divider: rgba(255, 255, 255, 0.08);
+  --nf-chip-bg: rgba(255, 255, 255, 0.05);
+  --nf-hero-shadow: 0 22px 54px rgba(0, 0, 0, 0.82);
 
   /* Spacing Scale (4px base grid) */
   --sp-1: 4px;
@@ -133,9 +135,11 @@
   --nf-text-2: #52525b;
   --nf-text-3: #71717a;
 
-  --nf-border: rgba(0, 0, 0, 0.10);
-  --nf-border-strong: rgba(0, 0, 0, 0.22);
+  --nf-border: rgba(0, 0, 0, 0.12);
+  --nf-border-strong: rgba(0, 0, 0, 0.24);
   --nf-divider: rgba(0, 0, 0, 0.08);
+  --nf-chip-bg: #ffffff;
+  --nf-hero-shadow: 0 14px 34px rgba(0, 0, 0, 0.18);
 }
 
 @media (prefers-color-scheme: light) {

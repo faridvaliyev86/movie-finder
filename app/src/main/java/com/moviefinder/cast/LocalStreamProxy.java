@@ -841,11 +841,11 @@ public final class LocalStreamProxy {
                 InputStream upstream = code >= 400 ? conn.getErrorStream() : conn.getInputStream();
                 if (upstream != null) {
                     activeTransfers.incrementAndGet();
-                    try {
+                    try (InputStream inStream = upstream) {
                         byte[] buffer = new byte[128 * 1024];
                         int read;
                         long lastTouch = System.currentTimeMillis();
-                        while ((read = upstream.read(buffer)) != -1) {
+                        while ((read = inStream.read(buffer)) != -1) {
                             out.write(buffer, 0, read);
                             long now = System.currentTimeMillis();
                             if (now - lastTouch >= 5_000L) {
@@ -853,7 +853,6 @@ public final class LocalStreamProxy {
                                 lastClientRequestAtMs = now;
                             }
                         }
-                        upstream.close();
                     } finally {
                         lastClientRequestAtMs = System.currentTimeMillis();
                         activeTransfers.decrementAndGet();

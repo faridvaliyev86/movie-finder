@@ -635,3 +635,46 @@ test('v6.0.0 regressions: subtitle labels with commas, animated rezka match, typ
   ];
   assert.deepEqual(imdb.applyFiltersAndSort(ordered, { genre: 'Drama', sort: 'keep' }).map(x => x.title), ['B', 'A']);
 });
+
+test('v7.6.0 regressions: Comics vs Sci-Fi separation, IMDb suggest relevance, disjoint runtime buckets', () => {
+  const i18n = require('../app/src/main/assets/i18n.js');
+
+  // 1. Comics vs Sci-Fi separation (no false positive on "a marvel of science")
+  assert.equal(imdb.isComicsItem({ title: 'Avengers: Endgame', description: '' }), true);
+  assert.equal(imdb.isComicsItem({ title: 'The Boys', description: '' }), true);
+  assert.equal(imdb.isComicsItem({ title: 'Interstellar', description: 'A marvel of modern science.' }), false);
+  assert.equal(imdb.isComicsItem({ title: 'Rocketman', description: 'Elton John biopic.' }), false);
+
+  const mix = [
+    { imdbId: 'tt4154796', title: 'Avengers: Endgame', year: 2019, rating: 8.4, genres: ['Action', 'Sci-Fi'], type: 'movie', popularity: 500 },
+    { imdbId: 'tt0816692', title: 'Interstellar', year: 2014, rating: 8.7, genres: ['Adventure', 'Sci-Fi'], type: 'movie', popularity: 400 }
+  ];
+  assert.deepEqual(imdb.applyFiltersAndSort(mix, { genre: 'Sci-Fi', sort: 'popular' }).map(x => x.title), ['Interstellar']);
+  assert.deepEqual(imdb.applyFiltersAndSort(mix, { genre: 'Comics', sort: 'popular' }).map(x => x.title), ['Avengers: Endgame']);
+  i18n.setLang('ru');
+  assert.equal(i18n.translateGenre('Comics'), 'Комиксы');
+  i18n.setLang('en');
+
+  // 2. IMDb suggest normalization & search relevance + field merge
+  assert.equal(imdb.buildImdbSuggestUrl('Training Day'), 'https://v3.sg.media-imdb.com/suggestion/x/training%20day.json');
+  assert.equal(imdb.normalizeImdbSuggestItem({ id: 'tt1', l: 'Game', q: 'video game' }, 0), null);
+  const s1 = imdb.normalizeImdbSuggestItem({
+    id: 'tt0139654', l: 'Training Day', q: 'feature', y: 2001,
+    i: { imageUrl: 'https://m.media-amazon.com/images/M/abc._V1_.jpg' }
+  }, 0);
+  assert.equal(s1.hasRealPoster, true);
+  assert.ok(s1.posterUrl.includes('_V1_UX400_.jpg'));
+  const merged = imdb.applyFiltersAndSort([
+    { imdbId: 'tt9999991', title: 'TOS Training Day 62', year: 0, rating: 0, genres: [], type: 'movie', popularity: 0, hasRealPoster: false },
+    s1,
+    { imdbId: 'tt0139654', title: 'Training Day', year: 2001, rating: 7.7, ratingText: '7.7', genres: ['Crime', 'Drama'], type: 'movie', popularity: 200, hasRealPoster: true }
+  ], { query: 'Training day', sort: 'popular' });
+  assert.equal(merged[0].imdbId, 'tt0139654');
+  assert.equal(merged[0].ratingText, '7.7');
+
+  // 3. Disjoint runtime buckets
+  assert.equal(imdb.matchesRuntimeFilter(95, 'short'), true);
+  assert.equal(imdb.matchesRuntimeFilter(115, 'mid'), true);
+  assert.equal(imdb.matchesRuntimeFilter(120, 'mid'), false);
+  assert.equal(imdb.matchesRuntimeFilter(120, 'long'), true);
+});

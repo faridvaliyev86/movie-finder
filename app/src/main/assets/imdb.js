@@ -335,8 +335,8 @@
     };
   }
 
-  const COMICS_TITLE_RE = /\b(avengers|spider[\s-]?man|spider[\s-]?verse|batman|dark knight|iron man|captain america|thor\b|hulk\b|guardians of the galaxy|deadpool|x[\s-]?men|wolverine|logan\b|doctor strange|black panther|ant[\s-]?man|venom\b|superman|man of steel|wonder woman|aquaman|justice league|suicide squad|joker\b|shazam|the flash|green lantern|watchmen|fantastic four|eternals|shang[\s-]?chi|black widow|captain marvel|the marvels|thunderbolts|daredevil|punisher|loki\b|wandavision|hawkeye|moon knight|peacemaker|the boys|gen v|invincible|umbrella academy|arrow\b|smallville|gotham\b|titans\b|doom patrol|harley quinn|the penguin|spawn\b|hellboy|sin city|kick[\s-]?ass|scott pilgrim|v for vendetta|blade\b|ghost rider|morbius|madame web|kraven|constantine|the sandman|sweet tooth|preacher\b|swamp thing|she[\s-]?hulk|ms\.?\s*marvel|agatha all along|jessica jones|luke cage|iron fist|the defenders|agents of s\.?h\.?i\.?e\.?l\.?d|supergirl|legends of tomorrow|batwoman|superman & lois|catwoman|elektra|blue beetle|black adam|birds of prey|green hornet|dredd\b|judge dredd|the crow\b|tank girl|the phantom|the shadow|the rocketman|watchmen|kingsman|wanted\b|300\b|oldboy|snowpiercer|alita|akira\b)\b/i;
-  const COMICS_DESC_RE = /\b(marvel|dc comics|superhero|superheroes|supervillain|gotham city|metropolis|wakanda|asgard|krypton|s\.h\.i\.e\.l\.d|stark industries|wayne enterprises|mutants?\b.*\bx-men|comic book)\b/i;
+  const COMICS_TITLE_RE = /\b(avengers|spider[\s-]?man|spider[\s-]?verse|batman|dark knight|iron man|captain america|thor\b|hulk\b|guardians of the galaxy|deadpool|x[\s-]?men|wolverine|logan\b|doctor strange|black panther|ant[\s-]?man|venom\b|superman|man of steel|wonder woman|aquaman|justice league|suicide squad|joker\b|shazam|the flash|green lantern|watchmen|fantastic four|eternals|shang[\s-]?chi|black widow|captain marvel|the marvels|thunderbolts|daredevil|punisher|loki\b|wandavision|hawkeye|moon knight|peacemaker|the boys|gen v|invincible|umbrella academy|arrow\b|smallville|gotham\b|titans\b|doom patrol|harley quinn|the penguin|spawn\b|hellboy|sin city|kick[\s-]?ass|scott pilgrim|v for vendetta|blade\b|ghost rider|morbius|madame web|kraven|constantine|the sandman|sweet tooth|preacher\b|swamp thing|she[\s-]?hulk|ms\.?\s*marvel|agatha all along|jessica jones|luke cage|iron fist|the defenders|agents of s\.?h\.?i\.?e\.?l\.?d|supergirl|legends of tomorrow|batwoman|superman & lois|catwoman|elektra|blue beetle|black adam|birds of prey|green hornet|dredd\b|judge dredd|the crow\b|tank girl|the phantom|the shadow|the rocketeer|kingsman|wanted\b|300\b|oldboy|snowpiercer|alita|akira\b)\b/i;
+  const COMICS_DESC_RE = /\b(marvel (?:comics|studios|universe|cinematic|superhero)|dc comics|superhero|superheroes|supervillain|gotham city|metropolis|wakanda|asgard|krypton|s\.h\.i\.e\.l\.d|stark industries|wayne enterprises|comic book)\b/i;
 
   function isComicsItem(item) {
     if (!item) return false;
@@ -484,8 +484,10 @@
     let score = 0;
     if (normTitle === normQuery) {
       score += 1000;
-    } else if (normTitle.startsWith(normQuery + ' ') || normTitle.startsWith(normQuery + ':') || normTitle.startsWith(normQuery)) {
-      score += 480;
+    } else if (normQuery && normTitle.startsWith(normQuery + ' ')) {
+      score += 520;
+    } else if (normQuery && normTitle.startsWith(normQuery)) {
+      score += 380;
     } else if (normQuery && (' ' + normTitle + ' ').includes(' ' + normQuery + ' ')) {
       score += 260;
     } else if (normQuery && normTitle.includes(normQuery)) {
@@ -1121,7 +1123,7 @@
     if (!filterVal) return true;
     if (m <= 0) return false;
     if (filterVal === 'short') return m < 100;
-    if (filterVal === 'mid') return m >= 100 && m <= 130;
+    if (filterVal === 'mid') return m >= 100 && m < 120;
     if (filterVal === 'long') return m >= 120;
     return true;
   }
