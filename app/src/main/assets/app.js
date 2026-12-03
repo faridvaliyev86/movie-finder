@@ -4704,6 +4704,8 @@
     slider.style.setProperty('--pct', pct.toFixed(1) + '%');
   }
 
+  const sessionHeroPicks = new Map();
+
   function renderFeaturedHero(items) {
     if (!els.featuredHero) return;
     if (queryState.query || queryState.person || queryState.scope === 'watchlist' || !Array.isArray(items) || items.length === 0) {
@@ -4711,7 +4713,25 @@
       els.featuredHero.hidden = true;
       return;
     }
-    const pick = items.find(x => x && x.imdbId && (x.posterUrl || x.backdropUrl)) || items[0];
+    let pick = null;
+    if (items.length === 1) {
+      // Explicit preview (e.g. TV remote focusing a specific poster)
+      pick = items[0];
+    } else {
+      const scopeKey = [queryState.scope, queryState.collectionKey, queryState.genre, queryState.year].join('|');
+      const rememberedId = sessionHeroPicks.get(scopeKey);
+      if (rememberedId) {
+        pick = items.find(x => x && (x.imdbId === rememberedId || getTitleKey(x) === rememberedId)) || null;
+      }
+      if (!pick) {
+        const withArt = items.filter(x => x && x.imdbId && (x.posterUrl || x.backdropUrl));
+        const topPool = withArt.slice(0, 18);
+        const unwatchedPool = topPool.filter(x => !isItemWatched(x));
+        const pool = unwatchedPool.length > 0 ? unwatchedPool : (topPool.length > 0 ? topPool : items);
+        pick = pool[Math.floor(Math.random() * pool.length)] || items[0];
+        if (pick) sessionHeroPicks.set(scopeKey, pick.imdbId || getTitleKey(pick));
+      }
+    }
     if (!pick) {
       featuredItem = null;
       els.featuredHero.hidden = true;
@@ -5066,8 +5086,8 @@
     }
   }
 
-  const MOVIE_GENRE_RAILS = ['Action', 'Sci-Fi', 'Thriller', 'Drama', 'Comedy', 'Crime', 'Horror', 'Animation'];
-  const SERIES_GENRE_RAILS = ['Drama', 'Crime', 'Sci-Fi', 'Thriller', 'Comedy', 'Action', 'Mystery', 'Animation'];
+  const MOVIE_GENRE_RAILS = ['Action', 'Sci-Fi', 'Comics', 'Thriller', 'Drama', 'Comedy', 'Crime', 'Horror', 'Animation'];
+  const SERIES_GENRE_RAILS = ['Drama', 'Crime', 'Sci-Fi', 'Comics', 'Thriller', 'Comedy', 'Action', 'Mystery', 'Animation'];
   const genreRailCache = new Map();
   let genreRailsSeq = 0;
 
@@ -5106,20 +5126,27 @@
   async function fetchGenreRailItems(mediaType, genre) {
     const cacheKey = mediaType + ':' + genre;
     if (genreRailCache.has(cacheKey)) return genreRailCache.get(cacheKey);
-    const urls = imdb.buildCinemetaUrls({ type: mediaType, genre: genre, sort: 'popular', page: 1 }).slice(0, 1);
-    const res = await fetchJsonSafe(urls[0]);
+    const isComics = genre === 'Comics';
+    const isSciFi = genre === 'Sci-Fi';
+    const urls = imdb.buildCinemetaUrls({ type: mediaType, genre: genre, sort: 'popular', page: 1 });
+    const fetchUrls = isComics ? urls : urls.slice(0, 1);
+    const responses = await Promise.all(fetchUrls.map(fetchJsonSafe));
     const list = [];
     const seen = new Set();
-    if (res && Array.isArray(res.metas)) {
+    for (const res of responses) {
+      if (!res || !Array.isArray(res.metas)) continue;
       for (const m of res.metas) {
         const it = imdb.normalizeCinemetaItem(m, mediaType);
         if (!it || !it.title || it.type !== mediaType) continue;
+        if (isComics && imdb.isComicsItem && !imdb.isComicsItem(it)) continue;
+        if (isSciFi && imdb.isComicsItem && imdb.isComicsItem(it)) continue;
         const k = it.imdbId || it.title;
         if (seen.has(k)) continue;
         seen.add(k);
         list.push(it);
         if (list.length >= 24) break;
       }
+      if (list.length >= 24) break;
     }
     if (list.length > 0) genreRailCache.set(cacheKey, list);
     return list;

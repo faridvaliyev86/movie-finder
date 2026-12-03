@@ -37,6 +37,7 @@
     { value: 'Animation', label: 'Animation' },
     { value: 'Biography', label: 'Biography' },
     { value: 'Comedy', label: 'Comedy' },
+    { value: 'Comics', label: 'Comics' },
     { value: 'Crime', label: 'Crime' },
     { value: 'Documentary', label: 'Documentary' },
     { value: 'Drama', label: 'Drama' },
@@ -334,6 +335,16 @@
     };
   }
 
+  const COMICS_TITLE_RE = /\b(avengers|spider[\s-]?man|spider[\s-]?verse|batman|dark knight|iron man|captain america|thor\b|hulk\b|guardians of the galaxy|deadpool|x[\s-]?men|wolverine|logan\b|doctor strange|black panther|ant[\s-]?man|venom\b|superman|man of steel|wonder woman|aquaman|justice league|suicide squad|joker\b|shazam|the flash|green lantern|watchmen|fantastic four|eternals|shang[\s-]?chi|black widow|captain marvel|the marvels|thunderbolts|daredevil|punisher|loki\b|wandavision|hawkeye|moon knight|peacemaker|the boys|gen v|invincible|umbrella academy|arrow\b|smallville|gotham\b|titans\b|doom patrol|harley quinn|the penguin|spawn\b|hellboy|sin city|kick[\s-]?ass|scott pilgrim|v for vendetta|blade\b|ghost rider|morbius|madame web|kraven|constantine|the sandman|sweet tooth|preacher\b|swamp thing|she[\s-]?hulk|ms\.?\s*marvel|agatha all along|jessica jones|luke cage|iron fist|the defenders|agents of s\.?h\.?i\.?e\.?l\.?d|supergirl|legends of tomorrow|batwoman|superman & lois|catwoman|elektra|blue beetle|black adam|birds of prey|green hornet|dredd\b|judge dredd|the crow\b|tank girl|the phantom|the shadow|the rocketman|watchmen|kingsman|wanted\b|300\b|oldboy|snowpiercer|alita|akira\b)\b/i;
+  const COMICS_DESC_RE = /\b(marvel|dc comics|superhero|superheroes|supervillain|gotham city|metropolis|wakanda|asgard|krypton|s\.h\.i\.e\.l\.d|stark industries|wayne enterprises|mutants?\b.*\bx-men|comic book)\b/i;
+
+  function isComicsItem(item) {
+    if (!item) return false;
+    const title = String(item.title || '');
+    const desc = String(item.description || '');
+    return COMICS_TITLE_RE.test(title) || COMICS_DESC_RE.test(desc);
+  }
+
   function buildYtsUrl(filters) {
     const params = new URLSearchParams();
     params.set('limit', '50');
@@ -342,7 +353,8 @@
       params.set('query_term', filters.query.trim());
     }
     if (filters.genre) {
-      params.set('genre', filters.genre.toLowerCase());
+      const g = String(filters.genre).toLowerCase();
+      params.set('genre', g === 'comics' ? 'action' : g);
     }
     if (filters.minRating) {
       params.set('minimum_rating', String(Math.floor(Number(filters.minRating))));
@@ -436,6 +448,13 @@
       return decUrls;
     }
     if (filters.genre) {
+      if (String(filters.genre).toLowerCase() === 'comics') {
+        return [
+          CINEMETA_BASE + '/' + type + '/top/genre=Action' + skipSeg + '.json',
+          CINEMETA_BASE + '/' + type + '/top/genre=Sci-Fi' + skipSeg + '.json',
+          CINEMETA_BASE + '/' + type + '/top/genre=Adventure' + skipSeg + '.json'
+        ];
+      }
       const cat = filters.sort === 'popular' ? 'top' : 'imdbRating';
       return [
         CINEMETA_BASE + '/' + type + '/' + cat + '/genre=' + encodeURIComponent(filters.genre) + skipSeg + '.json',
@@ -527,7 +546,12 @@
       if (wantType && it.type !== wantType) continue;
       if (minRating > 0 && it.rating < minRating) continue;
       if (filters.sort === 'rating' && !filters.query && it.rating <= 0) continue;
-      if (wantGenre && !it.genres.some(g => String(g).toLowerCase() === wantGenre)) continue;
+      if (wantGenre === 'comics') {
+        if (!isComicsItem(it)) continue;
+      } else if (wantGenre) {
+        if (!it.genres.some(g => String(g).toLowerCase() === wantGenre)) continue;
+        if (wantGenre === 'sci-fi' && isComicsItem(it)) continue;
+      }
       if (!matchesYearFilter(it.year, filters.year)) continue;
       if (filters.runtime && !matchesRuntimeFilter(it.runtimeMin, filters.runtime)) continue;
 
@@ -1239,6 +1263,7 @@
     normalizeCinemetaItem,
     buildImdbSuggestUrl,
     normalizeImdbSuggestItem,
+    isComicsItem,
     buildYtsUrl,
     buildCinemetaUrls,
     applyFiltersAndSort,
