@@ -5570,12 +5570,20 @@
       } else {
         const searchState = { query, type: '', sort: 'popular', minRating: '', genre: '', year: '', page: 1 };
         const rawItems = [];
-        const [ytsData, ...cineResults] = await Promise.all([
+        const suggestUrl = imdb.buildImdbSuggestUrl ? imdb.buildImdbSuggestUrl(query) : '';
+        const [suggestData, ytsData, ...cineResults] = await Promise.all([
+          suggestUrl ? fetchJsonSafe(suggestUrl) : Promise.resolve(null),
           fetchJsonSafe(imdb.buildYtsUrl(searchState)),
           ...imdb.buildCinemetaUrls(searchState).map(fetchJsonSafe)
         ]);
         if (seq !== searchSeq) return;
-        let anyNetworkOk = ytsData !== null;
+        let anyNetworkOk = (suggestData !== null) || (ytsData !== null);
+        if (suggestData && Array.isArray(suggestData.d) && imdb.normalizeImdbSuggestItem) {
+          suggestData.d.forEach((d, idx) => {
+            const norm = imdb.normalizeImdbSuggestItem(d, idx);
+            if (norm) rawItems.push(norm);
+          });
+        }
         if (ytsData && ytsData.data && Array.isArray(ytsData.data.movies)) {
           for (const m of ytsData.data.movies) rawItems.push(imdb.normalizeYtsMovie(m));
         }
@@ -5779,7 +5787,7 @@
         card.appendChild(tag);
       };
       const pump = () => {
-        while (window.__mfRatingRunning < 3 && window.__mfRatingQueue.length > 0) {
+        while (window.__mfRatingRunning < 5 && window.__mfRatingQueue.length > 0) {
           const job = window.__mfRatingQueue.shift();
           if (rCache[job.id]) {
             job.cbs.forEach(fn => fn(rCache[job.id]));
@@ -5788,7 +5796,7 @@
           }
           window.__mfRatingRunning++;
           const url = 'https://v3-cinemeta.strem.io/meta/' + job.cType + '/' + encodeURIComponent(job.id) + '.json';
-          fetchJson(url).then((data) => {
+          fetchJsonSafe(url).then((data) => {
             const raw = data && data.meta && data.meta.imdbRating ? parseFloat(data.meta.imdbRating) : 0;
             const val = raw > 0 ? raw.toFixed(1) : '';
             if (val) {

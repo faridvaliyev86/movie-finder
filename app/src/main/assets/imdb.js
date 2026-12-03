@@ -230,11 +230,58 @@
     return true;
   }
 
+  function buildImdbSuggestUrl(query) {
+    const q = String(query || '').trim().toLowerCase();
+    if (!q) return '';
+    return 'https://v3.sg.media-imdb.com/suggestion/x/' + encodeURIComponent(q) + '.json';
+  }
+
+  function resizeImdbImageUrl(url, width) {
+    const raw = String(url || '').trim();
+    if (!raw) return '';
+    if (/_V1_\./i.test(raw)) return raw.replace(/_V1_\./i, '_V1_UX' + (width || 400) + '_.');
+    if (/_V1_[^.]*\./i.test(raw)) return raw.replace(/_V1_[^.]*\./i, '_V1_UX' + (width || 400) + '_.');
+    return raw;
+  }
+
+  function normalizeImdbSuggestItem(d, rankIndex) {
+    if (!d || !d.id || !/^tt\d+$/i.test(String(d.id))) return null;
+    const qType = String(d.q || d.qid || '').toLowerCase();
+    // Skip non-watchable noise like music videos, podcast episodes, video games
+    if (qType === 'video game' || qType === 'videogame' || qType === 'podcast episode' || qType === 'podcastepisode' || qType === 'music video' || qType === 'musicvideo') {
+      return null;
+    }
+    const isSeries = /series|mini-series|tvseries|tvminiseries/i.test(qType);
+    const imdbId = String(d.id);
+    const rawImg = (d.i && d.i.imageUrl) ? resizeImdbImageUrl(d.i.imageUrl, 400) : '';
+    const year = Number(d.y) || 0;
+    return {
+      imdbId: imdbId,
+      title: String(d.l || '').trim(),
+      year: year,
+      yearText: year ? String(year) : (d.yr ? String(d.yr) : ''),
+      rating: 0,
+      ratingText: '',
+      genres: [],
+      type: isSeries ? 'series' : 'movie',
+      kind: isSeries ? 'Series' : 'Movie',
+      posterUrl: rawImg || hdPosterUrl(imdbId, ''),
+      fallbackPoster: hdPosterUrl(imdbId, rawImg),
+      hasRealPoster: Boolean(rawImg),
+      backdropUrl: hdBackdropUrl(imdbId, rawImg),
+      description: '',
+      runtimeMin: 0,
+      popularity: Math.max(10, 500 - (Number(rankIndex) || 0) * 45),
+      imdbRank: typeof rankIndex === 'number' ? rankIndex : 99
+    };
+  }
+
   function normalizeYtsMovie(m) {
     const imdbId = m.imdb_code || '';
     const genres = Array.isArray(m.genres) ? m.genres : [];
     const rating = Number(m.rating) || 0;
     const year = Number(m.year) || 0;
+    const ytsPoster = m.large_cover_image || m.medium_cover_image || '';
     return {
       imdbId: imdbId,
       ytsId: Number(m.id) || 0,
@@ -247,8 +294,9 @@
       genres: genres,
       type: 'movie',
       kind: 'Movie',
-      posterUrl: hdPosterUrl(imdbId, m.large_cover_image || m.medium_cover_image || ''),
-      fallbackPoster: m.large_cover_image || m.medium_cover_image || '',
+      posterUrl: hdPosterUrl(imdbId, ytsPoster),
+      fallbackPoster: ytsPoster,
+      hasRealPoster: Boolean(ytsPoster),
       backdropUrl: hdBackdropUrl(imdbId, m.background_image_original || m.background_image || ''),
       description: m.synopsis || m.summary || '',
       runtimeMin: parseRuntimeMinutes(m.runtime),
@@ -265,6 +313,7 @@
     const pop = m.popularities
       ? ((Number(m.popularities.trakt) || 0) + (Number(m.popularities.moviedb) || 0))
       : 0;
+    const rawPoster = m.poster || '';
     return {
       imdbId: imdbId,
       title: m.name || '',
@@ -275,8 +324,9 @@
       genres: genres,
       type: type,
       kind: type === 'series' ? 'Series' : 'Movie',
-      posterUrl: hdPosterUrl(imdbId, m.poster || ''),
-      fallbackPoster: m.poster || '',
+      posterUrl: rawPoster || hdPosterUrl(imdbId, ''),
+      fallbackPoster: hdPosterUrl(imdbId, rawPoster),
+      hasRealPoster: Boolean(rawPoster),
       backdropUrl: hdBackdropUrl(imdbId, m.background || ''),
       description: m.description || '',
       runtimeMin: parseRuntimeMinutes(m.runtime),
@@ -401,8 +451,42 @@
     ];
   }
 
+  function normSearchStr(s) {
+    return String(s || '')
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-z0-9а-яё]+/gi, ' ')
+      .trim();
+  }
+
+  function scoreSearchRelevance(it, normQuery) {
+    const normTitle = normSearchStr(it.title);
+    let score = 0;
+    if (normTitle === normQuery) {
+      score += 1000;
+    } else if (normTitle.startsWith(normQuery + ' ') || normTitle.startsWith(normQuery + ':') || normTitle.startsWith(normQuery)) {
+      score += 480;
+    } else if (normQuery && (' ' + normTitle + ' ').includes(' ' + normQuery + ' ')) {
+      score += 260;
+    } else if (normQuery && normTitle.includes(normQuery)) {
+      score += 120;
+    }
+    if (typeof it.imdbRank === 'number' && it.imdbRank >= 0 && it.imdbRank < 12) {
+      score += (650 - it.imdbRank * 50);
+    }
+    if (it.hasRealPoster) score += 260;
+    if (it.rating > 0) score += 180 + it.rating * 18;
+    if (it.popularity > 0) score += Math.min(220, Math.log10(it.popularity + 1) * 48);
+    if (it.year >= 1920 && it.year <= 2027) score += 60;
+    // Demote unproduced / obscure entries with neither a real poster nor a rating
+    if (!it.hasRealPoster && it.rating <= 0) score -= 280;
+    if (/^untitled\b/i.test(normTitle)) score -= 220;
+    return score;
+  }
+
   function applyFiltersAndSort(items, filters) {
-    const seen = new Set();
+    const seenMap = new Map();
     const minRating = Number(filters.minRating) || 0;
     const wantGenre = String(filters.genre || '').toLowerCase();
     const wantType = filters.query ? '' : (filters.type || '');
@@ -412,8 +496,33 @@
       const it = items[i];
       if (!it || !it.title) continue;
       const key = it.imdbId || (it.title.toLowerCase() + ':' + it.year);
-      if (seen.has(key)) continue;
-      seen.add(key);
+      if (seenMap.has(key)) {
+        // Merge richer fields (e.g. IMDb Suggest poster + rank combined with YTS rating + genres)
+        const prev = seenMap.get(key);
+        if (!prev.rating && it.rating > 0) {
+          prev.rating = it.rating;
+          prev.ratingText = it.ratingText;
+        }
+        if (!prev.hasRealPoster && it.hasRealPoster) {
+          prev.posterUrl = it.posterUrl;
+          prev.fallbackPoster = it.fallbackPoster;
+          prev.hasRealPoster = true;
+        }
+        if (!prev.year && it.year) {
+          prev.year = it.year;
+          prev.yearText = it.yearText;
+        }
+        if ((!prev.genres || !prev.genres.length) && Array.isArray(it.genres) && it.genres.length) {
+          prev.genres = it.genres;
+        }
+        if (typeof it.imdbRank === 'number' && (typeof prev.imdbRank !== 'number' || it.imdbRank < prev.imdbRank)) {
+          prev.imdbRank = it.imdbRank;
+        }
+        if (it.popularity > (prev.popularity || 0)) {
+          prev.popularity = it.popularity;
+        }
+        continue;
+      }
 
       if (wantType && it.type !== wantType) continue;
       if (minRating > 0 && it.rating < minRating) continue;
@@ -422,10 +531,15 @@
       if (!matchesYearFilter(it.year, filters.year)) continue;
       if (filters.runtime && !matchesRuntimeFilter(it.runtimeMin, filters.runtime)) continue;
 
-      out.push(it);
+      const copy = Object.assign({}, it);
+      seenMap.set(key, copy);
+      out.push(copy);
     }
 
-    if (filters.sort === 'keep') {
+    if (filters.query && filters.sort === 'popular') {
+      const nq = normSearchStr(filters.query);
+      out.sort((a, b) => (scoreSearchRelevance(b, nq) - scoreSearchRelevance(a, nq)) || (b.rating - a.rating));
+    } else if (filters.sort === 'keep') {
       // Caller's order is meaningful (e.g. "Picked for You" taste ranking): filter only.
     } else if (filters.sort === 'newest') {
       out.sort((a, b) => (b.year - a.year) || (b.rating - a.rating));
@@ -1123,6 +1237,8 @@
     matchesYearFilter,
     normalizeYtsMovie,
     normalizeCinemetaItem,
+    buildImdbSuggestUrl,
+    normalizeImdbSuggestItem,
     buildYtsUrl,
     buildCinemetaUrls,
     applyFiltersAndSort,
