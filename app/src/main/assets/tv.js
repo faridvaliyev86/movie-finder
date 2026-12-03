@@ -99,7 +99,7 @@
     if (!isTvActive()) return;
     const root = containerEl || getActiveContainer();
     // Prefer primary hero/details CTA if visible in this container
-    const preferredIds = ['featuredPlayBtn', 'detailPlayBtn', 'playMovieBtn', 'searchInput'];
+    const preferredIds = ['featuredPlayBtn', 'detailPlayBtn', 'searchInput'];
     for (const id of preferredIds) {
       const p = root.querySelector('#' + id);
       if (p && isVisible(p)) {

@@ -1863,7 +1863,19 @@ public final class MainActivity extends AppCompatActivity {
             try { activeTvChooserDialog.dismiss(); } catch (Exception ignored) {}
         }
         activeTvChooserDialog = dialog;
-        dialog.show();
+        try {
+            dialog.show();
+        } catch (Exception e) {
+            activeTvChooserDialog = null;
+            scanHandler.removeCallbacks(finishScanTimer);
+            if (finalRouter != null && finalCallback != null) {
+                try { finalRouter.removeCallback(finalCallback); } catch (Exception ignored) {}
+            }
+            if (finalMulticastLock != null && finalMulticastLock.isHeld()) {
+                try { finalMulticastLock.release(); } catch (Exception ignored) {}
+            }
+            return;
+        }
 
         Runnable runDlnaScan = () -> {
             if (dlnaController != null) {
@@ -2543,15 +2555,10 @@ public final class MainActivity extends AppCompatActivity {
             if (downloadManager == null || downloadUrl == null || downloadUrl.isEmpty()) return "";
             String cookie = referer != null && !referer.isEmpty()
                 ? CookieManager.getInstance().getCookie(referer) : "";
-            String id = downloadManager.startDownload(
+            return downloadManager.startDownload(
                 title, quality, mediaKey, imdbId, pageUrl, downloadUrl,
-                referer, DEFAULT_UA, cookie, posterUrl, subtitleLabel, subtitleUrl
+                referer, DEFAULT_UA, cookie, posterUrl, subtitleLabel, subtitleUrl, translatorId
             );
-            if (id != null && !id.isEmpty() && translatorId != null && !translatorId.isEmpty()) {
-                OfflineDownloadManager.DownloadItem it = downloadManager.getItem(id);
-                if (it != null) it.translatorId = translatorId;
-            }
-            return id;
         }
 
         @JavascriptInterface

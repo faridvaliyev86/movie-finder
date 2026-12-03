@@ -797,22 +797,28 @@
 
   function openInputModal(title, placeholder, initialValue, onSubmit) {
     if (!els.inputDialog || !els.inputDialogField) return;
+    if (window.TvNav) window.TvNav.rememberFocus();
     activeInputSubmit = typeof onSubmit === 'function' ? onSubmit : null;
     els.inputDialogTitle.textContent = title || '';
     els.inputDialogField.placeholder = placeholder || '';
     els.inputDialogField.value = initialValue || '';
     els.inputDialog.showModal();
-    setTimeout(() => {
-      try {
-        els.inputDialogField.focus();
-        els.inputDialogField.select();
-      } catch (_) {}
-    }, 30);
+    if (window.TvNav && document.body && document.body.classList.contains('is-tv')) {
+      window.TvNav.focusFirst(els.inputDialog);
+    } else {
+      setTimeout(() => {
+        try {
+          els.inputDialogField.focus();
+          els.inputDialogField.select();
+        } catch (_) {}
+      }, 30);
+    }
   }
 
   function closeInputModal() {
     activeInputSubmit = null;
     if (els.inputDialog && els.inputDialog.open) els.inputDialog.close();
+    if (window.TvNav) window.TvNav.restoreFocus();
   }
 
   if (els.inputDialogForm) {
@@ -1006,10 +1012,15 @@
       if (data.ratings && typeof data.ratings === 'object') {
         const cur = loadRatingsMap();
         const merged = Object.assign({}, cur);
+        const idx = mdSync ? mdSync.buildTitleYearIndex(merged) : null;
         for (const [k, val] of Object.entries(data.ratings)) {
           if (!val || typeof val !== 'object') continue;
-          const prev = cur[k];
+          const dupHit = (!merged[k] && mdSync && idx) ? mdSync.findRatingForItem(val, merged, idx) : null;
+          const prev = merged[k] || (dupHit ? dupHit.entry : null);
           if (!prev || (Number(val.updatedAt) || 0) > (Number(prev.updatedAt) || 0)) {
+            if (dupHit && dupHit.key && dupHit.key !== k) {
+              delete merged[dupHit.key];
+            }
             merged[k] = val;
             newRatings++;
             if (settings.mdSyncEnabled && val.title && val.score) {
@@ -1573,20 +1584,23 @@
     return Boolean(getAdjacentEpisode(movieArg || getRemoteMovie(), 1));
   }
 
+  let tvAutoNextAction = null;
+
   // onDone: what to start when the countdown ends (default: next episode).
   function startTvAutoNextCountdown(epKey, onDone) {
     if (tvAutoNextTimer || lastTvAutoNextKey === epKey) return;
     lastTvAutoNextKey = epKey;
     tvAutoNextSec = 8;
+    tvAutoNextAction = typeof onDone === 'function' ? onDone : (() => stepEpisode(1, 'tv'));
     const label = () => (onDone ? t('queueNextIn', { s: tvAutoNextSec }) : t('nextEpisodeIn', { s: tvAutoNextSec }));
     els.remoteNextText.textContent = label();
     els.remoteNextBanner.hidden = false;
     tvAutoNextTimer = setInterval(() => {
       tvAutoNextSec -= 1;
       if (tvAutoNextSec <= 0) {
+        const act = tvAutoNextAction;
         cancelTvAutoNext();
-        if (onDone) onDone();
-        else stepEpisode(1, 'tv');
+        if (act) act();
       } else {
         els.remoteNextText.textContent = label();
       }
@@ -3919,7 +3933,8 @@
         chosenMirror,
         movieRef.enTitle || movieRef.title,
         movieRef.year,
-        movieRef.isSeries ? 'series' : 'movie'
+        movieRef.isSeries ? 'series' : 'movie',
+        movieRef.genres
       );
       if (currentMovie !== movieRef) return;
       if (!resolved) {
@@ -5593,13 +5608,17 @@
       if (/[а-яё]/i.test(query)) {
         const mirrors = catalog.parseMirrorList(settings.mirror, settings.backupMirrors);
         let rezkaItems = [];
+        let anyMirrorReachable = false;
         for (const m of mirrors) {
           try {
             const html = await nativeFetchText(catalog.buildSearchUrl(m, query));
             if (seq !== searchSeq) return;
             if (!catalog.isBotChallenge(html)) {
               const parsed = catalog.parseRezkaListing(html, m);
-              if (parsed.length > 0) {
+              const looksLikeRezka = parsed.length > 0
+                || /b-content__inline|b-search__section|hdrezka|rezka/i.test(html || '');
+              if (looksLikeRezka) {
+                anyMirrorReachable = true;
                 rezkaItems = parsed;
                 break;
               }
@@ -5607,6 +5626,9 @@
           } catch (_) {}
         }
         if (seq !== searchSeq) return;
+        if (!anyMirrorReachable) {
+          throw new Error(t('toastConnectionError'));
+        }
         items = rezkaItems.map(it => {
           const ym = String(it.meta || '').match(/\b(19\d{2}|20\d{2})\b/);
           const yr = ym ? Number(ym[1]) : 0;
@@ -6722,8 +6744,9 @@
 
   // Remote
   els.remoteNextPlayBtn.addEventListener('click', () => {
+    const act = tvAutoNextAction || (() => stepEpisode(1, 'tv'));
     cancelTvAutoNext();
-    stepEpisode(1, 'tv');
+    act();
   });
   els.remoteNextCancelBtn.addEventListener('click', () => cancelTvAutoNext());
   els.btnPlayPause.addEventListener('click', () => native && native.togglePlayPause());
@@ -7314,10 +7337,10 @@
       return;
     }
     // Show every rated title here, even with "Hide watched" on.
-    const hideWas = settings.hideWatched;
-    settings.hideWatched = false;
     renderMovieCards(items);
-    settings.hideWatched = hideWas;
+    if (window.TvNav && document.body && document.body.classList.contains('is-tv')) {
+      window.TvNav.focusFirst(els.viewFind);
+    }
   }
 
   function openRatingsBrowser() {
@@ -7648,6 +7671,7 @@
       openRatingsBrowser();
     });
     if (tvBtns.settings) tvBtns.settings.addEventListener('click', () => {
+      if (window.TvNav) window.TvNav.rememberFocus();
       if (tvSyncAddressEl && native && native.getTvSyncAddress) {
         tvSyncAddressEl.textContent = native.getTvSyncAddress() || '--';
       }

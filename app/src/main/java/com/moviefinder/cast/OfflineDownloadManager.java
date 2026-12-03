@@ -476,10 +476,25 @@ public final class OfflineDownloadManager {
         String downloadUrl, String referer, String userAgent, String cookie,
         String posterUrl, String subtitleLabel, String subtitleUrl
     ) {
+        return startDownload(
+            title, quality, mediaKey, imdbId, pageUrl, downloadUrl, referer,
+            userAgent, cookie, posterUrl, subtitleLabel, subtitleUrl, ""
+        );
+    }
+
+    public String startDownload(
+        String title, String quality, String mediaKey, String imdbId, String pageUrl,
+        String downloadUrl, String referer, String userAgent, String cookie,
+        String posterUrl, String subtitleLabel, String subtitleUrl, String translatorId
+    ) {
         // Deduplicate by mediaKey so repeated taps or batch re-queues never duplicate files on disk
         if (mediaKey != null && !mediaKey.isEmpty()) {
             DownloadItem existing = findByMediaKey(mediaKey);
             if (existing != null) {
+                if (translatorId != null && !translatorId.isEmpty() && !translatorId.equals(existing.translatorId)) {
+                    existing.translatorId = translatorId;
+                    saveIndex();
+                }
                 if (STATUS_COMPLETED.equals(existing.status) || STATUS_DOWNLOADING.equals(existing.status)) {
                     return existing.id;
                 }
@@ -536,6 +551,9 @@ public final class OfflineDownloadManager {
             "",
             System.currentTimeMillis()
         );
+        if (translatorId != null && !translatorId.isEmpty()) {
+            item.translatorId = translatorId;
+        }
         items.put(id, item);
         saveIndex();
         notifyChanged();
@@ -688,20 +706,25 @@ public final class OfflineDownloadManager {
      */
     public boolean refreshDownloadUrlAndResume(String id, String newUrl, String referer, String cookie, String newQuality) {
         DownloadItem item = items.get(id);
-        if (item == null || newUrl == null || newUrl.isEmpty()) return false;
-        boolean oldIsHls = isHlsUrl(item.downloadUrl);
-        boolean newIsHls = isHlsUrl(newUrl);
-        boolean qualityChanged = newQuality != null && !newQuality.isEmpty() && !newQuality.equals(item.quality);
-        if (oldIsHls != newIsHls || qualityChanged) {
-            resetProgress(item);
-            item.videoPath = new File(baseDir, item.id + (newIsHls ? ".ts" : ".mp4")).getAbsolutePath();
-            item.mimeType = newIsHls ? "video/mp2t" : "video/mp4";
-            if (qualityChanged) item.quality = newQuality;
+        if (item == null || newUrl == null || newUrl.isEmpty() || STATUS_COMPLETED.equals(item.status)) return false;
+        if (STATUS_DOWNLOADING.equals(item.status)) {
+            pauseWithReason(id, "", "");
         }
-        item.downloadUrl = newUrl;
-        if (referer != null && !referer.isEmpty()) item.referer = referer;
-        if (cookie != null) item.cookie = cookie;
-        item.errorMessage = "";
+        synchronized (lockForItem(id)) {
+            boolean oldIsHls = isHlsUrl(item.downloadUrl);
+            boolean newIsHls = isHlsUrl(newUrl);
+            boolean qualityChanged = newQuality != null && !newQuality.isEmpty() && !newQuality.equals(item.quality);
+            if (oldIsHls != newIsHls || qualityChanged) {
+                resetProgress(item);
+                item.videoPath = new File(baseDir, item.id + (newIsHls ? ".ts" : ".mp4")).getAbsolutePath();
+                item.mimeType = newIsHls ? "video/mp2t" : "video/mp4";
+                if (qualityChanged) item.quality = newQuality;
+            }
+            item.downloadUrl = newUrl;
+            if (referer != null && !referer.isEmpty()) item.referer = referer;
+            if (cookie != null) item.cookie = cookie;
+            item.errorMessage = "";
+        }
         resumeDownload(id);
         return true;
     }
