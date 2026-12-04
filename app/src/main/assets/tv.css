@@ -395,6 +395,7 @@ body.is-tv .home-refine-bar {
 
 body.is-tv .refine-chip,
 body.is-tv .refine-icon-btn {
+  flex: 0 0 auto;
   height: 30px;
   padding: 0 13px;
   font-size: 11.5px;
