@@ -2482,6 +2482,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
             .edit()
             .putLong("pos_" + mediaKey, posSec)
             .putLong("dur_" + mediaKey, durSec)
+            .putLong("ts_" + mediaKey, System.currentTimeMillis())
             .putInt("sub_off_" + mediaKey, subtitleOffsetMs)
             .apply();
     }

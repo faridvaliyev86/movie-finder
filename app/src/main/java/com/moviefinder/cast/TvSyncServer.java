@@ -92,6 +92,41 @@ public final class TvSyncServer {
         }
     }
 
+    private String enrichLibraryWithLiveProgress(String baseJson) {
+        if (appContext == null) return baseJson != null ? baseJson : "{}";
+        try {
+            org.json.JSONObject root = new org.json.JSONObject(
+                (baseJson == null || baseJson.trim().isEmpty()) ? "{}" : baseJson
+            );
+            org.json.JSONObject prog = root.optJSONObject("playbackProgress");
+            if (prog == null) prog = new org.json.JSONObject();
+            SharedPreferences sp = appContext.getSharedPreferences(
+                PhonePlayerActivity.PREFS_PROGRESS, Context.MODE_PRIVATE
+            );
+            java.util.Map<String, ?> all = sp.getAll();
+            for (java.util.Map.Entry<String, ?> e : all.entrySet()) {
+                String k = e.getKey();
+                if (k != null && k.startsWith("pos_") && e.getValue() instanceof Number) {
+                    String mKey = k.substring(4);
+                    long pos = ((Number) e.getValue()).longValue();
+                    Object durObj = all.get("dur_" + mKey);
+                    long dur = durObj instanceof Number ? ((Number) durObj).longValue() : 0L;
+                    Object tsObj = all.get("ts_" + mKey);
+                    long ts = tsObj instanceof Number ? ((Number) tsObj).longValue() : 0L;
+                    org.json.JSONObject row = new org.json.JSONObject();
+                    row.put("pos", pos);
+                    row.put("dur", dur);
+                    row.put("ts", ts);
+                    prog.put(mKey, row);
+                }
+            }
+            root.put("playbackProgress", prog);
+            return root.toString();
+        } catch (Exception ignored) {
+            return baseJson != null ? baseJson : "{}";
+        }
+    }
+
     public synchronized void start() {
         if (running) return;
         running = true;
@@ -226,7 +261,7 @@ public final class TvSyncServer {
                 return;
             }
             if ("GET".equals(method) && "/library".equals(path)) {
-                writeResponse(s.getOutputStream(), 200, "application/json", latestLibraryJson);
+                writeResponse(s.getOutputStream(), 200, "application/json", enrichLibraryWithLiveProgress(latestLibraryJson));
                 return;
             }
             if (!"POST".equals(method) || (!"/sync".equals(path) && !"/open".equals(path) && !"/search".equals(path))) {

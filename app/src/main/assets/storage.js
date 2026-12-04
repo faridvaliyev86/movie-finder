@@ -82,12 +82,19 @@
         if (!entry || typeof entry !== 'object') continue;
         const pos = Math.max(0, Math.floor(Number(entry.pos) || 0));
         const dur = Math.max(0, Math.floor(Number(entry.dur) || 0));
+        const ts = Math.max(0, Math.floor(Number(entry.ts) || 0));
         if (dur > 0 && dur !== item.durationSec) {
           item.durationSec = dur;
           changed = true;
         }
         if (pos > 0 && pos !== item.positionSec) {
           item.positionSec = pos;
+          if (ts > 0 && ts > (Number(item.updatedAt) || 0)) {
+            item.updatedAt = ts;
+          }
+          if (ts > 0 && ts > (Number(item.watchedAt) || 0)) {
+            item.watchedAt = ts;
+          }
           changed = true;
         }
         if (dur > 60 && (pos >= dur * 0.90 || (pos === 0 && (item.positionSec || 0) > 5))) {

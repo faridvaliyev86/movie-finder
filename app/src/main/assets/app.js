@@ -1148,8 +1148,13 @@
   }
 
   function buildLibraryBackupJson() {
+    syncNativeProgressToLibrary();
+    let playbackProgress = {};
+    if (native && native.getAllSavedProgressJson) {
+      try { playbackProgress = JSON.parse(native.getAllSavedProgressJson() || '{}') || {}; } catch (_) {}
+    }
     const payload = {
-      version: 3,
+      version: 4,
       exportedAt: new Date().toISOString(),
       settings: settings,
       watchlist: loadWatchlist(),
@@ -1157,7 +1162,8 @@
       watched: loadWatchedMap(),
       ratings: loadRatingsMap(),
       continueList: loadContinueList(),
-      watchHistory: loadWatchHistory()
+      watchHistory: loadWatchHistory(),
+      playbackProgress: playbackProgress
     };
     return JSON.stringify(payload, null, 2);
   }
@@ -1175,6 +1181,156 @@
     if (native && native.updateTvLibrarySnapshot && document.body && document.body.classList.contains('is-tv')) {
       try { native.updateTvLibrarySnapshot(buildLibraryBackupJson()); } catch (_) {}
     }
+  }
+
+  function playbackIdentityKey(it) {
+    if (!it || typeof it !== 'object') return '';
+    const iid = String(it.imdbId || '').trim().toLowerCase();
+    const titleNorm = String(it.title || '').toLowerCase().replace(/[^a-z0-9\u0400-\u04ff]+/g, ' ').trim();
+    const base = iid || titleNorm || String(it.pageUrl || it.mediaKey || '').toLowerCase();
+    if (!base) return '';
+    const isSer = Boolean(it.isSeries || it.type === 'series' || (it.season && it.episode));
+    if (isSer && it.season && it.episode) {
+      return base + '#s' + it.season + 'e' + it.episode;
+    }
+    return base;
+  }
+
+  function itemProgressTs(it) {
+    return Math.max(Number(it && it.updatedAt) || 0, Number(it && it.watchedAt) || 0);
+  }
+
+  function saveNativeProgressMirrorSafe(mediaKey, posSec, durSec, tsMs) {
+    if (!mediaKey || !native) return;
+    if (native.saveProgressWithTs) {
+      native.saveProgressWithTs(mediaKey, Number(posSec) || 0, Number(durSec) || 0, Number(tsMs) || Date.now());
+    } else if (native.saveProgress) {
+      native.saveProgress(mediaKey, Number(posSec) || 0, Number(durSec) || 0);
+    }
+  }
+
+  function mergePlaybackState(incomingContinue, incomingHistory, incomingProgress) {
+    let changed = false;
+    // 1. Merge native playbackProgress map (keyed by mediaKey) using newest timestamp
+    let localProgress = {};
+    if (native && native.getAllSavedProgressJson) {
+      try { localProgress = JSON.parse(native.getAllSavedProgressJson() || '{}') || {}; } catch (_) {}
+    }
+    if (incomingProgress && typeof incomingProgress === 'object') {
+      for (const [mKey, inc] of Object.entries(incomingProgress)) {
+        if (!mKey || !inc || typeof inc !== 'object') continue;
+        const incPos = Math.max(0, Math.floor(Number(inc.pos) || 0));
+        const incDur = Math.max(0, Math.floor(Number(inc.dur) || 0));
+        const incTs = Math.max(0, Math.floor(Number(inc.ts) || 0));
+        const loc = localProgress[mKey];
+        const locPos = loc ? Math.max(0, Math.floor(Number(loc.pos) || 0)) : 0;
+        const locTs = loc ? Math.max(0, Math.floor(Number(loc.ts) || 0)) : 0;
+        const incWins = !loc
+          || (incTs > locTs)
+          || (incTs === locTs && incPos > locPos);
+        if (incWins && (incPos > 0 || (incTs > locTs && locPos > 0))) {
+          saveNativeProgressMirrorSafe(mKey, incPos, incDur, incTs || Date.now());
+          localProgress[mKey] = { pos: incPos, dur: incDur, ts: incTs };
+          changed = true;
+        }
+      }
+    }
+
+    // 2. Merge continueList by mirror-safe title/imdbId + episode identity, picking newest timestamp
+    if (Array.isArray(incomingContinue) && incomingContinue.length > 0) {
+      const localList = loadContinueList();
+      const byKey = new Map();
+      const order = [];
+      const upsertItem = (it, isIncoming) => {
+        if (!it || typeof it !== 'object') return;
+        const idKey = playbackIdentityKey(it);
+        if (!idKey) return;
+        const prev = byKey.get(idKey);
+        if (!prev) {
+          byKey.set(idKey, Object.assign({}, it));
+          order.push(idKey);
+          if (isIncoming) changed = true;
+          return;
+        }
+        const prevTs = itemProgressTs(prev);
+        const curTs = itemProgressTs(it);
+        const prevPos = Math.floor(Number(prev.positionSec) || 0);
+        const curPos = Math.floor(Number(it.positionSec) || 0);
+        const curWins = (curTs > prevTs) || (curTs === prevTs && curPos > prevPos);
+        const winner = curWins ? Object.assign({}, prev, it) : Object.assign({}, it, prev);
+        if (curWins) {
+          winner.positionSec = curPos;
+          winner.durationSec = Math.max(Number(it.durationSec) || 0, Number(prev.durationSec) || 0);
+          winner.updatedAt = Math.max(curTs, prevTs);
+          changed = true;
+        }
+        byKey.set(idKey, winner);
+        // Sync winning position into native SharedPreferences for BOTH mediaKeys (mirror-safe!)
+        const winPos = Math.floor(Number(winner.positionSec) || 0);
+        const winDur = Math.floor(Number(winner.durationSec) || 0);
+        const winTs = itemProgressTs(winner) || Date.now();
+        if (winPos > 0) {
+          if (prev.mediaKey) saveNativeProgressMirrorSafe(prev.mediaKey, winPos, winDur, winTs);
+          if (it.mediaKey && it.mediaKey !== prev.mediaKey) saveNativeProgressMirrorSafe(it.mediaKey, winPos, winDur, winTs);
+        }
+      };
+      for (const it of localList) upsertItem(it, false);
+      for (const it of incomingContinue) upsertItem(it, true);
+      const mergedContinue = order
+        .map(k => byKey.get(k))
+        .filter(Boolean)
+        .sort((a, b) => itemProgressTs(b) - itemProgressTs(a))
+        .slice(0, 12);
+      // Also write any newly-added incoming continue items into native SharedPreferences
+      for (const it of mergedContinue) {
+        const p = Math.floor(Number(it.positionSec) || 0);
+        const d = Math.floor(Number(it.durationSec) || 0);
+        if (p > 0 && it.mediaKey) {
+          saveNativeProgressMirrorSafe(it.mediaKey, p, d, itemProgressTs(it) || Date.now());
+        }
+      }
+      localStorage.setItem(CONTINUE_KEY, JSON.stringify(mergedContinue));
+    }
+
+    // 3. Merge watchHistory by mirror-safe identity, picking newest timestamp
+    if (Array.isArray(incomingHistory) && incomingHistory.length > 0) {
+      const localHist = loadWatchHistory();
+      const byKey = new Map();
+      const addHist = (it, isIncoming) => {
+        if (!it || typeof it !== 'object') return;
+        const idKey = playbackIdentityKey(it);
+        if (!idKey) return;
+        const prev = byKey.get(idKey);
+        if (!prev) {
+          byKey.set(idKey, Object.assign({}, it));
+          if (isIncoming) changed = true;
+          return;
+        }
+        const prevTs = itemProgressTs(prev);
+        const curTs = itemProgressTs(it);
+        const prevPos = Math.floor(Number(prev.positionSec) || 0);
+        const curPos = Math.floor(Number(it.positionSec) || 0);
+        if ((curTs > prevTs) || (curTs === prevTs && curPos > prevPos)) {
+          byKey.set(idKey, Object.assign({}, prev, it, {
+            durationSec: Math.max(Number(it.durationSec) || 0, Number(prev.durationSec) || 0)
+          }));
+          changed = true;
+        }
+      };
+      for (const it of localHist) addHist(it, false);
+      for (const it of incomingHistory) addHist(it, true);
+      const mergedHist = Array.from(byKey.values())
+        .sort((a, b) => itemProgressTs(b) - itemProgressTs(a))
+        .slice(0, 200);
+      saveWatchHistory(mergedHist);
+    }
+
+    if (changed) {
+      syncNativeProgressToLibrary();
+      renderContinueList();
+      if (activeTab === 'history') renderWatchHistory();
+    }
+    return changed;
   }
 
   function mergeIncomingTvLibrary(tvLibJson) {
@@ -1230,6 +1386,8 @@
         }
         saveWatchlist(combined);
       }
+      // Merge TV's latest Continue Watching, Watch History & native playback progress (newest timestamp wins!)
+      mergePlaybackState(data.continueList, data.watchHistory, data.playbackProgress);
       invalidateLibraryCaches();
       return newRatings;
     } catch (_) {
@@ -1344,12 +1502,9 @@
       }
       invalidateLibraryCaches();
       pruneWatchedFromWatchlist();
-      if (Array.isArray(data.continueList)) {
-        localStorage.setItem(CONTINUE_KEY, JSON.stringify(data.continueList.slice(0, 10)));
-      }
-      if (Array.isArray(data.watchHistory)) {
-        saveWatchHistory(data.watchHistory);
-      }
+      // Merge continueList, watchHistory & playbackProgress by newest timestamp (never overwrite newer TV progress!)
+      mergePlaybackState(data.continueList, data.watchHistory, data.playbackProgress);
+      pushTvSnapshotToNative();
       if (data.settings && typeof data.settings === 'object') {
         saveSettings(Object.assign({}, settings, data.settings));
       }
@@ -2329,9 +2484,16 @@
     } catch (_) {}
   }
 
+  let lastResumeTvSyncMs = 0;
   window.__onAppResumed = () => {
     syncNativeProgressToLibrary();
     refreshDownloadsFromNative();
+    pushTvSnapshotToNative();
+    const tvNow = document.body && document.body.classList.contains('is-tv');
+    if (!tvNow && Date.now() - lastResumeTvSyncMs > 10000) {
+      lastResumeTvSyncMs = Date.now();
+      setTimeout(() => syncLibraryToTvNow(true), 600);
+    }
   };
 
   function openDownloadQualitySheet() {
@@ -2528,6 +2690,7 @@
       const payload = JSON.parse(payloadJson || '{}');
       if (payload.positionSec > 3 && payload.mediaKey) {
         updateContinuePosition('', payload.mediaKey, payload.positionSec, payload.durationSec || 0);
+        pushTvSnapshotToNative();
       }
       if (payload.completed) {
         if (payload.mediaKey && currentMovie && !currentMovie.isSeries && getMediaKeyFor(currentMovie) === payload.mediaKey) {
@@ -8247,8 +8410,8 @@
     els.settingsButton.addEventListener('click', refreshTvAddr);
   }
   if (!isTvMode) {
-    // Silent background two-way sync with Google TV on Wi-Fi 5s after phone app launch
-    setTimeout(() => syncLibraryToTvNow(true), 5000);
+    // Silent background two-way sync with Google TV on Wi-Fi shortly after phone app launch
+    setTimeout(() => syncLibraryToTvNow(true), 1500);
   }
   let tvHeroPreviewTimer = null;
   window.__onTvFocusItem = (item) => {

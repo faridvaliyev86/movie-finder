@@ -2697,9 +2697,12 @@ public final class MainActivity extends AppCompatActivity {
                         long pos = ((Number) e.getValue()).longValue();
                         Object durObj = all.get("dur_" + mKey);
                         long dur = durObj instanceof Number ? ((Number) durObj).longValue() : 0L;
+                        Object tsObj = all.get("ts_" + mKey);
+                        long ts = tsObj instanceof Number ? ((Number) tsObj).longValue() : 0L;
                         JSONObject row = new JSONObject();
                         row.put("pos", pos);
                         row.put("dur", dur);
+                        row.put("ts", ts);
                         out.put(mKey, row);
                     }
                 }
@@ -2820,14 +2823,25 @@ public final class MainActivity extends AppCompatActivity {
 
         @JavascriptInterface
         public void saveProgress(String mediaKey, double posSec, double durSec) {
+            saveProgressWithTs(mediaKey, posSec, durSec, (double) System.currentTimeMillis());
+        }
+
+        @JavascriptInterface
+        public void saveProgressWithTs(String mediaKey, double posSec, double durSec, double tsMs) {
             if (mediaKey == null || mediaKey.isEmpty()) return;
             long p = Math.max(0L, (long) posSec);
             long d = Math.max(0L, (long) durSec);
+            long incomingTs = tsMs > 0 ? (long) tsMs : System.currentTimeMillis();
             if (d > 60 && p > d - 15) p = 0L;
-            getSharedPreferences(PhonePlayerActivity.PREFS_PROGRESS, MODE_PRIVATE)
-                .edit()
+            SharedPreferences sp = getSharedPreferences(PhonePlayerActivity.PREFS_PROGRESS, MODE_PRIVATE);
+            long existingTs = sp.getLong("ts_" + mediaKey, 0L);
+            if (existingTs > 0 && incomingTs > 0 && incomingTs < existingTs) {
+                return;
+            }
+            sp.edit()
                 .putLong("pos_" + mediaKey, p)
                 .putLong("dur_" + mediaKey, d)
+                .putLong("ts_" + mediaKey, incomingTs)
                 .apply();
         }
 
