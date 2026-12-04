@@ -97,20 +97,15 @@
         <button type="button" class="home-scope-tab" id="watchlistPresetBtn" data-scope="watchlist" data-i18n="scopeMyList">My List</button>
       </div>
 
-      <!-- Row 2: Compact Filter Dropdowns + Hide Watched & Reset icons (fits 100% viewport width) -->
+      <!-- Row 2: Filter Dropdowns + Clear Reset & Hide Seen chips (wraps cleanly so nothing clips off-screen) -->
       <div id="filtersRow" class="home-refine-bar">
+        <button type="button" class="refine-chip refine-reset-chip" id="filterResetBtn" hidden data-i18n="resetFilters">Reset</button>
         <button type="button" class="refine-chip" id="filterGenreBtn">Genre ▾</button>
         <button type="button" class="refine-chip" id="filterYearBtn">Year ▾</button>
         <button type="button" class="refine-chip" id="filterRatingBtn">Rating ▾</button>
         <button type="button" class="refine-chip" id="filterSortBtn">Popular ▾</button>
         <button type="button" class="refine-chip" id="filterRuntimeBtn">Length ▾</button>
-        <button type="button" class="refine-icon-btn" id="homeHideWatchedIconBtn" aria-pressed="false" aria-label="Hide watched" title="Hide watched">
-          <svg class="eye-open-svg" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
-          <svg class="eye-off-svg" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"/><path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c6.4 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68"/><path d="M6.61 6.61A13.53 13.53 0 0 0 2 12s3.6 7 10 7a9.74 9.74 0 0 0 5.39-1.61"/><line x1="2" y1="2" x2="22" y2="22"/></svg>
-        </button>
-        <button type="button" class="refine-icon-btn refine-icon-btn--reset" id="filterResetBtn" hidden aria-label="Reset filters" title="Reset filters">
-          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
-        </button>
+        <button type="button" class="refine-chip refine-toggle-chip" id="homeHideWatchedIconBtn" aria-pressed="false" data-i18n="hideWatchedBtn">Hide seen</button>
       </div>
 
       <!-- My List Filters & Custom Lists Row (shown only on My List) -->
@@ -131,6 +126,7 @@
               <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
               <span data-i18n="play">Play</span>
             </button>
+            <button id="featuredDetailsBtn" class="nf-btn nf-btn--dark" type="button" data-i18n="tabDetails">Details</button>
             <button id="featuredSaveBtn" class="nf-btn nf-btn--dark" type="button" data-i18n="myListAdd">+ My List</button>
           </div>
         </div>
@@ -528,12 +524,6 @@
         <span id="remoteLiveDot" class="nf-live-dot nav-dot" hidden></span>
       </span>
       <span data-i18n="navRemote">Remote</span>
-    </button>
-    <button id="tabWeb" class="nf-nav-item" type="button" aria-selected="false">
-      <span class="nav-icon-wrap">
-        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>
-      </span>
-      <span data-i18n="navBrowser">Browser</span>
     </button>
   </nav>
 

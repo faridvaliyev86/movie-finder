@@ -119,7 +119,6 @@
     tabHistory: document.getElementById('tabHistory'),
     tabDownloads: document.getElementById('tabDownloads'),
     downloadsActiveDot: document.getElementById('downloadsActiveDot'),
-    tabWeb: document.getElementById('tabWeb'),
     tabRemote: document.getElementById('tabRemote'),
     remoteLiveDot: document.getElementById('remoteLiveDot'),
     viewFind: document.getElementById('viewFind'),
@@ -166,6 +165,7 @@
     featuredMeta: document.getElementById('featuredMeta'),
     featuredTitle: document.getElementById('featuredTitle'),
     featuredPlayBtn: document.getElementById('featuredPlayBtn'),
+    featuredDetailsBtn: document.getElementById('featuredDetailsBtn'),
     featuredSaveBtn: document.getElementById('featuredSaveBtn'),
     filterRatingBtn: document.getElementById('filterRatingBtn'),
     filterGenreBtn: document.getElementById('filterGenreBtn'),
@@ -3353,10 +3353,6 @@
 
   function switchTab(tab, opts) {
     const skipTvFocus = Boolean(opts && opts.skipTvFocus);
-    if (tab === 'web') {
-      openInWebOverlay(settings.mirror + '/', '', '');
-      return;
-    }
     if (tab === activeTab) {
       window.scrollTo({ top: 0, behavior: 'smooth' });
       return;
@@ -3380,7 +3376,6 @@
     els.tabFind.setAttribute('aria-selected', String(tab === 'find' || tab === 'movie' || tab === 'search'));
     els.tabHistory.setAttribute('aria-selected', String(tab === 'history'));
     els.tabDownloads.setAttribute('aria-selected', String(tab === 'downloads'));
-    els.tabWeb.setAttribute('aria-selected', 'false');
     els.tabRemote.setAttribute('aria-selected', String(tab === 'remote'));
     els.viewFind.hidden = tab !== 'find';
     els.viewSearch.hidden = tab !== 'search';
@@ -5006,16 +5001,33 @@
       return;
     }
     featuredItem = pick;
-    // TV uses 16:9 HD widescreen backdrop; Phone uses portrait poster
+    // TV uses 16:9 HD large widescreen backdrop; Phone uses HD large portrait poster
     const tvModeNow = document.body && document.body.classList.contains('is-tv');
-    const tvBackdrop = pick.backdropUrl || (pick.imdbId ? ('https://images.metahub.space/background/medium/' + pick.imdbId + '/img') : '');
-    const heroImg = tvModeNow ? (tvBackdrop || pick.posterUrl || '') : (pick.posterUrl || pick.backdropUrl || '');
+    const upgradeUrl = (u, kind) => {
+      const s = String(u || '').trim();
+      if (!s) return '';
+      if (kind === 'bg') {
+        return s.replace(/\/background\/(small|medium)\//i, '/background/large/')
+          .replace(/_V1_[^.]*\./i, '_V1_UX1600_.');
+      }
+      return s.replace(/\/poster\/(small|medium)\//i, '/poster/large/')
+        .replace(/_V1_[^.]*\./i, '_V1_UX1000_.');
+    };
+    const hdBg = pick.imdbId
+      ? ('https://images.metahub.space/background/large/' + pick.imdbId + '/img')
+      : upgradeUrl(pick.backdropUrl, 'bg');
+    const hdPoster = pick.imdbId
+      ? ('https://images.metahub.space/poster/large/' + pick.imdbId + '/img')
+      : upgradeUrl(pick.posterUrl, 'poster');
+    const heroImg = tvModeNow
+      ? (upgradeUrl(pick.backdropUrl, 'bg') || hdBg || hdPoster || '')
+      : (hdPoster || upgradeUrl(pick.posterUrl, 'poster') || hdBg || '');
     els.featuredBackdrop.src = heroImg;
     const fallbackImg = tvModeNow
-      ? (pick.posterUrl && pick.posterUrl !== heroImg ? pick.posterUrl : '')
-      : ((pick.fallbackPoster && pick.fallbackPoster !== heroImg)
-        ? pick.fallbackPoster
-        : (pick.backdropUrl && pick.backdropUrl !== heroImg ? pick.backdropUrl : ''));
+      ? (hdPoster && hdPoster !== heroImg ? hdPoster : (pick.posterUrl || ''))
+      : ((pick.posterUrl && pick.posterUrl !== heroImg)
+        ? pick.posterUrl
+        : (hdBg && hdBg !== heroImg ? hdBg : ''));
     els.featuredBackdrop.onerror = fallbackImg ? () => {
       els.featuredBackdrop.onerror = null;
       els.featuredBackdrop.src = fallbackImg;
@@ -5117,6 +5129,7 @@
     if (els.homeHideWatchedIconBtn) {
       els.homeHideWatchedIconBtn.setAttribute('aria-pressed', String(active));
       const label = t('hideWatchedBtn');
+      els.homeHideWatchedIconBtn.textContent = label;
       els.homeHideWatchedIconBtn.setAttribute('aria-label', label);
       els.homeHideWatchedIconBtn.setAttribute('title', label);
     }
@@ -7135,7 +7148,6 @@
   els.tabFind.addEventListener('click', () => switchTab('find'));
   els.tabHistory.addEventListener('click', () => switchTab('history'));
   els.tabDownloads.addEventListener('click', () => switchTab('downloads'));
-  els.tabWeb.addEventListener('click', () => switchTab('web'));
   els.tabRemote.addEventListener('click', () => switchTab('remote'));
 
   // Watch History controls
@@ -7231,6 +7243,12 @@
     e.stopPropagation();
     if (featuredItem) openMovieDetails(Object.assign({}, featuredItem, { autoPlay: true }));
   });
+  if (els.featuredDetailsBtn) {
+    els.featuredDetailsBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (featuredItem) openMovieDetails(featuredItem);
+    });
+  }
   els.featuredSaveBtn.addEventListener('click', (e) => {
     e.stopPropagation();
     if (!featuredItem) return;

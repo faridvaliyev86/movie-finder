@@ -404,9 +404,15 @@ body.is-tv .refine-icon-btn {
   color: rgba(255, 255, 255, 0.82);
 }
 
-body.is-tv .refine-chip.is-active {
-  background: rgba(229, 9, 20, 0.28);
+body.is-tv .refine-chip.is-active,
+body.is-tv .refine-toggle-chip[aria-pressed="true"] {
+  background: rgba(229, 9, 20, 0.34);
   color: #FFFFFF;
+}
+
+body.is-tv .refine-reset-chip {
+  background: rgba(229, 9, 20, 0.28);
+  color: #ff858b;
 }
 
 /* --------------------------------------------------------------------------
@@ -460,7 +466,7 @@ body.is-tv .nf-hero-meta {
 body.is-tv .nf-hero-actions {
   display: flex;
   gap: 10px;
-  max-width: 300px;
+  max-width: 480px;
   margin-top: 4px;
 }
 

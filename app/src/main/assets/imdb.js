@@ -314,7 +314,8 @@
     const pop = m.popularities
       ? ((Number(m.popularities.trakt) || 0) + (Number(m.popularities.moviedb) || 0))
       : 0;
-    const rawPoster = m.poster || '';
+    const rawPoster = m.poster ? String(m.poster).replace(/\/poster\/small\//i, '/poster/medium/') : '';
+    const rawBg = m.background ? String(m.background).replace(/\/background\/(small|medium)\//i, '/background/large/') : '';
     return {
       imdbId: imdbId,
       title: m.name || '',
@@ -328,7 +329,7 @@
       posterUrl: rawPoster || hdPosterUrl(imdbId, ''),
       fallbackPoster: hdPosterUrl(imdbId, rawPoster),
       hasRealPoster: Boolean(rawPoster),
-      backdropUrl: hdBackdropUrl(imdbId, m.background || ''),
+      backdropUrl: rawBg || hdBackdropUrl(imdbId, ''),
       description: m.description || '',
       runtimeMin: parseRuntimeMinutes(m.runtime),
       popularity: pop
