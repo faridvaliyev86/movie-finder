@@ -233,8 +233,6 @@
     detailRateBtn: document.getElementById('detailRateBtn'),
     detailRateLabel: document.getElementById('detailRateLabel'),
     detailShareBtn: document.getElementById('detailShareBtn'),
-    detailWatchedBtn: document.getElementById('detailWatchedBtn'),
-    detailWatchedLabel: document.getElementById('detailWatchedLabel'),
     detailTabEpisodes: document.getElementById('detailTabEpisodes'),
     detailTabSimilar: document.getElementById('detailTabSimilar'),
     detailTabInfo: document.getElementById('detailTabInfo'),
@@ -889,13 +887,11 @@
       isSeries: Boolean(m.isSeries || m.type === 'series' || prev.type === 'series')
     };
     if (!score || score <= 0) {
-      if (targetKey !== key) {
-        const wMap = Object.assign({}, loadWatchedMap());
-        if (wMap[targetKey]) {
-          wMap[key] = Math.max(Number(wMap[key]) || 0, Number(wMap[targetKey]) || 0);
-          delete wMap[targetKey];
-          localStorage.setItem(WATCHED_KEY, JSON.stringify(wMap));
-        }
+      const wMap = Object.assign({}, loadWatchedMap());
+      if (wMap[targetKey] || wMap[key]) {
+        delete wMap[targetKey];
+        delete wMap[key];
+        localStorage.setItem(WATCHED_KEY, JSON.stringify(wMap));
       }
       delete map[targetKey];
       delete map[key];
@@ -4471,11 +4467,6 @@
 
     els.detailTrailerBtn.hidden = !currentMovie.trailerId;
 
-    const wKey = getEpisodeWatchedKey(currentMovie, currentMovie.selectedSeason, currentMovie.selectedEpisode);
-    const watched = isKeyWatched(wKey) || (!currentMovie.isSeries && isItemWatched(currentMovie));
-    els.detailWatchedLabel.textContent = watched ? t('watched') : t('markSeen');
-    els.detailWatchedBtn.classList.toggle('is-active', watched);
-
     // Rich facts grid in Details tab (clickable Director/Writer/Cast chips + Country, Budget, Box Office)
     const facts = [];
     if (currentMovie.directors && currentMovie.directors.length) {
@@ -5756,8 +5747,7 @@
         ]
       : [
           { kind: 'chart', chartKey: 'top250Movies', titleKey: 'imdbTop250Movies' },
-          { kind: 'popular', titleKey: 'imdbPopularMovies' },
-          { kind: 'chart', chartKey: 'bottom100Movies', titleKey: 'imdbBottom100Movies' }
+          { kind: 'popular', titleKey: 'imdbPopularMovies' }
         ];
 
     let popularSlotInfo = null;
@@ -6333,44 +6323,81 @@
   }
 
   function openPosterQuickMenu(item) {
+    if (!item) return;
     const key = getTitleKey(item);
     const saved = isInWatchlist(item);
-    const watched = isItemWatched(item);
-    const opts = [
-      { value: 'play', label: t('quickPlayNow') },
-      { value: 'mylist', label: saved ? t('myListSaved') : t('myListAdd') },
-      { value: 'watched', label: watched ? ('✕ ' + t('watched')) : ('✓ ' + t('markSeen')) },
-      { value: 'queue', label: t('queueAdd') },
-      { value: 'notInterested', label: t('notInterested') },
-      { value: 'share', label: t('share') }
-    ];
-    openSheet(item.title || 'Movie', opts, '', (val) => {
-      if (val === 'play') {
-        openMovieDetails(Object.assign({}, item, { autoPlay: true }));
-      } else if (val === 'mylist') {
-        toggleWatchlist(item);
+    const existing = getPersonalRating(key, item);
+    const isTv = Boolean(document.body && document.body.classList.contains('is-tv'));
+
+    if (window.TvNav) window.TvNav.rememberFocus();
+    activeSheetCancel = null;
+    els.sheetTitle.textContent = item.title || 'Movie';
+    els.sheetList.textContent = '';
+
+    // 1. Readily available 1–10 rating scale right at the top (highlighted if already rated)
+    const grid = document.createElement('div');
+    grid.className = 'nf-rate-grid';
+    let focusTargetBtn = null;
+    for (let s = 1; s <= 10; s++) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      const isSelected = Boolean(existing && Number(existing.score) === s);
+      btn.className = 'nf-rate-cell' + (isSelected ? ' active' : '');
+      btn.textContent = String(s);
+      btn.addEventListener('click', () => {
+        els.sheetBackdrop.hidden = true;
+        savePersonalRating(key, s, existing ? existing.note : '', item);
+        setKeyWatched(key, true);
+        showToast(t('toastRated', { s }));
+        if (currentMovie && getTitleKey(currentMovie) === key) renderMovieHeader();
         if (queryState.scope === 'watchlist') runImdbQuery(false);
-        else if (featuredItem && getTitleKey(featuredItem) === key) renderFeaturedHero(displayedItems);
-      } else if (val === 'custom') {
-        openCustomListPicker(item);
-      } else if (val === 'queue') {
-        addToTvQueue(item);
-      } else if (val === 'notInterested') {
-        markNotInterested(item);
-      } else if (val === 'watched') {
-        const next = !isItemWatched(item);
-        setItemWatched(item, next);
-        showToast(next ? t('toastWatched') : t('toastUnwatched'));
-        if (queryState.scope === 'watchlist') runImdbQuery(false);
-        else if (displayedItems.length > 0) renderMovieCards(displayedItems);
+        else if (displayedItems.length > 0 && !isDefaultHomeView() && !isDefaultSeriesView()) renderMovieCards(displayedItems);
         renderHomeRails();
         renderForYouRail();
-      } else if (val === 'share') {
+        if (lastSearchItems.length > 0) renderSearchGrid(lastSearchItems);
+        if (window.TvNav) window.TvNav.restoreFocus();
+      });
+      if (isSelected) focusTargetBtn = btn;
+      if (!focusTargetBtn && s === 1) focusTargetBtn = btn;
+      grid.appendChild(btn);
+    }
+    els.sheetList.appendChild(grid);
+
+    // 2. Clean text-only actions (zero symbols)
+    const actions = document.createElement('div');
+    actions.className = 'nf-rate-actions';
+    const addAction = (label, handler, keepFocus) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'nf-sheet-option';
+      b.textContent = label;
+      b.addEventListener('click', () => {
+        els.sheetBackdrop.hidden = true;
+        handler();
+        if (!keepFocus && window.TvNav) window.TvNav.restoreFocus();
+      });
+      actions.appendChild(b);
+    };
+
+    addAction(t('quickPlayNow'), () => {
+      openMovieDetails(Object.assign({}, item, { autoPlay: true }));
+    }, true);
+    addAction(saved ? t('quickRemoveMyList') : t('quickAddMyList'), () => {
+      toggleWatchlist(item);
+      if (queryState.scope === 'watchlist') runImdbQuery(false);
+      else if (featuredItem && getTitleKey(featuredItem) === key) renderFeaturedHero(displayedItems);
+    });
+    if (!isTv) {
+      addAction(t('queueAdd'), () => addToTvQueue(item));
+    }
+    addAction(t('notInterested'), () => markNotInterested(item));
+    if (!isTv) {
+      addAction(t('share'), () => {
         if (native && native.shareMovie) {
           native.shareMovie(
             item.title || 'Movie',
             item.yearText || '',
-            item.ratingText ? ('IMDb ★ ' + item.ratingText) : '',
+            item.ratingText ? ('IMDb ' + item.ratingText) : '',
             item.description || '',
             item.posterUrl || '',
             item.imdbId || ''
@@ -6378,9 +6405,28 @@
         } else {
           showToast(t('toastAndroidOnly'));
         }
-      }
-    });
+      });
+    }
+    if (existing) {
+      addAction(t('optClearRating'), () => {
+        savePersonalRating(key, 0, '', item);
+        showToast(t('toastRatingCleared'));
+        if (currentMovie && getTitleKey(currentMovie) === key) renderMovieHeader();
+        if (displayedItems.length > 0 && !isDefaultHomeView() && !isDefaultSeriesView()) renderMovieCards(displayedItems);
+        renderHomeRails();
+        renderForYouRail();
+        if (lastSearchItems.length > 0) renderSearchGrid(lastSearchItems);
+      });
+    }
+    els.sheetList.appendChild(actions);
+
+    els.sheetBackdrop.hidden = false;
+    if (window.TvNav) {
+      if (focusTargetBtn) window.TvNav.focusElement(focusTargetBtn);
+      else window.TvNav.focusFirst(els.sheetBackdrop);
+    }
   }
+  window.__onTvLongPressItem = (item) => openPosterQuickMenu(item);
 
   function createPosterTile(item, extraClass) {
     const card = document.createElement('article');
@@ -7304,32 +7350,6 @@
     if (!currentMovie || !currentMovie.trailerId) return;
     if (native && native.openYouTubeTrailer) native.openYouTubeTrailer(currentMovie.trailerId);
     else window.open('https://www.youtube.com/watch?v=' + encodeURIComponent(currentMovie.trailerId), '_blank');
-  });
-  els.detailWatchedBtn.addEventListener('click', () => {
-    if (!currentMovie) return;
-    if (currentMovie.isSeries && currentMovie.selectedSeason && currentMovie.selectedEpisode) {
-      const key = getEpisodeWatchedKey(currentMovie, currentMovie.selectedSeason, currentMovie.selectedEpisode);
-      const next = !isKeyWatched(key);
-      setKeyWatched(key, next);
-      renderMovieHeader();
-      renderRichEpisodesList();
-      renderMovieControls();
-      syncRemoteMovieControls();
-      showToast(next ? t('toastWatched') : t('toastUnwatched'));
-    } else {
-      const next = !isItemWatched(currentMovie);
-      setItemWatched(currentMovie, next);
-      renderMovieHeader();
-      if (queryState.scope === 'watchlist') {
-        runImdbQuery(false);
-      } else if (displayedItems.length > 0) {
-        renderMovieCards(displayedItems);
-      }
-      renderHomeRails();
-      renderForYouRail();
-      if (lastSearchItems.length > 0) renderSearchGrid(lastSearchItems);
-      showToast(next ? t('toastWatched') : t('toastUnwatched'));
-    }
   });
   els.detailDesc.addEventListener('click', () => els.detailDesc.classList.toggle('expanded'));
   els.movieOpenWebBtn.addEventListener('click', () => {

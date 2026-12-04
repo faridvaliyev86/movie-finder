@@ -201,6 +201,19 @@ public final class MainActivity extends AppCompatActivity {
     private boolean pendingOpenRemote = false;
     private boolean pendingEnableMlSync = false;
     private String pendingMlHost = "";
+    private boolean tvEnterDown = false;
+    private boolean tvEnterLongPressed = false;
+    private final android.os.Handler tvKeyHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+    private final Runnable tvEnterLongPressRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (!tvEnterDown || isDestroyed()) return;
+            tvEnterLongPressed = true;
+            if (MainActivity.this.uiWebView != null) {
+                MainActivity.this.uiWebView.evaluateJavascript("window.__tvKey && window.__tvKey('longpress')", null);
+            }
+        }
+    };
     private boolean uiReady = false;
     private boolean activityStopped = false;
     private Boolean lastCastBtnConnected = null;
@@ -771,9 +784,30 @@ public final class MainActivity extends AppCompatActivity {
             else if (code == KeyEvent.KEYCODE_DPAD_DOWN) dir = "down";
             else if (code == KeyEvent.KEYCODE_DPAD_LEFT) dir = "left";
             else if (code == KeyEvent.KEYCODE_DPAD_RIGHT) dir = "right";
-            else if (code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER) dir = "enter";
+            if (code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER) {
+                if (action == KeyEvent.ACTION_DOWN) {
+                    if (event.getRepeatCount() == 0) {
+                        tvEnterDown = true;
+                        tvEnterLongPressed = false;
+                        tvKeyHandler.removeCallbacks(tvEnterLongPressRunnable);
+                        tvKeyHandler.postDelayed(tvEnterLongPressRunnable, 480L);
+                    }
+                } else if (action == KeyEvent.ACTION_UP) {
+                    tvKeyHandler.removeCallbacks(tvEnterLongPressRunnable);
+                    boolean fireClick = tvEnterDown && !tvEnterLongPressed;
+                    tvEnterDown = false;
+                    tvEnterLongPressed = false;
+                    if (fireClick) {
+                        uiWebView.evaluateJavascript("window.__tvKey && window.__tvKey('enter')", null);
+                    }
+                }
+                return true;
+            }
             if (dir != null) {
                 if (action == KeyEvent.ACTION_DOWN) {
+                    tvKeyHandler.removeCallbacks(tvEnterLongPressRunnable);
+                    tvEnterDown = false;
+                    tvEnterLongPressed = false;
                     final String finalDir = dir;
                     uiWebView.evaluateJavascript("window.__tvKey && window.__tvKey(" + JSONObject.quote(finalDir) + ")", null);
                 }

@@ -620,9 +620,9 @@ input[type="search"]::-webkit-search-results-decoration {
 }
 
 .nf-rate-cell.active {
-  background: var(--nf-btn-primary-bg);
-  border-color: var(--nf-btn-primary-bg);
-  color: var(--nf-btn-primary-ink);
+  background: var(--nf-red);
+  border-color: var(--nf-red);
+  color: #ffffff;
   font-weight: 800;
 }
 

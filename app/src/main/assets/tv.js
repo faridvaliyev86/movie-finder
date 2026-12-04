@@ -222,6 +222,18 @@
     currentEl.click();
   }
 
+  function longPressFocused() {
+    if (!isTvActive()) return;
+    if (!currentEl || !isVisible(currentEl)) return;
+    if (currentEl.__tvItem && window.__onTvLongPressItem) {
+      try {
+        window.__onTvLongPressItem(currentEl.__tvItem);
+        return;
+      } catch (_) {}
+    }
+    activateFocused();
+  }
+
   function isTextInputEl(el) {
     if (!el) return false;
     if (el.tagName === 'TEXTAREA') return true;
@@ -245,7 +257,8 @@
         return;
       }
     }
-    if (dir === 'enter') activateFocused();
+    if (dir === 'longpress') longPressFocused();
+    else if (dir === 'enter') activateFocused();
     else moveDirection(dir);
   };
 
