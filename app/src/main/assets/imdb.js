@@ -547,7 +547,7 @@
 
       if (wantType && it.type !== wantType) continue;
       if (minRating > 0 && it.rating < minRating) continue;
-      if (filters.sort === 'rating' && !filters.query && it.rating <= 0) continue;
+      if (!filters.query && !(Number(it.rating) > 0)) continue;
       if (wantGenre === 'comics') {
         if (!isComicsItem(it)) continue;
       } else if (wantGenre) {

@@ -5210,6 +5210,8 @@
       for (const m of res.metas) {
         const it = imdb.normalizeCinemetaItem(m, mediaType);
         if (!it || !it.title || it.type !== mediaType) continue;
+        // Skip unreleased/unrated titles that have no IMDb rating yet
+        if (!(Number(it.rating) > 0)) continue;
         if (isComics && imdb.isComicsItem && !imdb.isComicsItem(it)) continue;
         if (isSciFi && imdb.isComicsItem && imdb.isComicsItem(it)) continue;
         const k = it.imdbId || it.title;
