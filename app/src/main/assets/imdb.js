@@ -391,14 +391,15 @@
     }
 
     const skipSeg = skip > 0 ? ('/skip=' + skip) : '';
+    const extraSkipSeg = skip > 0 ? ('&skip=' + skip) : '';
     if (filters.year === 'recent2') {
       return [
-        CINEMETA_BASE + '/' + type + '/year/genre=2026' + skipSeg + '.json',
-        CINEMETA_BASE + '/' + type + '/year/genre=2025' + skipSeg + '.json'
+        CINEMETA_BASE + '/' + type + '/year/genre=2026' + extraSkipSeg + '.json',
+        CINEMETA_BASE + '/' + type + '/year/genre=2025' + extraSkipSeg + '.json'
       ];
     }
     if (filters.year && /^\d{4}$/.test(filters.year)) {
-      return [CINEMETA_BASE + '/' + type + '/year/genre=' + encodeURIComponent(filters.year) + skipSeg + '.json'];
+      return [CINEMETA_BASE + '/' + type + '/year/genre=' + encodeURIComponent(filters.year) + extraSkipSeg + '.json'];
     }
     if (filters.year === 'pre1950') {
       const start = 1930;
@@ -406,7 +407,7 @@
       const preUrls = [];
       const bucket = (page - 1) % 4;
       const yearSkip = Math.floor((page - 1) / 4) * 50;
-      const ySkipSeg = yearSkip > 0 ? ('/skip=' + yearSkip) : '';
+      const ySkipSeg = yearSkip > 0 ? ('&skip=' + yearSkip) : '';
       for (let y = end; y >= start; y--) {
         if (((end - y) % 4) === bucket) {
           preUrls.push(CINEMETA_BASE + '/' + type + '/year/genre=' + y + ySkipSeg + '.json');
@@ -420,7 +421,7 @@
       const classicUrls = [];
       const bucket = (page - 1) % 8;
       const yearSkip = Math.floor((page - 1) / 8) * 50;
-      const ySkipSeg = yearSkip > 0 ? ('/skip=' + yearSkip) : '';
+      const ySkipSeg = yearSkip > 0 ? ('&skip=' + yearSkip) : '';
       for (let y = end; y >= start; y--) {
         if (((end - y) % 8) === bucket) {
           classicUrls.push(CINEMETA_BASE + '/' + type + '/year/genre=' + y + ySkipSeg + '.json');
@@ -436,29 +437,29 @@
       // Spread decade years across pages (even years on odd pages, odd years on even pages) for fast, rich results
       const wantParity = (page % 2 === 1) ? 0 : 1;
       const yearSkip = Math.floor((page - 1) / 2) * 50;
-      const ySkipSeg = yearSkip > 0 ? ('/skip=' + yearSkip) : '';
+      const ySkipSeg = yearSkip > 0 ? ('&skip=' + yearSkip) : '';
       for (let y = end; y >= start; y--) {
         if ((y % 2) === wantParity) {
           decUrls.push(CINEMETA_BASE + '/' + type + '/year/genre=' + y + ySkipSeg + '.json');
         }
       }
       if (decUrls.length === 0) {
-        decUrls.push(CINEMETA_BASE + '/' + type + '/year/genre=' + end + skipSeg + '.json');
+        decUrls.push(CINEMETA_BASE + '/' + type + '/year/genre=' + end + extraSkipSeg + '.json');
       }
       return decUrls;
     }
     if (filters.genre) {
       if (String(filters.genre).toLowerCase() === 'comics') {
         return [
-          CINEMETA_BASE + '/' + type + '/top/genre=Action' + skipSeg + '.json',
-          CINEMETA_BASE + '/' + type + '/top/genre=Sci-Fi' + skipSeg + '.json',
-          CINEMETA_BASE + '/' + type + '/top/genre=Adventure' + skipSeg + '.json'
+          CINEMETA_BASE + '/' + type + '/top/genre=Action' + extraSkipSeg + '.json',
+          CINEMETA_BASE + '/' + type + '/top/genre=Sci-Fi' + extraSkipSeg + '.json',
+          CINEMETA_BASE + '/' + type + '/top/genre=Adventure' + extraSkipSeg + '.json'
         ];
       }
       const cat = filters.sort === 'popular' ? 'top' : 'imdbRating';
       return [
-        CINEMETA_BASE + '/' + type + '/' + cat + '/genre=' + encodeURIComponent(filters.genre) + skipSeg + '.json',
-        CINEMETA_BASE + '/' + type + '/' + (cat === 'top' ? 'imdbRating' : 'top') + '/genre=' + encodeURIComponent(filters.genre) + skipSeg + '.json'
+        CINEMETA_BASE + '/' + type + '/' + cat + '/genre=' + encodeURIComponent(filters.genre) + extraSkipSeg + '.json',
+        CINEMETA_BASE + '/' + type + '/' + (cat === 'top' ? 'imdbRating' : 'top') + '/genre=' + encodeURIComponent(filters.genre) + extraSkipSeg + '.json'
       ];
     }
     if (filters.sort === 'popular') {
