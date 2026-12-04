@@ -439,7 +439,7 @@
     updateWatchlistChipLabel();
     syncFilterUI();
     updateRemoteSleepBtn();
-    els.resultsTitle.textContent = buildHeading();
+    if (!queryState.person) els.resultsTitle.textContent = buildHeading();
     if (els.topbarTitle) {
       els.topbarTitle.textContent = activeTab === 'downloads'
         ? t('downloadsTitle')
@@ -882,6 +882,7 @@
       els.sheetBackdrop.hidden = true;
       if (!existing || !existing.score) {
         showToast(t('toastRateFirstForNote'));
+        if (window.TvNav) window.TvNav.restoreFocus();
         return;
       }
       openInputModal(
@@ -911,6 +912,7 @@
         if (displayedItems.length > 0) renderMovieCards(displayedItems);
         renderHomeRails();
         if (lastSearchItems.length > 0) renderSearchGrid(lastSearchItems);
+        if (window.TvNav) window.TvNav.restoreFocus();
       });
       actions.appendChild(clearBtn);
     }
@@ -1039,6 +1041,7 @@
         }
         localStorage.setItem(RATINGS_KEY, JSON.stringify(merged));
       }
+      invalidateLibraryCaches();
       if (Array.isArray(data.watchlist) && data.watchlist.length > 0) {
         const existing = loadWatchlist();
         const seen = new Set(existing.map(x => x.key || x.imdbId));
@@ -2089,7 +2092,7 @@
       const epMatch = String(d.mediaKey || '').match(/#S(\d+)E(\d+)$/i);
       const translators = Array.isArray(data.translators) ? data.translators : [];
       // Same audio track as the partial file, or the bytes we append won't belong to it.
-      const savedTrId = findSavedTranslatorForMediaKey(d.mediaKey);
+      const savedTrId = String(d.translatorId || '') || findSavedTranslatorForMediaKey(d.mediaKey);
       const savedTr = savedTrId ? translators.find(x => String(x.id) === savedTrId) : null;
       const defaultTr = translators.find(x => x.active) || translators[0];
       const tr = savedTr || defaultTr;
@@ -2195,12 +2198,22 @@
         const sub = currentMovie.selectedSubtitleIndex >= 0
           ? currentMovie.subtitles[currentMovie.selectedSubtitleIndex] : null;
         const displayTitle = buildDisplayTitle();
-        native.startDownload(
-          displayTitle, chosen.quality, getCurrentMediaKey(),
-          currentMovie.imdbId || '', currentMovie.url || '',
-          dlUrl, currentMovie.url || '', currentMovie.posterUrl || '',
-          sub ? sub.label : '', sub ? sub.url : ''
-        );
+        const trId = String(currentMovie.selectedTranslatorId || '');
+        if (native.startDownloadV2) {
+          native.startDownloadV2(
+            displayTitle, chosen.quality, getCurrentMediaKey(),
+            currentMovie.imdbId || '', currentMovie.url || '',
+            dlUrl, currentMovie.url || '', currentMovie.posterUrl || '',
+            sub ? sub.label : '', sub ? sub.url : '', trId
+          );
+        } else {
+          native.startDownload(
+            displayTitle, chosen.quality, getCurrentMediaKey(),
+            currentMovie.imdbId || '', currentMovie.url || '',
+            dlUrl, currentMovie.url || '', currentMovie.posterUrl || '',
+            sub ? sub.label : '', sub ? sub.url : ''
+          );
+        }
         showToast(t('toastDownloading', { title: displayTitle, q: chosen.quality }));
       } else {
         const batch = scopeVal === 'next3' ? eps.slice(startIdx, startIdx + 3) : eps.slice();
@@ -2239,13 +2252,23 @@
         const sub = subIdx >= 0 ? subs[subIdx] : null;
         const epTitle = snap.title + ' · S' + snap.season + 'E' + ep.episode;
         const mKey = snap.url + '#S' + snap.season + 'E' + ep.episode;
-        native.startDownload(
-          epTitle, picked.quality, mKey,
-          snap.imdbId, snap.url,
-          picked.mp4Url || picked.hlsUrl || picked.url,
-          snap.url, snap.posterUrl,
-          sub ? sub.label : '', sub ? sub.url : ''
-        );
+        if (native.startDownloadV2) {
+          native.startDownloadV2(
+            epTitle, picked.quality, mKey,
+            snap.imdbId, snap.url,
+            picked.mp4Url || picked.hlsUrl || picked.url,
+            snap.url, snap.posterUrl,
+            sub ? sub.label : '', sub ? sub.url : '', snap.tr.id
+          );
+        } else {
+          native.startDownload(
+            epTitle, picked.quality, mKey,
+            snap.imdbId, snap.url,
+            picked.mp4Url || picked.hlsUrl || picked.url,
+            snap.url, snap.posterUrl,
+            sub ? sub.label : '', sub ? sub.url : ''
+          );
+        }
         queued++;
       } catch (_) {}
     }
@@ -4153,6 +4176,10 @@
           launchCurrentMovieOnPhone(0);
         } else if (afterMode === 'phoneResume' && movieRef.streams.length > 0) {
           launchCurrentMovieOnPhone(typeof resumeAtSec === 'number' ? resumeAtSec : undefined);
+        } else if (!afterMode && movieRef.autoPlay && movieRef.streams.length > 0) {
+          movieRef.autoPlay = false;
+          if (lastCastState.connected) castCurrentMovie(typeof resumeAtSec === 'number' ? resumeAtSec : undefined);
+          else launchCurrentMovieOnPhone(typeof resumeAtSec === 'number' ? resumeAtSec : undefined);
         }
       }
     } catch (err) {
@@ -4855,6 +4882,7 @@
     queryState.minRating = cfg.minRating;
     queryState.genre = cfg.genre;
     queryState.year = cfg.year;
+    if (activeTab !== 'find') switchTab('find');
     runImdbQuery(false);
   }
 
@@ -5288,6 +5316,7 @@
       extras.push(i18n ? i18n.translateYear(queryState.year, yObj ? yObj.label : queryState.year) : queryState.year);
     }
     if (queryState.minRating) extras.push('★ ' + queryState.minRating + '+');
+    if (queryState.runtime) extras.push(t('runtime_' + queryState.runtime));
     return extras.length ? (base + ' · ' + extras.join(' · ')) : base;
   }
 
@@ -6946,6 +6975,9 @@
   });
   els.settingsDialog.addEventListener('close', () => {
     persistSettingsFromDialog();
+    if (window.TvNav && els.sheetBackdrop.hidden && (!els.inputDialog || !els.inputDialog.open)) {
+      window.TvNav.restoreFocus();
+    }
   });
   els.settingsDialog.addEventListener('click', (e) => {
     if (e.target === els.settingsDialog) els.settingsDialog.close();
@@ -7344,6 +7376,7 @@
   }
 
   function openRatingsBrowser() {
+    if (els.settingsDialog && els.settingsDialog.open) els.settingsDialog.close();
     if (window.TvNav) window.TvNav.rememberFocus();
     const stats = imdb.computeRatingStats(loadRatingsMap(), new Date().getFullYear());
     activeSheetCancel = null;
@@ -7391,15 +7424,26 @@
       addOpt('★ ' + sc + '  ·  ' + n, () => showRatingsList(t('ratingsScoreTitle', { s: sc }), stats.entries.filter(r => Math.round(Number(r.score)) === sc)));
     }
     addOpt(t('ratingsByGenre'), () => {
-      openSheet(t('ratingsByGenre'), stats.topGenres.concat(
+      const genreOpts = stats.topGenres.concat(
         Object.keys(stats.entries.reduce((acc, r) => { (r.genres || []).forEach(g => { acc[g] = 1; }); return acc; }, {}))
           .filter(g => !stats.topGenres.some(x => x.genre === g)).map(g => ({ genre: g }))
-      ).map(g => ({ value: g.genre, label: i18n ? i18n.translateGenre(g.genre, g.genre) : g.genre })), '', (g) => {
+      ).map(g => ({ value: g.genre, label: i18n ? i18n.translateGenre(g.genre, g.genre) : g.genre }));
+      if (!genreOpts.length) {
+        showToast(t('ratingsEmpty'));
+        if (window.TvNav) window.TvNav.restoreFocus();
+        return;
+      }
+      openSheet(t('ratingsByGenre'), genreOpts, '', (g) => {
         showRatingsList(t('ratingsGenreTitle', { g: i18n ? i18n.translateGenre(g, g) : g }), stats.entries.filter(r => (r.genres || []).includes(g)));
       });
     });
     addOpt(t('ratingsByDecade'), () => {
       const decades = Array.from(new Set(stats.entries.map(r => Math.floor((Number(r.year) || 0) / 10) * 10).filter(d => d >= 1900))).sort((a, b) => b - a);
+      if (!decades.length) {
+        showToast(t('ratingsEmpty'));
+        if (window.TvNav) window.TvNav.restoreFocus();
+        return;
+      }
       openSheet(t('ratingsByDecade'), decades.map(d => ({ value: String(d), label: d + 's' })), '', (d) => {
         const dn = Number(d);
         showRatingsList(t('ratingsDecadeTitle', { d: dn + 's' }), stats.entries.filter(r => Math.floor((Number(r.year) || 0) / 10) * 10 === dn));

@@ -127,7 +127,7 @@ public final class CastController {
     private final ExecutorService castWorker = Executors.newSingleThreadExecutor();
     private CastContext castContext;
     private SessionManager sessionManager;
-    private CastSession currentSession;
+    private volatile CastSession currentSession;
     private PendingCastRequest pendingCast;
     private volatile boolean connectedFlag = false;
     private volatile String cachedStateJson = "{\"connected\":false,\"playerState\":\"IDLE\"}";
@@ -600,7 +600,9 @@ public final class CastController {
     }
 
     private void startCastMediaOnWorker(PendingCastRequest req, boolean forceMp4) {
-        castWorker.execute(() -> {
+        if (castWorker.isShutdown()) return;
+        try {
+            castWorker.execute(() -> {
             try {
                 String rawUrl = (forceMp4 && !req.mp4Url.isEmpty()) ? req.mp4Url : req.url;
                 String streamUrlToCast = rawUrl;
@@ -723,6 +725,7 @@ public final class CastController {
                 listener.onCastEvent("error", "Cast failed: " + e.getMessage());
             }
         });
+        } catch (java.util.concurrent.RejectedExecutionException ignored) {}
     }
 
     public void togglePlayPause() {
@@ -877,7 +880,7 @@ public final class CastController {
             obj.put("volume", connected ? (volumeKnown ? rawVol : -1.0) : 0.5);
             obj.put("muted", connected && session.isMute());
 
-            RemoteMediaClient client = getRemoteMediaClient();
+            RemoteMediaClient client = connected ? session.getRemoteMediaClient() : null;
             if (connected && client != null) {
                 int state = client.getPlayerState();
                 MediaInfo info = client.getMediaInfo();

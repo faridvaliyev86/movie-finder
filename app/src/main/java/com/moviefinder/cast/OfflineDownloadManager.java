@@ -711,6 +711,7 @@ public final class OfflineDownloadManager {
             pauseWithReason(id, "", "");
         }
         synchronized (lockForItem(id)) {
+            if (STATUS_COMPLETED.equals(item.status) || !items.containsKey(id)) return false;
             boolean oldIsHls = isHlsUrl(item.downloadUrl);
             boolean newIsHls = isHlsUrl(newUrl);
             boolean qualityChanged = newQuality != null && !newQuality.isEmpty() && !newQuality.equals(item.quality);

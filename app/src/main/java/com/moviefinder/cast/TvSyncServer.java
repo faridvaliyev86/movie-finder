@@ -181,7 +181,11 @@ public final class TvSyncServer {
             serverSocket.bind(new InetSocketAddress(HTTP_PORT));
             while (running && serverSocket != null && !serverSocket.isClosed()) {
                 Socket client = serverSocket.accept();
-                executor.execute(() -> handleClient(client));
+                try {
+                    executor.execute(() -> handleClient(client));
+                } catch (java.util.concurrent.RejectedExecutionException rex) {
+                    try { client.close(); } catch (Exception ignored) {}
+                }
             }
         } catch (Exception e) {
             if (running) Log.w(TAG, "HTTP sync server stopped: " + e.getMessage());

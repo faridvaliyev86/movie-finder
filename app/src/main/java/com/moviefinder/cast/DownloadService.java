@@ -154,8 +154,7 @@ public final class DownloadService extends Service {
 
     @Override
     public void onDestroy() {
-        active = null;
-        mainHandler.removeCallbacksAndMessages(null);
+        if (active == this) active = null;
         super.onDestroy();
     }
 

@@ -1766,6 +1766,10 @@ public final class PhonePlayerActivity extends AppCompatActivity {
             updateQuickSubSyncVisibility();
 
             long seekMs = p.optLong("resumeMs", 0L);
+            if (tvDrawerBackdrop != null && tvDrawerBackdrop.getVisibility() == View.VISIBLE) {
+                closeTvSideDrawer();
+            }
+            lastSubtitleText = "";
             loadMediaIntoPlayer(nextUrl, seekMs);
 
             if (currentSubtitleIndex >= 0 && currentSubtitleIndex < subtitles.size()) {
@@ -1774,11 +1778,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
                 subtitleLoadGen.incrementAndGet();
                 activeCues = new ArrayList<>();
                 lastCueIndex = 0;
-                if (tvDrawerBackdrop != null && tvDrawerBackdrop.getVisibility() == View.VISIBLE) {
-            closeTvSideDrawer();
-        }
-        lastSubtitleText = "";
-        if (subtitleView != null) subtitleView.setVisibility(View.GONE);
+                if (subtitleView != null) subtitleView.setVisibility(View.GONE);
             }
         } catch (Exception e) {
             spinner.setVisibility(View.GONE);

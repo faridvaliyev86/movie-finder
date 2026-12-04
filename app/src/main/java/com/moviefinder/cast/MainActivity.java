@@ -1176,6 +1176,7 @@ public final class MainActivity extends AppCompatActivity {
                     String reqId = pendingExtractReqId;
                     pendingExtractReqId = null;
                     extractAutoHid = false;
+                    cancelPendingChallengeReveal();
                     String desc = (error != null && error.getDescription() != null)
                         ? error.getDescription().toString() : "Page load failed";
                     replyToJs(reqId, false, desc);
@@ -1196,6 +1197,7 @@ public final class MainActivity extends AppCompatActivity {
                         String reqId = pendingExtractReqId;
                         pendingExtractReqId = null;
                         extractAutoHid = false;
+                        cancelPendingChallengeReveal();
                         replyToJs(reqId, false, "Mirror unreachable");
                         return;
                     }
@@ -1353,6 +1355,7 @@ public final class MainActivity extends AppCompatActivity {
                 String cancelledReq = pendingExtractReqId;
                 pendingExtractReqId = null;
                 extractAutoHid = false;
+                cancelPendingChallengeReveal();
                 replyToJs(cancelledReq, false, "Cancelled");
             }
             pauseSiteVideos();
@@ -2760,9 +2763,11 @@ public final class MainActivity extends AppCompatActivity {
                     String prevReq = pendingExtractReqId;
                     pendingExtractReqId = null;
                     extractAutoHid = false;
+                    cancelPendingChallengeReveal();
                     replyToJs(prevReq, false, "Cancelled");
                 } else {
                     extractAutoHid = false;
+                    cancelPendingChallengeReveal();
                 }
                 currentSiteTitle = title == null ? "" : title;
                 currentSitePoster = posterUrl == null ? "" : posterUrl;
@@ -2783,6 +2788,7 @@ public final class MainActivity extends AppCompatActivity {
                 if (pendingExtractReqId != null && !pendingExtractReqId.equals(requestId)) {
                     replyToJs(pendingExtractReqId, false, "Superseded");
                 }
+                cancelPendingChallengeReveal();
                 pendingExtractReqId = requestId;
                 extractAutoHid = false;
                 currentSiteUrl = url;

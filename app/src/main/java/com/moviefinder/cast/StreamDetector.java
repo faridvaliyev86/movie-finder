@@ -169,11 +169,15 @@ public final class StreamDetector {
                 continue;
             }
             if (expectUrl && !line.startsWith("#")) {
+                if (line.startsWith("http://") || line.startsWith("https://")) return line;
                 try {
-                    if (line.startsWith("http://") || line.startsWith("https://")) return line;
                     return URI.create(baseUrl).resolve(line).toString();
                 } catch (Exception ignored) {
-                    return "";
+                    try {
+                        return new java.net.URL(new java.net.URL(baseUrl), line).toString();
+                    } catch (Exception ignored2) {
+                        return "";
+                    }
                 }
             }
         }
