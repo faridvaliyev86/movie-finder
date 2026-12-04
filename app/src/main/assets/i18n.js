@@ -274,6 +274,7 @@
       seasonN: 'Season {n}',
       epShort: 'Ep {n}',
       // Collections / Curated lists
+      col_imdbTop: 'IMDb Top Rated',
       col_oscar: 'Oscar Best Picture Winners',
       col_oscar_short: 'Oscars',
       col_miniseries: 'Top Mini-Series',
@@ -731,6 +732,7 @@
       filmographyPrefix: 'Фильмография · {name}',
       seasonN: 'Сезон {n}',
       epShort: 'Серия {n}',
+      col_imdbTop: 'Топ IMDb',
       col_oscar: 'Победители «Оскара»',
       col_oscar_short: 'Оскар',
       col_miniseries: 'Лучшие мини-сериалы',

@@ -36,10 +36,6 @@
       <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
       <span data-i18n="scopeMyList">My List</span>
     </button>
-    <button id="tvNavCollections" class="tv-nav-btn" type="button" aria-selected="false">
-      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
-      <span data-i18n="tvNavCollections">Collections</span>
-    </button>
     <button id="tvNavTonight" class="tv-nav-btn" type="button" aria-selected="false">
       <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3.5"/><circle cx="8.5" cy="8.5" r="1.2" fill="currentColor" stroke="none"/><circle cx="15.5" cy="8.5" r="1.2" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.2" fill="currentColor" stroke="none"/><circle cx="8.5" cy="15.5" r="1.2" fill="currentColor" stroke="none"/><circle cx="15.5" cy="15.5" r="1.2" fill="currentColor" stroke="none"/></svg>
       <span data-i18n="tvNavTonight">Pick</span>
@@ -98,7 +94,6 @@
         <button type="button" class="home-scope-tab" id="pillMovies" data-scope="movies" data-i18n="scopeMovies">Movies</button>
         <button type="button" class="home-scope-tab" id="pillSeries" data-scope="series" data-i18n="scopeSeries">TV Shows</button>
         <button type="button" class="home-scope-tab" id="watchlistPresetBtn" data-scope="watchlist" data-i18n="scopeMyList">My List</button>
-        <button type="button" class="home-scope-tab" id="collectionsBtn" data-i18n="scopeLists">Collections ▾</button>
       </div>
 
       <!-- Row 2: Compact Filter Dropdowns + Hide Watched & Reset icons (fits 100% viewport width) -->
@@ -170,8 +165,8 @@
       <!-- NETFLIX HORIZONTAL DISCOVERY RAILS (Default Home) -->
       <div id="homeRailsContainer" class="home-rails" hidden></div>
 
-      <!-- MAIN 3-COLUMN NETFLIX POSTER GRID -->
-      <section class="nf-section">
+      <!-- MAIN 3-COLUMN NETFLIX POSTER GRID (shown for filters, My List, filmography & ratings) -->
+      <section id="mainResultsSection" class="nf-section" hidden>
         <div class="nf-section-head">
           <h2 id="resultsTitle">Popular Movies</h2>
           <div class="nf-section-head-right">

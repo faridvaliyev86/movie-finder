@@ -144,7 +144,6 @@
     pillMovies: document.getElementById('pillMovies'),
     pillSeries: document.getElementById('pillSeries'),
     watchlistPresetBtn: document.getElementById('watchlistPresetBtn'),
-    collectionsBtn: document.getElementById('collectionsBtn'),
     filtersRow: document.getElementById('filtersRow'),
     smartOfflineCheck: document.getElementById('smartOfflineCheck'),
     ratePromptCheck: document.getElementById('ratePromptCheck'),
@@ -184,6 +183,7 @@
     radarCount: document.getElementById('radarCount'),
     radarList: document.getElementById('radarList'),
     homeRailsContainer: document.getElementById('homeRailsContainer'),
+    mainResultsSection: document.getElementById('mainResultsSection'),
     resultsTitle: document.getElementById('resultsTitle'),
     resultCount: document.getElementById('resultCount'),
     searchSummary: document.getElementById('searchSummary'),
@@ -3800,6 +3800,7 @@
     if (els.filtersRow) els.filtersRow.hidden = true;
     if (els.featuredHero) els.featuredHero.hidden = true;
     if (els.homeRailsContainer) els.homeRailsContainer.hidden = true;
+    if (els.mainResultsSection) els.mainResultsSection.hidden = false;
     if (els.forYouSection) els.forYouSection.hidden = true;
     if (els.continueSection) els.continueSection.hidden = true;
     if (els.radarSection) els.radarSection.hidden = true;
@@ -5184,14 +5185,12 @@
     els.homeNavPills.querySelectorAll('[data-scope]').forEach((btn) => {
       btn.setAttribute('aria-pressed', String(queryState.scope === btn.dataset.scope));
     });
-    const isCol = queryState.scope === 'collection' && Boolean(COLLECTION_CONFIGS[queryState.collectionKey]);
-    els.collectionsBtn.classList.toggle('is-active', isCol);
-    els.collectionsBtn.textContent = isCol
-      ? (t(COLLECTION_CONFIGS[queryState.collectionKey].shortKey) + ' ▾')
-      : t('scopeLists');
 
     // Hide Refine row on My List so My List stays clean
     els.filtersRow.hidden = queryState.scope === 'watchlist' || Boolean(queryState.person);
+    if (els.mainResultsSection) {
+      els.mainResultsSection.hidden = isDefaultHomeView() || isDefaultSeriesView();
+    }
     syncHideWatchedButtons();
     renderMyListFiltersRow();
     renderContinueList();
@@ -5618,6 +5617,78 @@
     return list;
   }
 
+  const imdbRailCache = new Map();
+
+  async function fetchImdbRailPage(mediaType, railKey, page) {
+    let urls = [];
+    let minRating = 0;
+    if (railKey === 'imdbTop') {
+      const skip = (Math.max(1, page) - 1) * 50;
+      const skipSeg = skip > 0 ? ('/skip=' + skip) : '';
+      urls = ['https://v3-cinemeta.strem.io/catalog/' + mediaType + '/imdbRating' + skipSeg + '.json'];
+    } else if (railKey === 'recent') {
+      minRating = mediaType === 'series' ? 7.0 : 7.5;
+      urls = imdb.buildCinemetaUrls({ type: mediaType, year: 'recent2', sort: 'rating', page });
+    } else if (railKey === 'classics') {
+      minRating = mediaType === 'series' ? 7.5 : 8.0;
+      urls = imdb.buildCinemetaUrls({ type: mediaType, year: 'classic', sort: 'rating', page });
+    }
+    const responses = await Promise.all(urls.map(fetchJsonSafe));
+    const out = [];
+    const seen = new Set();
+    let rawAny = 0;
+    for (const res of responses) {
+      if (!res || !Array.isArray(res.metas) || res.metas.length === 0) continue;
+      rawAny += res.metas.length;
+      for (const m of res.metas) {
+        const it = imdb.normalizeCinemetaItem(m, mediaType);
+        if (!it || !it.title || it.type !== mediaType) continue;
+        const r = Number(it.rating) || 0;
+        if (!(r > 0)) continue;
+        if (minRating > 0 && r < minRating) continue;
+        const k = (it.imdbId || getTitleKey(it) || it.title).toLowerCase();
+        if (seen.has(k)) continue;
+        seen.add(k);
+        out.push(it);
+      }
+    }
+    if (railKey === 'recent' || railKey === 'classics') {
+      out.sort((a, b) => (Number(b.rating) || 0) - (Number(a.rating) || 0));
+    }
+    return { items: out, rawAny };
+  }
+
+  function createImdbRailLoader(mediaType, railKey, startPage) {
+    let nextPage = startPage || 2;
+    return async (seenKeys) => {
+      const ni = loadNotInterested();
+      const collected = [];
+      let attempts = 0;
+      while (collected.length < 14 && attempts < 3 && nextPage <= 25) {
+        attempts++;
+        const page = nextPage++;
+        const { items, rawAny } = await fetchImdbRailPage(mediaType, railKey, page);
+        for (const it of items) {
+          if (ni[getTitleKey(it)]) continue;
+          if (settings.hideWatched && isItemWatched(it)) continue;
+          const k = (it.imdbId || getTitleKey(it) || it.title).toLowerCase();
+          if (seenKeys && seenKeys.has(k)) continue;
+          collected.push(it);
+        }
+        if (rawAny === 0) break;
+      }
+      return collected;
+    };
+  }
+
+  async function fetchImdbRailInitial(mediaType, railKey) {
+    const cacheKey = mediaType + ':imdb:' + railKey;
+    if (imdbRailCache.has(cacheKey)) return imdbRailCache.get(cacheKey);
+    const { items } = await fetchImdbRailPage(mediaType, railKey, 1);
+    if (items.length > 0) imdbRailCache.set(cacheKey, items);
+    return items;
+  }
+
   function renderHomeRails() {
     if (!els.homeRailsContainer) return;
     const onMovies = isDefaultHomeView();
@@ -5629,26 +5700,70 @@
     }
     const seq = ++genreRailsSeq;
     const mediaType = onSeries ? 'series' : 'movie';
-    const curatedRails = onSeries
-      ? [{ key: 'miniseries', titleKey: 'col_miniseries' }]
-      : [
-          { key: 'oscar', titleKey: 'col_oscar' },
-          { key: 'world', titleKey: 'col_world' }
-        ];
-    els.homeRailsContainer.textContent = '';
-    if (onMovies) {
-      const dirItems = getVisibleDirectorPicks().filter(x => !isSeriesItem(x));
-      if (dirItems.length >= 3) curatedRails.unshift({ key: '__directors', titleKey: 'directorsRail', items: dirItems });
-    }
     const ni = loadNotInterested();
-    for (const r of curatedRails) {
-      const raw = (r.items || (imdb.CURATED_COLLECTIONS && imdb.CURATED_COLLECTIONS[r.key]) || [])
-        .filter(x => (onSeries ? isSeriesItem(x) : !isSeriesItem(x)) && !ni[getTitleKey(x)]);
-      const items = settings.hideWatched ? raw.filter(x => !isItemWatched(x)) : raw;
-      if (!items.length) continue;
-      els.homeRailsContainer.appendChild(buildRailSection(t(r.titleKey), items, null));
+    const filterVisible = (arr) => (arr || []).filter(x =>
+      (onSeries ? isSeriesItem(x) : !isSeriesItem(x))
+      && !ni[getTitleKey(x)]
+      && (!settings.hideWatched || !isItemWatched(x))
+    );
+
+    els.homeRailsContainer.textContent = '';
+
+    // 1. IMDb-based single-line rails (merged Collections + dynamic IMDb rankings)
+    const imdbSpecs = onSeries
+      ? [
+          { kind: 'dynamic', key: 'imdbTop', titleKey: 'col_imdbTop' },
+          { kind: 'dynamic', key: 'recent', titleKey: 'col_recent' },
+          { kind: 'curated', key: 'miniseries', titleKey: 'col_miniseries' },
+          { kind: 'dynamic', key: 'classics', titleKey: 'col_classics' }
+        ]
+      : [
+          { kind: 'dynamic', key: 'imdbTop', titleKey: 'col_imdbTop' },
+          { kind: 'dynamic', key: 'recent', titleKey: 'col_recent' },
+          { kind: 'curated', key: 'oscar', titleKey: 'col_oscar' },
+          { kind: 'curated', key: 'world', titleKey: 'col_world' },
+          { kind: 'dynamic', key: 'classics', titleKey: 'col_classics' },
+          { kind: 'directors', key: '__directors', titleKey: 'directorsRail' },
+          { kind: 'curated', key: 'bottom', titleKey: 'col_bottom', sortAsc: true }
+        ];
+
+    const dynamicImdbSlots = [];
+    for (const spec of imdbSpecs) {
+      if (spec.kind === 'directors') {
+        const dirItems = filterVisible(getVisibleDirectorPicks());
+        if (dirItems.length >= 3) {
+          els.homeRailsContainer.appendChild(buildRailSection(t(spec.titleKey), dirItems, null));
+        }
+        continue;
+      }
+      if (spec.kind === 'curated') {
+        let raw = (imdb.CURATED_COLLECTIONS && imdb.CURATED_COLLECTIONS[spec.key]) || [];
+        if (spec.sortAsc) {
+          raw = raw.slice().sort((a, b) => (Number(a.rating) || 0) - (Number(b.rating) || 0));
+        }
+        const items = filterVisible(raw);
+        if (items.length) {
+          els.homeRailsContainer.appendChild(buildRailSection(t(spec.titleKey), items, null));
+        }
+        continue;
+      }
+      // Dynamic infinite IMDb rail
+      const slot = document.createElement('div');
+      slot.className = 'nf-genre-slot';
+      els.homeRailsContainer.appendChild(slot);
+      const cacheKey = mediaType + ':imdb:' + spec.key;
+      const cached = imdbRailCache.get(cacheKey);
+      if (cached && cached.length) {
+        const items = filterVisible(cached);
+        if (items.length) {
+          slot.appendChild(buildRailSection(t(spec.titleKey), items, createImdbRailLoader(mediaType, spec.key, 2)));
+        }
+      } else {
+        dynamicImdbSlots.push({ spec, slot });
+      }
     }
 
+    // 2. Genre-based single-line rails (all infinite horizontal scroll, ML-ranked first when enabled)
     const genreList = onSeries ? SERIES_GENRE_RAILS : MOVIE_GENRE_RAILS;
     const genreSlots = new Map();
     for (const g of genreList) {
@@ -5659,7 +5774,7 @@
 
       const cached = genreRailCache.get(mediaType + ':' + g);
       if (cached && cached.length) {
-        const items = cached.filter(x => !ni[getTitleKey(x)] && (!settings.hideWatched || !isItemWatched(x)));
+        const items = filterVisible(cached);
         if (items.length) {
           const gTitle = i18n ? i18n.translateGenre(g, g) : g;
           const startPage = getActiveMlData() ? 1 : 2;
@@ -5669,6 +5784,17 @@
     }
     els.homeRailsContainer.hidden = false;
 
+    if (dynamicImdbSlots.length > 0) {
+      Promise.all(dynamicImdbSlots.map(async ({ spec, slot }) => {
+        const raw = await fetchImdbRailInitial(mediaType, spec.key);
+        if (seq !== genreRailsSeq || !slot || !slot.isConnected) return;
+        const items = filterVisible(raw);
+        if (!items.length) return;
+        slot.textContent = '';
+        slot.appendChild(buildRailSection(t(spec.titleKey), items, createImdbRailLoader(mediaType, spec.key, 2)));
+      }));
+    }
+
     const missing = genreList.filter(g => !genreRailCache.has(mediaType + ':' + g));
     if (missing.length > 0) {
       Promise.all(missing.map(async (g) => {
@@ -5676,7 +5802,7 @@
         if (seq !== genreRailsSeq) return;
         const slot = genreSlots.get(g);
         if (!slot || !slot.isConnected) return;
-        const items = raw.filter(x => !ni[getTitleKey(x)] && (!settings.hideWatched || !isItemWatched(x)));
+        const items = filterVisible(raw);
         if (!items.length) return;
         slot.textContent = '';
         const gTitle = i18n ? i18n.translateGenre(g, g) : g;
@@ -5757,6 +5883,9 @@
       zeroVisibleAppendPages = 0;
     }
     syncFilterUI();
+    const railsOnlyView = isDefaultHomeView() || isDefaultSeriesView();
+    if (railsOnlyView && append) return;
+    if (els.mainResultsSection) els.mainResultsSection.hidden = railsOnlyView;
     els.loadMoreBtn.disabled = true;
     els.resultsTitle.textContent = buildHeading();
 
@@ -5764,8 +5893,21 @@
       displayedItems = [];
       els.resultCount.textContent = '';
       els.searchSummary.hidden = true;
-      renderSkeletonCards(9);
+      if (!railsOnlyView) renderSkeletonCards(9);
       els.loadMoreBtn.hidden = true;
+    }
+
+    // On default Movies/TV Shows views with Personal ML already synced, render the ML Hero immediately
+    // without waiting for or rendering a redundant generic "Popular Movies/TV Shows" bottom grid.
+    if (railsOnlyView && getActiveMlData()) {
+      const mlHeroItems = getMlItemsForCurrentLibrary(queryState.scope === 'series' ? 'series' : 'movie').slice(0, 24);
+      if (mlHeroItems.length > 0) {
+        displayedItems = mlHeroItems;
+        renderFeaturedHero(mlHeroItems);
+        canLoadMoreCatalog = false;
+        els.loadMoreBtn.hidden = true;
+        return;
+      }
     }
 
     try {
@@ -5954,6 +6096,15 @@
         : displayedItems.length;
       consecutiveEmptyAppendPages = (append && addedCount === 0) ? (consecutiveEmptyAppendPages + 1) : 0;
       zeroVisibleAppendPages = (append && nextVisibleCount <= prevVisibleCount) ? (zeroVisibleAppendPages + 1) : 0;
+
+      const isRailsOnly = isDefaultHomeView() || isDefaultSeriesView();
+      if (isRailsOnly) {
+        canLoadMoreCatalog = false;
+        els.loadMoreBtn.hidden = true;
+        if (els.mainResultsSection) els.mainResultsSection.hidden = true;
+        renderFeaturedHero(displayedItems);
+        return;
+      }
 
       const canLoadMore = !queryState.query && rawItems.length >= 20 && (!append || addedCount > 0 || consecutiveEmptyAppendPages < 3);
       canLoadMoreCatalog = canLoadMore;
@@ -7024,7 +7175,6 @@
   els.homeNavPills.querySelectorAll('[data-scope]').forEach((btn) => {
     btn.addEventListener('click', () => selectScope(btn.dataset.scope));
   });
-  els.collectionsBtn.addEventListener('click', () => openCollectionsSheet());
   els.surpriseMeBtn.addEventListener('click', () => openSurpriseMe());
   if (els.homeHideWatchedIconBtn) els.homeHideWatchedIconBtn.addEventListener('click', toggleHideWatched);
   if (els.searchHideWatchedBtn) els.searchHideWatchedBtn.addEventListener('click', toggleHideWatched);
@@ -7787,6 +7937,7 @@
     if (els.filtersRow) els.filtersRow.hidden = true;
     if (els.featuredHero) els.featuredHero.hidden = true;
     if (els.homeRailsContainer) els.homeRailsContainer.hidden = true;
+    if (els.mainResultsSection) els.mainResultsSection.hidden = false;
     if (els.forYouSection) els.forYouSection.hidden = true;
     if (els.continueSection) els.continueSection.hidden = true;
     if (els.radarSection) els.radarSection.hidden = true;
@@ -8059,7 +8210,6 @@
       series: document.getElementById('tvNavSeries'),
       search: document.getElementById('tvNavSearch'),
       mylist: document.getElementById('tvNavMyList'),
-      collections: document.getElementById('tvNavCollections'),
       tonight: document.getElementById('tvNavTonight'),
       history: document.getElementById('tvNavHistory'),
       ratings: document.getElementById('tvNavRatings'),
@@ -8147,11 +8297,6 @@
     };
     if (tvBtns.home) tvBtns.home.addEventListener('click', () => activateTvSection('home', true));
     if (tvBtns.series) tvBtns.series.addEventListener('click', () => activateTvSection('series', true));
-    if (tvBtns.collections) tvBtns.collections.addEventListener('click', () => {
-      currentTvSection = 'collections';
-      setTvNavActive('collections');
-      if (els.collectionsBtn) els.collectionsBtn.click();
-    });
     if (tvBtns.tonight) tvBtns.tonight.addEventListener('click', () => {
       if (els.surpriseMeBtn) els.surpriseMeBtn.click();
     });
