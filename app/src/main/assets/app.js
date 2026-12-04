@@ -2921,11 +2921,28 @@
 
   function getSavedResumeSec(mediaKey) {
     if (!mediaKey) return 0;
+    const pathKey = String(mediaKey).replace(/^https?:\/\/[^/]+/i, '');
     if (native && native.getSavedProgress) {
       const p = Number(native.getSavedProgress(mediaKey)) || 0;
       if (p > 3) return p;
+      // Fallback if mirror domain changed between sessions
+      if (pathKey && native.getAllSavedProgressJson) {
+        try {
+          const all = JSON.parse(native.getAllSavedProgressJson() || '{}');
+          for (const [k, v] of Object.entries(all)) {
+            if (String(k).replace(/^https?:\/\/[^/]+/i, '') === pathKey) {
+              const pos = v && typeof v === 'object' ? (Number(v.pos) || 0) : 0;
+              if (pos > 3) return pos;
+            }
+          }
+        } catch (_) {}
+      }
     }
-    const found = loadContinueList().find(item => item.mediaKey === mediaKey || item.pageUrl === mediaKey);
+    const found = loadContinueList().find(item =>
+      item.mediaKey === mediaKey
+      || item.pageUrl === mediaKey
+      || (pathKey && String(item.mediaKey || '').replace(/^https?:\/\/[^/]+/i, '') === pathKey)
+    );
     if (!found || isFinishedPosition(found.positionSec, found.durationSec)) return 0;
     return found.positionSec > 3 ? found.positionSec : 0;
   }
@@ -3434,10 +3451,11 @@
       renderMovieControls();
       syncRemoteMovieControls();
       const needRestoreSelection = Boolean(item.savedTranslatorId || item.savedSeason || item.savedEpisode || switchedByPrefAudio);
+      const explicitResumeSec = typeof item.resumeSec === 'number' ? item.resumeSec : undefined;
       const wantAutoPlay = Boolean(item.autoPlay || movieRef.autoPlay);
       if ((currentMovie.streams.length === 0 || needRestoreSelection) && currentMovie.id && currentMovie.selectedTranslatorId) {
         if (wantAutoPlay) movieRef.autoPlay = false;
-        await refreshStreamsForSelection(wantAutoPlay ? (lastCastState.connected ? 'castResume' : 'phoneResume') : null, item.resumeSec || 0);
+        await refreshStreamsForSelection(wantAutoPlay ? (lastCastState.connected ? 'castResume' : 'phoneResume') : null, explicitResumeSec);
       } else {
         const mySeq = ++streamReqSeq;
         const probeOutcome = await verifyStreamsNotStubs(currentMovie, new Set(), mySeq);
@@ -3447,7 +3465,7 @@
           if (wantAutoPlayNow) movieRef.autoPlay = false;
           await refreshStreamsForSelection(
             wantAutoPlayNow ? (lastCastState.connected ? 'castResume' : 'phoneResume') : null,
-            item.resumeSec || 0,
+            explicitResumeSec,
             new Set([String(activeTrans ? activeTrans.id : '')])
           );
           return;
@@ -3787,7 +3805,7 @@
         currentMovie.selectedEpisode = ep.episode;
         renderRichEpisodesList();
         renderMovieHeader();
-        refreshStreamsForSelection(lastCastState.connected ? 'castFresh' : 'phoneFresh');
+        refreshStreamsForSelection(lastCastState.connected ? 'castResume' : 'phoneResume');
       });
       els.episodesList.appendChild(card);
     }
