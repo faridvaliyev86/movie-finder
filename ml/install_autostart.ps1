@@ -3,9 +3,15 @@
 
 $ErrorActionPreference = "Stop"
 $RepoDir = Split-Path -Parent $PSScriptRoot
-$PyExe = Join-Path $PSScriptRoot ".venv\Scripts\pythonw.exe"
-if (-not (Test-Path $PyExe)) {
-    $PyExe = Join-Path $PSScriptRoot ".venv\Scripts\python.exe"
+# Prefer system Python if present (already allowed on Windows Firewall); retrain subprocesses always use ml\.venv
+$SysPy = "C:\Program Files\Python314\python.exe"
+if (Test-Path $SysPy) {
+    $PyExe = $SysPy
+} else {
+    $PyExe = Join-Path $PSScriptRoot ".venv\Scripts\pythonw.exe"
+    if (-not (Test-Path $PyExe)) {
+        $PyExe = Join-Path $PSScriptRoot ".venv\Scripts\python.exe"
+    }
 }
 $ScriptPath = Join-Path $PSScriptRoot "watch_and_serve.py"
 $TaskName = "MovieFinder-ML-Sync"
@@ -20,6 +26,7 @@ $trigger = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
 $settings = New-ScheduledTaskSettingsSet `
     -AllowStartIfOnBatteries `
     -DontStopIfGoingOnBatteries `
+    -Hidden `
     -ExecutionTimeLimit ([TimeSpan]::Zero) `
     -RestartCount 3 `
     -RestartInterval (New-TimeSpan -Minutes 1)

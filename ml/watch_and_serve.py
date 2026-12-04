@@ -137,7 +137,10 @@ def run_retrain(full_refresh: bool = False) -> bool:
         env["HF_HOME"] = str(HF_CACHE_DIR)
         env["PYTHONIOENCODING"] = "utf-8"
 
-        enrich_cmd = [sys.executable, "-u", str(ML_DIR / "enrich.py")]
+        venv_py = ML_DIR / ".venv" / "Scripts" / "python.exe"
+        py_exec = str(venv_py) if venv_py.exists() else sys.executable
+
+        enrich_cmd = [py_exec, "-u", str(ML_DIR / "enrich.py")]
         if not full_refresh:
             enrich_cmd.append("--incremental")
         log.info("Running enrich.py (full_refresh=%s)...", full_refresh)
@@ -148,7 +151,7 @@ def run_retrain(full_refresh: bool = False) -> bool:
             log.error("enrich.py failed (rc=%d): %s", r1.returncode, (r1.stderr or r1.stdout)[-600:])
             return False
 
-        train_cmd = [sys.executable, "-u", str(ML_DIR / "train_and_rank.py")]
+        train_cmd = [py_exec, "-u", str(ML_DIR / "train_and_rank.py")]
         log.info("Running train_and_rank.py...")
         r2 = subprocess.run(
             train_cmd, cwd=str(REPO_DIR), env=env, capture_output=True, text=True, timeout=600
