@@ -551,6 +551,29 @@
     return false;
   }
 
+  let cachedMlWatchedSet = null;
+  function getMlWatchedIdSet() {
+    if (cachedMlWatchedSet !== null) return cachedMlWatchedSet;
+    const ml = getActiveMlData();
+    const s = new Set();
+    if (ml && Array.isArray(ml.watchedIds)) {
+      for (const id of ml.watchedIds) {
+        if (id) s.add(String(id).toLowerCase());
+      }
+    }
+    cachedMlWatchedSet = s;
+    return s;
+  }
+
+  function isItemSeen(item) {
+    if (!item) return false;
+    if (isItemWatched(item)) return true;
+    if (getPersonalRating(item)) return true;
+    const iid = String(item.imdbId || '').toLowerCase();
+    if (iid && getMlWatchedIdSet().has(iid)) return true;
+    return false;
+  }
+
   function setItemWatched(item, watched) {
     if (!item) return;
     const key = getTitleKey(item);
@@ -732,6 +755,7 @@
 
   function saveMlStore(store) {
     cachedMlStore = store || {};
+    cachedMlWatchedSet = null;
     try {
       localStorage.setItem(ML_CACHE_KEY, JSON.stringify(cachedMlStore));
     } catch (_) {}
@@ -763,6 +787,7 @@
   }
 
   function refreshAllMlDrivenSections() {
+    cachedMlWatchedSet = null;
     genreRailCache.clear();
     sessionHeroPicks.clear();
     loadPersonalizedRecommendations();
@@ -1070,7 +1095,7 @@
     // When Personal ML sync is active, roll from top 45 unwatched ML picks for this tab first.
     if (getActiveMlData()) {
       const mlPool = getMlItemsForCurrentLibrary(wantSeries ? 'series' : (wantMovies ? 'movie' : ''))
-        .filter(x => matchesScope(x) && !isItemWatched(x) && !ni[getTitleKey(x)])
+        .filter(x => matchesScope(x) && !isItemSeen(x) && !ni[getTitleKey(x)])
         .slice(0, 45);
       if (mlPool.length > 0) {
         const picked = mlPool[Math.floor(Math.random() * mlPool.length)];
@@ -5500,7 +5525,7 @@
     const visible = forYouItems.filter(x =>
       (onSeries ? isSeriesItem(x) : !isSeriesItem(x))
       && !ni[getTitleKey(x)]
-      && (!settings.hideWatched || !isItemWatched(x))
+      && !isItemSeen(x)
     );
     if (visible.length === 0) {
       els.forYouSection.hidden = true;
@@ -5618,47 +5643,54 @@
   }
 
   const imdbRailCache = new Map();
+  const officialChartParsedCache = new Map();
 
-  async function fetchImdbRailPage(mediaType, railKey, page) {
-    let urls = [];
-    let minRating = 0;
-    if (railKey === 'imdbTop') {
-      const skip = (Math.max(1, page) - 1) * 50;
-      const skipSeg = skip > 0 ? ('/skip=' + skip) : '';
-      urls = ['https://v3-cinemeta.strem.io/catalog/' + mediaType + '/imdbRating' + skipSeg + '.json'];
-    } else if (railKey === 'recent') {
-      minRating = mediaType === 'series' ? 7.0 : 7.5;
-      urls = imdb.buildCinemetaUrls({ type: mediaType, year: 'recent2', sort: 'rating', page });
-    } else if (railKey === 'classics') {
-      minRating = mediaType === 'series' ? 7.5 : 8.0;
-      urls = imdb.buildCinemetaUrls({ type: mediaType, year: 'classic', sort: 'rating', page });
-    }
-    const responses = await Promise.all(urls.map(fetchJsonSafe));
+  function getOfficialImdbChartItems(chartKey, mediaType) {
+    const cacheKey = chartKey + ':' + mediaType;
+    if (officialChartParsedCache.has(cacheKey)) return officialChartParsedCache.get(cacheKey);
+    const charts = window.IMDB_OFFICIAL_CHARTS;
+    const raw = charts && Array.isArray(charts[chartKey]) ? charts[chartKey] : [];
+    const items = raw.map((row) => {
+      const imdbId = String(row[0] || '');
+      return imdb.normalizeCinemetaItem({
+        id: imdbId,
+        imdb_id: imdbId,
+        name: String(row[1] || ''),
+        year: Number(row[2]) || 0,
+        imdbRating: Number(row[3]) || 0,
+        genres: Array.isArray(row[4]) ? row[4] : [],
+        type: mediaType,
+        poster: imdb.hdPosterUrl(imdbId, '')
+      }, mediaType);
+    });
+    officialChartParsedCache.set(cacheKey, items);
+    return items;
+  }
+
+  async function fetchImdbPopularPage(mediaType, page) {
+    const skip = (Math.max(1, page) - 1) * 50;
+    const skipSeg = skip > 0 ? ('/skip=' + skip) : '';
+    const url = 'https://v3-cinemeta.strem.io/catalog/' + mediaType + '/top' + skipSeg + '.json';
+    const res = await fetchJsonSafe(url);
     const out = [];
     const seen = new Set();
     let rawAny = 0;
-    for (const res of responses) {
-      if (!res || !Array.isArray(res.metas) || res.metas.length === 0) continue;
-      rawAny += res.metas.length;
+    if (res && Array.isArray(res.metas) && res.metas.length > 0) {
+      rawAny = res.metas.length;
       for (const m of res.metas) {
         const it = imdb.normalizeCinemetaItem(m, mediaType);
         if (!it || !it.title || it.type !== mediaType) continue;
-        const r = Number(it.rating) || 0;
-        if (!(r > 0)) continue;
-        if (minRating > 0 && r < minRating) continue;
+        if (!(Number(it.rating) > 0)) continue;
         const k = (it.imdbId || getTitleKey(it) || it.title).toLowerCase();
         if (seen.has(k)) continue;
         seen.add(k);
         out.push(it);
       }
     }
-    if (railKey === 'recent' || railKey === 'classics') {
-      out.sort((a, b) => (Number(b.rating) || 0) - (Number(a.rating) || 0));
-    }
     return { items: out, rawAny };
   }
 
-  function createImdbRailLoader(mediaType, railKey, startPage) {
+  function createImdbPopularLoader(mediaType, startPage) {
     let nextPage = startPage || 2;
     return async (seenKeys) => {
       const ni = loadNotInterested();
@@ -5667,10 +5699,9 @@
       while (collected.length < 14 && attempts < 3 && nextPage <= 25) {
         attempts++;
         const page = nextPage++;
-        const { items, rawAny } = await fetchImdbRailPage(mediaType, railKey, page);
+        const { items, rawAny } = await fetchImdbPopularPage(mediaType, page);
         for (const it of items) {
-          if (ni[getTitleKey(it)]) continue;
-          if (settings.hideWatched && isItemWatched(it)) continue;
+          if (ni[getTitleKey(it)] || isItemSeen(it)) continue;
           const k = (it.imdbId || getTitleKey(it) || it.title).toLowerCase();
           if (seenKeys && seenKeys.has(k)) continue;
           collected.push(it);
@@ -5681,10 +5712,10 @@
     };
   }
 
-  async function fetchImdbRailInitial(mediaType, railKey) {
-    const cacheKey = mediaType + ':imdb:' + railKey;
+  async function fetchImdbPopularInitial(mediaType) {
+    const cacheKey = mediaType + ':imdb:popular';
     if (imdbRailCache.has(cacheKey)) return imdbRailCache.get(cacheKey);
-    const { items } = await fetchImdbRailPage(mediaType, railKey, 1);
+    const { items } = await fetchImdbPopularPage(mediaType, 1);
     if (items.length > 0) imdbRailCache.set(cacheKey, items);
     return items;
   }
@@ -5701,65 +5732,55 @@
     const seq = ++genreRailsSeq;
     const mediaType = onSeries ? 'series' : 'movie';
     const ni = loadNotInterested();
-    const filterVisible = (arr) => (arr || []).filter(x =>
+
+    // Official IMDb lists: exact original IMDb rank order, NEVER touched by ML, always hide already-seen titles.
+    const filterOfficialImdb = (arr) => (arr || []).filter(x =>
       (onSeries ? isSeriesItem(x) : !isSeriesItem(x))
       && !ni[getTitleKey(x)]
-      && (!settings.hideWatched || !isItemWatched(x))
+      && !isItemSeen(x)
+    );
+    // Genre lists: respect Hide Watched (and Not Interested)
+    const filterGenreVisible = (arr) => (arr || []).filter(x =>
+      (onSeries ? isSeriesItem(x) : !isSeriesItem(x))
+      && !ni[getTitleKey(x)]
+      && (!settings.hideWatched || !isItemSeen(x))
     );
 
     els.homeRailsContainer.textContent = '';
 
-    // 1. IMDb-based single-line rails (merged Collections + dynamic IMDb rankings)
+    // 1. Official IMDb Lists only (zero made-up lists)
     const imdbSpecs = onSeries
       ? [
-          { kind: 'dynamic', key: 'imdbTop', titleKey: 'col_imdbTop' },
-          { kind: 'dynamic', key: 'recent', titleKey: 'col_recent' },
-          { kind: 'curated', key: 'miniseries', titleKey: 'col_miniseries' },
-          { kind: 'dynamic', key: 'classics', titleKey: 'col_classics' }
+          { kind: 'chart', chartKey: 'top250Tv', titleKey: 'imdbTop250Tv' },
+          { kind: 'popular', titleKey: 'imdbPopularTv' }
         ]
       : [
-          { kind: 'dynamic', key: 'imdbTop', titleKey: 'col_imdbTop' },
-          { kind: 'dynamic', key: 'recent', titleKey: 'col_recent' },
-          { kind: 'curated', key: 'oscar', titleKey: 'col_oscar' },
-          { kind: 'curated', key: 'world', titleKey: 'col_world' },
-          { kind: 'dynamic', key: 'classics', titleKey: 'col_classics' },
-          { kind: 'directors', key: '__directors', titleKey: 'directorsRail' },
-          { kind: 'curated', key: 'bottom', titleKey: 'col_bottom', sortAsc: true }
+          { kind: 'chart', chartKey: 'top250Movies', titleKey: 'imdbTop250Movies' },
+          { kind: 'popular', titleKey: 'imdbPopularMovies' },
+          { kind: 'chart', chartKey: 'bottom100Movies', titleKey: 'imdbBottom100Movies' }
         ];
 
-    const dynamicImdbSlots = [];
+    let popularSlotInfo = null;
     for (const spec of imdbSpecs) {
-      if (spec.kind === 'directors') {
-        const dirItems = filterVisible(getVisibleDirectorPicks());
-        if (dirItems.length >= 3) {
-          els.homeRailsContainer.appendChild(buildRailSection(t(spec.titleKey), dirItems, null));
-        }
-        continue;
-      }
-      if (spec.kind === 'curated') {
-        let raw = (imdb.CURATED_COLLECTIONS && imdb.CURATED_COLLECTIONS[spec.key]) || [];
-        if (spec.sortAsc) {
-          raw = raw.slice().sort((a, b) => (Number(a.rating) || 0) - (Number(b.rating) || 0));
-        }
-        const items = filterVisible(raw);
+      if (spec.kind === 'chart') {
+        const items = filterOfficialImdb(getOfficialImdbChartItems(spec.chartKey, mediaType));
         if (items.length) {
           els.homeRailsContainer.appendChild(buildRailSection(t(spec.titleKey), items, null));
         }
         continue;
       }
-      // Dynamic infinite IMDb rail
       const slot = document.createElement('div');
       slot.className = 'nf-genre-slot';
       els.homeRailsContainer.appendChild(slot);
-      const cacheKey = mediaType + ':imdb:' + spec.key;
+      const cacheKey = mediaType + ':imdb:popular';
       const cached = imdbRailCache.get(cacheKey);
       if (cached && cached.length) {
-        const items = filterVisible(cached);
+        const items = filterOfficialImdb(cached);
         if (items.length) {
-          slot.appendChild(buildRailSection(t(spec.titleKey), items, createImdbRailLoader(mediaType, spec.key, 2)));
+          slot.appendChild(buildRailSection(t(spec.titleKey), items, createImdbPopularLoader(mediaType, 2)));
         }
       } else {
-        dynamicImdbSlots.push({ spec, slot });
+        popularSlotInfo = { spec, slot };
       }
     }
 
@@ -5774,7 +5795,7 @@
 
       const cached = genreRailCache.get(mediaType + ':' + g);
       if (cached && cached.length) {
-        const items = filterVisible(cached);
+        const items = filterGenreVisible(cached);
         if (items.length) {
           const gTitle = i18n ? i18n.translateGenre(g, g) : g;
           const startPage = getActiveMlData() ? 1 : 2;
@@ -5784,15 +5805,15 @@
     }
     els.homeRailsContainer.hidden = false;
 
-    if (dynamicImdbSlots.length > 0) {
-      Promise.all(dynamicImdbSlots.map(async ({ spec, slot }) => {
-        const raw = await fetchImdbRailInitial(mediaType, spec.key);
+    if (popularSlotInfo) {
+      const { spec, slot } = popularSlotInfo;
+      fetchImdbPopularInitial(mediaType).then((raw) => {
         if (seq !== genreRailsSeq || !slot || !slot.isConnected) return;
-        const items = filterVisible(raw);
+        const items = filterOfficialImdb(raw);
         if (!items.length) return;
         slot.textContent = '';
-        slot.appendChild(buildRailSection(t(spec.titleKey), items, createImdbRailLoader(mediaType, spec.key, 2)));
-      }));
+        slot.appendChild(buildRailSection(t(spec.titleKey), items, createImdbPopularLoader(mediaType, 2)));
+      });
     }
 
     const missing = genreList.filter(g => !genreRailCache.has(mediaType + ':' + g));
@@ -5802,7 +5823,7 @@
         if (seq !== genreRailsSeq) return;
         const slot = genreSlots.get(g);
         if (!slot || !slot.isConnected) return;
-        const items = filterVisible(raw);
+        const items = filterGenreVisible(raw);
         if (!items.length) return;
         slot.textContent = '';
         const gTitle = i18n ? i18n.translateGenre(g, g) : g;

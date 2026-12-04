@@ -652,13 +652,15 @@ def main() -> None:
 
     taste = analyze_taste(rated)
 
-    # Export full scored recommendations to ml/cache/ml_recs.json (served over LAN; never baked into APK)
+    # Export full scored recommendations + watched IMDb IDs to ml/cache/ml_recs.json (served over LAN; never baked into APK)
+    watched_ids = sorted({str(r["imdb_id"]).lower() for r in rated if r.get("imdb_id")})
     app_payload = {
         "version": int(time.time()),
         "generatedOn": str(date.today()),
         "trainedOnCount": len(rated),
         "model": best_model_name,
         "cvMetrics": results[best_model_name],
+        "watchedIds": watched_ids,
         "movies": [
             {k: m[k] for k in ("id", "title", "year", "type", "imdbRating", "mlScore", "genres", "poster", "background")}
             for m in scored_movies[:600]
