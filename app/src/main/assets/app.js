@@ -5886,7 +5886,7 @@
       const id = item.imdbId;
       const cType = (item.type === 'series' || item.isSeries) ? 'series' : 'movie';
       const applyBadge = (val) => {
-        if (!val || !card.isConnected || card.querySelector('.nf-poster-rating')) return;
+        if (!val || card.querySelector('.nf-poster-rating')) return;
         item.ratingText = val;
         item.rating = parseFloat(val) || 0;
         const tag = document.createElement('span');
@@ -5894,20 +5894,32 @@
         tag.textContent = '★ ' + val;
         card.appendChild(tag);
       };
+      applyBadge.card = card;
       const pump = () => {
-        while (window.__mfRatingRunning < 6 && window.__mfRatingQueue.length > 0) {
+        while (window.__mfRatingRunning < 8 && window.__mfRatingQueue.length > 0) {
           const job = window.__mfRatingQueue.shift();
           const cbs = window.__mfRatingInFlight.get(job.id) || [];
+          const live = cbs.filter(fn => !fn.card || fn.card.isConnected);
           if (rCache[job.id]) {
-            cbs.forEach(fn => fn(rCache[job.id]));
+            live.forEach(fn => fn(rCache[job.id]));
+            window.__mfRatingInFlight.delete(job.id);
+            continue;
+          }
+          if (!live.length) {
             window.__mfRatingInFlight.delete(job.id);
             continue;
           }
           window.__mfRatingRunning++;
-          const url = 'https://v3-cinemeta.strem.io/meta/' + job.cType + '/' + encodeURIComponent(job.id) + '.json';
-          fetchJsonSafe(url).then((data) => {
-            const raw = data && data.meta && data.meta.imdbRating ? parseFloat(data.meta.imdbRating) : 0;
-            const val = raw > 0 ? raw.toFixed(1) : '';
+          const fetchRatingForType = (tName) =>
+            fetchJsonSafe('https://v3-cinemeta.strem.io/meta/' + tName + '/' + encodeURIComponent(job.id) + '.json')
+              .then((data) => {
+                const raw = data && data.meta && data.meta.imdbRating ? parseFloat(data.meta.imdbRating) : 0;
+                return raw > 0 ? raw.toFixed(1) : '';
+              });
+          fetchRatingForType(job.cType).then((val) => {
+            if (val) return val;
+            return fetchRatingForType(job.cType === 'series' ? 'movie' : 'series');
+          }).then((val) => {
             if (val) {
               rCache[job.id] = val;
               if (!window.__mfRatingFlushTimer) {
@@ -5932,12 +5944,40 @@
           });
         }
       };
-      if (window.__mfRatingInFlight.has(id)) {
-        window.__mfRatingInFlight.get(id).push(applyBadge);
+      const enqueueCardRating = () => {
+        if (card.querySelector('.nf-poster-rating')) return;
+        if (rCache[id]) {
+          applyBadge(rCache[id]);
+          return;
+        }
+        if (window.__mfRatingInFlight.has(id)) {
+          window.__mfRatingInFlight.get(id).push(applyBadge);
+        } else {
+          window.__mfRatingInFlight.set(id, [applyBadge]);
+          // Prioritize newly visible cards at the front so on-screen rows load immediately
+          window.__mfRatingQueue.unshift({ id, cType });
+          pump();
+        }
+      };
+      if (typeof IntersectionObserver !== 'undefined') {
+        if (!window.__mfRatingObserver) {
+          window.__mfRatingObserver = new IntersectionObserver((entries) => {
+            for (const entry of entries) {
+              if (!entry.isIntersecting) continue;
+              const el = entry.target;
+              window.__mfRatingObserver.unobserve(el);
+              if (typeof el.__enqueueRating === 'function') {
+                const fn = el.__enqueueRating;
+                el.__enqueueRating = null;
+                fn();
+              }
+            }
+          }, { rootMargin: '260px 180px' });
+        }
+        card.__enqueueRating = enqueueCardRating;
+        window.__mfRatingObserver.observe(card);
       } else {
-        window.__mfRatingInFlight.set(id, [applyBadge]);
-        window.__mfRatingQueue.push({ id, cType });
-        pump();
+        enqueueCardRating();
       }
     }
 
