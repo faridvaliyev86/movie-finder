@@ -1,0 +1,505 @@
+"""
+Enrich Farid's 641 rated titles from MOVIES.md (read-only) and build an unwatched
+candidate pool using IMDb Instant Suggest + Cinemeta metadata APIs.
+
+All caches stay inside ml/cache/ (git-ignored). MOVIES.md is NEVER modified.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import time
+import urllib.parse
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from pathlib import Path
+from typing import Any
+
+import requests
+
+MOVIES_MD_PATH = Path(r"D:\Google Drive\Life OS\Library\Movies\MOVIES.md")
+CACHE_DIR = Path(__file__).resolve().parent / "cache"
+RESOLVE_CACHE_PATH = CACHE_DIR / "imdb_resolve_cache.json"
+META_CACHE_PATH = CACHE_DIR / "cinemeta_meta_cache.json"
+RATED_OUT_PATH = CACHE_DIR / "rated_enriched.json"
+CANDIDATES_OUT_PATH = CACHE_DIR / "candidates_enriched.json"
+
+HEADERS = {
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+    "Accept": "application/json",
+}
+
+GENRES = [
+    "Action", "Adventure", "Animation", "Biography", "Comedy", "Crime",
+    "Documentary", "Drama", "Family", "Fantasy", "History", "Horror",
+    "Mystery", "Romance", "Sci-Fi", "Thriller", "War", "Western",
+]
+
+RUSSIAN_COUNTRY_RE = re.compile(
+    r"\b(russia|russian federation|soviet union|ussr)\b", re.IGNORECASE
+)
+CYRILLIC_RE = re.compile(r"[\u0400-\u04FF]")
+
+
+def norm_title(s: str) -> str:
+    s = (s or "").lower().strip()
+    s = re.sub(r"[^a-z0-9\u0400-\u04ff]+", " ", s)
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def parse_year(val: Any) -> int | None:
+    if val is None:
+        return None
+    m = re.search(r"\b(19\d{2}|20\d{2})\b", str(val))
+    return int(m.group(1)) if m else None
+
+
+def parse_runtime_min(val: Any) -> int | None:
+    if val is None:
+        return None
+    s = str(val).lower().strip()
+    total = 0
+    mh = re.search(r"(\d+)\s*h", s)
+    mm = re.search(r"(\d+)\s*m", s)
+    if mh:
+        total += int(mh.group(1)) * 60
+    if mm:
+        total += int(mm.group(1))
+    if total > 0:
+        return total
+    m_plain = re.search(r"(\d+)", s)
+    return int(m_plain.group(1)) if m_plain else None
+
+
+def parse_float(val: Any) -> float | None:
+    if val is None:
+        return None
+    try:
+        f = float(str(val).strip())
+        return f if f > 0 else None
+    except (ValueError, TypeError):
+        return None
+
+
+def parse_movies_md(path: Path) -> list[dict[str, Any]]:
+    text = path.read_text(encoding="utf-8")
+    rows: list[dict[str, Any]] = []
+    in_table = False
+    for line in text.splitlines():
+        line = line.strip()
+        if line.startswith("| Title |"):
+            in_table = True
+            continue
+        if in_table:
+            if line.startswith("|---"):
+                continue
+            if not line.startswith("|"):
+                if rows:
+                    break
+                continue
+            parts = [p.strip() for p in line.strip("|").split("|")]
+            if len(parts) < 6:
+                continue
+            title, ru_title, year_s, typ, genre, rating_s = parts[:6]
+            rated_on = parts[6] if len(parts) > 6 else ""
+            kp_id = parts[7] if len(parts) > 7 else ""
+            rating = parse_float(rating_s)
+            if rating is None:
+                continue
+            media_type = "series" if typ.lower() == "series" else "movie"
+            rows.append({
+                "title": title,
+                "ru_title": ru_title,
+                "year": parse_year(year_s),
+                "type": media_type,
+                "kp_genre": genre.lower().strip(),
+                "rating": rating,
+                "rated_on": rated_on,
+                "kp_id": kp_id,
+            })
+    return rows
+
+
+def load_json(path: Path, default: Any) -> Any:
+    if path.exists():
+        try:
+            return json.loads(path.read_text(encoding="utf-8"))
+        except Exception:
+            return default
+    return default
+
+
+def save_json(path: Path, data: Any) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp.replace(path)
+
+
+def fetch_json(session: requests.Session, url: str, timeout: float = 12.0) -> dict | None:
+    for attempt in range(3):
+        try:
+            r = session.get(url, headers=HEADERS, timeout=timeout)
+            if r.status_code == 200:
+                return r.json()
+            if r.status_code in (429, 500, 502, 503, 504):
+                time.sleep(0.5 * (attempt + 1))
+                continue
+            return None
+        except Exception:
+            time.sleep(0.3 * (attempt + 1))
+    return None
+
+
+def resolve_imdb_id(session: requests.Session, row: dict[str, Any]) -> dict[str, Any] | None:
+    title = row["title"]
+    ru_title = row.get("ru_title", "")
+    year = row.get("year")
+    want_series = row["type"] == "series"
+
+    queries = []
+    if title:
+        if year:
+            queries.append(f"{title} {year}")
+        queries.append(title)
+    if ru_title and ru_title != title:
+        if year:
+            queries.append(f"{ru_title} {year}")
+        queries.append(ru_title)
+
+    want_nt = norm_title(title)
+    want_ru = norm_title(ru_title)
+
+    best: tuple[float, dict[str, Any]] | None = None
+
+    for q in queries:
+        encoded = urllib.parse.quote(q)
+        url = f"https://v3.sg.media-imdb.com/suggestion/x/{encoded}.json"
+        data = fetch_json(session, url, timeout=10.0)
+        if not data or not isinstance(data.get("d"), list):
+            continue
+        for item in data["d"]:
+            iid = str(item.get("id", ""))
+            if not iid.startswith("tt"):
+                continue
+            qid = str(item.get("qid", "")).lower()
+            is_series = qid in ("tvseries", "tvminiseries")
+            is_movie = qid in ("movie", "tvmovie", "video", "short", "tvspecial")
+            if not (is_series or is_movie):
+                continue
+
+            cand_title = str(item.get("l", ""))
+            cand_nt = norm_title(cand_title)
+            cand_year = parse_year(item.get("y"))
+
+            score = 0.0
+            if cand_nt == want_nt or (want_ru and cand_nt == want_ru):
+                score += 10.0
+            elif want_nt and (want_nt in cand_nt or cand_nt in want_nt):
+                score += 6.0
+            else:
+                want_words = set(want_nt.split())
+                cand_words = set(cand_nt.split())
+                if want_words and cand_words:
+                    overlap = len(want_words & cand_words) / max(len(want_words), len(cand_words))
+                    score += overlap * 5.0
+
+            if year and cand_year:
+                diff = abs(year - cand_year)
+                if diff == 0:
+                    score += 8.0
+                elif diff == 1:
+                    score += 6.0
+                elif diff == 2:
+                    score += 3.0
+                else:
+                    score -= min(10.0, diff * 1.5)
+
+            if want_series and is_series:
+                score += 4.0
+            elif (not want_series) and is_movie:
+                score += 4.0
+            else:
+                score -= 3.0
+
+            if best is None or score > best[0]:
+                best = (score, {
+                    "imdb_id": iid,
+                    "imdb_title": cand_title,
+                    "imdb_year": cand_year,
+                    "imdb_qid": qid,
+                    "imdb_type": "series" if is_series else "movie",
+                    "score": round(score, 2),
+                })
+
+        if best and best[0] >= 18.0:
+            break
+
+    if best and best[0] >= 7.0:
+        return best[1]
+    return None
+
+
+def fetch_cinemeta_meta(
+    session: requests.Session, media_type: str, imdb_id: str
+) -> dict[str, Any] | None:
+    alt_type = "movie" if media_type == "series" else "series"
+    for t in (media_type, alt_type):
+        url = f"https://v3-cinemeta.strem.io/meta/{t}/{imdb_id}.json"
+        data = fetch_json(session, url, timeout=12.0)
+        meta = data.get("meta") if isinstance(data, dict) else None
+        if isinstance(meta, dict) and meta.get("name"):
+            genres = meta.get("genres") or meta.get("genre") or []
+            if isinstance(genres, str):
+                genres = [g.strip() for g in genres.split(",") if g.strip()]
+            director = meta.get("director") or []
+            if isinstance(director, str):
+                director = [d.strip() for d in director.split(",") if d.strip()]
+            writer = meta.get("writer") or []
+            if isinstance(writer, str):
+                writer = [w.strip() for w in writer.split(",") if w.strip()]
+            cast = meta.get("cast") or []
+            if isinstance(cast, str):
+                cast = [c.strip() for c in cast.split(",") if c.strip()]
+
+            pop = meta.get("popularities") or {}
+            pop_score = 0.0
+            if isinstance(pop, dict):
+                for k in ("moviedb", "stremio", "trakt"):
+                    if pop.get(k):
+                        try:
+                            pop_score = max(pop_score, float(pop[k]))
+                        except Exception:
+                            pass
+
+            return {
+                "imdb_id": imdb_id,
+                "type": meta.get("type") or t,
+                "name": meta.get("name", ""),
+                "year": parse_year(meta.get("year") or meta.get("releaseInfo")),
+                "imdb_rating": parse_float(meta.get("imdbRating")),
+                "runtime_min": parse_runtime_min(meta.get("runtime")),
+                "genres": [str(g).strip() for g in genres if g],
+                "director": [str(d).strip() for d in director if d][:5],
+                "writer": [str(w).strip() for w in writer if w][:5],
+                "cast": [str(c).strip() for c in cast if c][:8],
+                "country": str(meta.get("country") or "").strip(),
+                "awards": str(meta.get("awards") or "").strip(),
+                "description": str(meta.get("description") or "").strip(),
+                "poster": str(meta.get("poster") or "").strip(),
+                "background": str(meta.get("background") or "").strip(),
+                "popularity": round(pop_score, 3),
+                "videos_count": len(meta.get("videos") or []),
+            }
+    return None
+
+
+def is_russian_film(meta: dict[str, Any]) -> bool:
+    country = str(meta.get("country") or "")
+    name = str(meta.get("name") or "")
+    if RUSSIAN_COUNTRY_RE.search(country):
+        return True
+    if CYRILLIC_RE.search(name):
+        return True
+    return False
+
+
+def main() -> None:
+    CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    rated_rows = parse_movies_md(MOVIES_MD_PATH)
+    print(f"Parsed {len(rated_rows)} rated entries from MOVIES.md")
+
+    resolve_cache: dict[str, Any] = load_json(RESOLVE_CACHE_PATH, {})
+    meta_cache: dict[str, Any] = load_json(META_CACHE_PATH, {})
+
+    session = requests.Session()
+
+    # 1. Resolve IMDb IDs for all rated rows
+    to_resolve = []
+    for r in rated_rows:
+        key = f"{r['type']}|{r['title']}|{r['year']}"
+        if key not in resolve_cache:
+            to_resolve.append((key, r))
+
+    if to_resolve:
+        print(f"Resolving IMDb IDs for {len(to_resolve)} rated titles...")
+        with ThreadPoolExecutor(max_workers=12) as ex:
+            futs = {ex.submit(resolve_imdb_id, session, r): key for key, r in to_resolve}
+            done = 0
+            for fut in as_completed(futs):
+                key = futs[fut]
+                resolve_cache[key] = fut.result()
+                done += 1
+                if done % 100 == 0 or done == len(to_resolve):
+                    print(f"  resolved {done}/{len(to_resolve)}")
+                    save_json(RESOLVE_CACHE_PATH, resolve_cache)
+    else:
+        print("All rated IMDb IDs loaded from cache.")
+
+    # 2. Fetch Cinemeta metadata for resolved rated titles
+    rated_meta_jobs = []
+    for r in rated_rows:
+        key = f"{r['type']}|{r['title']}|{r['year']}"
+        res = resolve_cache.get(key)
+        if res and res.get("imdb_id"):
+            mkey = f"{res['imdb_type']}:{res['imdb_id']}"
+            if mkey not in meta_cache:
+                rated_meta_jobs.append((mkey, res["imdb_type"], res["imdb_id"]))
+
+    if rated_meta_jobs:
+        print(f"Fetching Cinemeta metadata for {len(rated_meta_jobs)} rated titles...")
+        with ThreadPoolExecutor(max_workers=16) as ex:
+            futs = {
+                ex.submit(fetch_cinemeta_meta, session, t, iid): mkey
+                for mkey, t, iid in rated_meta_jobs
+            }
+            done = 0
+            for fut in as_completed(futs):
+                mkey = futs[fut]
+                meta_cache[mkey] = fut.result()
+                done += 1
+                if done % 100 == 0 or done == len(rated_meta_jobs):
+                    print(f"  fetched {done}/{len(rated_meta_jobs)}")
+                    save_json(META_CACHE_PATH, meta_cache)
+
+    rated_enriched: list[dict[str, Any]] = []
+    watched_ids: set[str] = set()
+    watched_title_years: set[tuple[str, int | None]] = set()
+    watched_titles_only: set[str] = set()
+
+    for r in rated_rows:
+        watched_title_years.add((norm_title(r["title"]), r["year"]))
+        watched_titles_only.add(norm_title(r["title"]))
+        if r.get("ru_title"):
+            watched_titles_only.add(norm_title(r["ru_title"]))
+
+        key = f"{r['type']}|{r['title']}|{r['year']}"
+        res = resolve_cache.get(key)
+        meta = None
+        if res and res.get("imdb_id"):
+            watched_ids.add(res["imdb_id"])
+            mkey = f"{res['imdb_type']}:{res['imdb_id']}"
+            meta = meta_cache.get(mkey)
+            if meta and meta.get("name"):
+                watched_title_years.add((norm_title(meta["name"]), meta.get("year")))
+
+        if meta:
+            entry = {**meta}
+            entry["user_rating"] = r["rating"]
+            entry["rated_on"] = r["rated_on"]
+            entry["kp_genre"] = r["kp_genre"]
+            entry["source_title"] = r["title"]
+            entry["source_year"] = r["year"]
+            entry["source_type"] = r["type"]
+            rated_enriched.append(entry)
+
+    save_json(RATED_OUT_PATH, rated_enriched)
+    print(
+        f"Enriched {len(rated_enriched)}/{len(rated_rows)} rated titles "
+        f"({len(rated_enriched)/max(1, len(rated_rows))*100:.1f}%)"
+    )
+
+    # 3. Build unwatched candidate pool from Cinemeta catalogs
+    catalog_urls: list[tuple[str, str]] = []
+    for mtype in ("movie", "series"):
+        for cat in ("top", "imdbRating"):
+            catalog_urls.append((mtype, f"https://v3-cinemeta.strem.io/catalog/{mtype}/{cat}.json"))
+            for skip in (100, 200, 300):
+                catalog_urls.append(
+                    (mtype, f"https://v3-cinemeta.strem.io/catalog/{mtype}/{cat}/skip={skip}.json")
+                )
+            for g in GENRES:
+                catalog_urls.append(
+                    (mtype, f"https://v3-cinemeta.strem.io/catalog/{mtype}/{cat}/genre={urllib.parse.quote(g)}.json")
+                )
+
+    print(f"Fetching {len(catalog_urls)} Cinemeta catalog feeds for candidate pool...")
+    raw_candidates: dict[str, dict[str, Any]] = {}
+    with ThreadPoolExecutor(max_workers=16) as ex:
+        futs = {ex.submit(fetch_json, session, url, 12.0): (mtype, url) for mtype, url in catalog_urls}
+        for fut in as_completed(futs):
+            mtype, _ = futs[fut]
+            data = fut.result()
+            if not isinstance(data, dict):
+                continue
+            for item in data.get("metas") or []:
+                iid = str(item.get("imdb_id") or item.get("id") or "")
+                if not iid.startswith("tt"):
+                    continue
+                if iid in watched_ids:
+                    continue
+                name = str(item.get("name") or "").strip()
+                yr = parse_year(item.get("year") or item.get("releaseInfo"))
+                nt = norm_title(name)
+                if not name or CYRILLIC_RE.search(name):
+                    continue
+                # Skip if already watched by title+year (±1)
+                if any((nt, y) in watched_title_years for y in (yr, (yr - 1) if yr else None, (yr + 1) if yr else None)):
+                    continue
+                rating = parse_float(item.get("imdbRating"))
+                if rating is None or rating < 6.5:
+                    continue
+                if iid not in raw_candidates:
+                    raw_candidates[iid] = {
+                        "imdb_id": iid,
+                        "type": item.get("type") or mtype,
+                        "name": name,
+                        "year": yr,
+                        "imdb_rating": rating,
+                    }
+
+    print(f"Collected {len(raw_candidates)} unique unwatched candidates (IMDb >= 6.5)")
+
+    # 4. Fetch full Cinemeta /meta/ for candidates (to get directors, writers, cast, country, awards, plot)
+    cand_jobs = []
+    for iid, c in raw_candidates.items():
+        mkey = f"{c['type']}:{iid}"
+        if mkey not in meta_cache:
+            cand_jobs.append((mkey, c["type"], iid))
+
+    if cand_jobs:
+        print(f"Fetching full Cinemeta metadata for {len(cand_jobs)} candidates...")
+        with ThreadPoolExecutor(max_workers=20) as ex:
+            futs = {
+                ex.submit(fetch_cinemeta_meta, session, t, iid): mkey
+                for mkey, t, iid in cand_jobs
+            }
+            done = 0
+            for fut in as_completed(futs):
+                mkey = futs[fut]
+                meta_cache[mkey] = fut.result()
+                done += 1
+                if done % 250 == 0 or done == len(cand_jobs):
+                    print(f"  fetched {done}/{len(cand_jobs)}")
+                    save_json(META_CACHE_PATH, meta_cache)
+
+    candidates_enriched: list[dict[str, Any]] = []
+    skipped_russian = 0
+    for iid, c in raw_candidates.items():
+        mkey = f"{c['type']}:{iid}"
+        meta = meta_cache.get(mkey)
+        if not meta:
+            continue
+        if not meta.get("imdb_rating") or meta["imdb_rating"] < 6.5:
+            continue
+        if is_russian_film(meta):
+            skipped_russian += 1
+            continue
+        # Double-check against watched titles after full metadata name/year is loaded
+        nt = norm_title(meta.get("name", ""))
+        yr = meta.get("year")
+        if any((nt, y) in watched_title_years for y in (yr, (yr - 1) if yr else None, (yr + 1) if yr else None)):
+            continue
+        candidates_enriched.append(meta)
+
+    save_json(CANDIDATES_OUT_PATH, candidates_enriched)
+    movies_cnt = sum(1 for x in candidates_enriched if x["type"] == "movie")
+    series_cnt = sum(1 for x in candidates_enriched if x["type"] == "series")
+    print(
+        f"Saved {len(candidates_enriched)} enriched candidates "
+        f"({movies_cnt} movies, {series_cnt} series; excluded {skipped_russian} Russian/Soviet titles)."
+    )
+
+
+if __name__ == "__main__":
+    main()

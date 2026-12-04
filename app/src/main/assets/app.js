@@ -5038,6 +5038,46 @@
     renderHomeRails();
   }
 
+  function getMlRecommendations(excludeKeys, excludeTitles) {
+    const ml = window.ML_RECS;
+    if (!ml || (!Array.isArray(ml.movies) && !Array.isArray(ml.series))) return [];
+    const combined = [...(ml.movies || []), ...(ml.series || [])];
+    const out = [];
+    const seen = new Set();
+    for (const r of combined) {
+      if (!r || !r.id || !r.title) continue;
+      const idLow = String(r.id).toLowerCase();
+      if (seen.has(idLow)) continue;
+      const norm = imdb.normalizeCinemetaItem({
+        id: r.id,
+        imdb_id: r.id,
+        name: r.title,
+        year: r.year,
+        type: r.type,
+        imdbRating: r.imdbRating,
+        genres: r.genres,
+        poster: r.poster,
+      }, r.type);
+      const tKey = getTitleKey(norm).toLowerCase();
+      if (excludeKeys.has(idLow) || excludeKeys.has(tKey)) continue;
+      const normTitle = String(norm.title || '').toLowerCase().replace(/[^a-z0-9\u0400-\u04ff]+/g, ' ').trim();
+      const typePrefix = norm.type === 'series' ? 'series:' : 'movie:';
+      if (
+        excludeTitles.has(typePrefix + normTitle)
+        || excludeTitles.has(typePrefix + normTitle + ':' + (norm.year || ''))
+        || excludeTitles.has(normTitle)
+      ) {
+        continue;
+      }
+      norm._mlScore = Number(r.mlScore) || 0;
+      norm._mlReason = r.reason || '';
+      norm._fromMl = true;
+      seen.add(idLow);
+      out.push(norm);
+    }
+    return out;
+  }
+
   async function loadPersonalizedRecommendations() {
     const seq = ++forYouSeq;
     const ratingsMap = loadRatingsMap();
@@ -5046,13 +5086,7 @@
     const watchHistory = loadWatchHistory();
     const profile = imdb.buildTasteProfile(ratingsMap, watchedMap, watchlist, watchHistory, displayedItems);
     lastForYouProfile = profile;
-    if (!profile.hasSignal) {
-      forYouItems = [];
-      renderForYouRail();
-      return [];
-    }
 
-    const candidates = [];
     const excludeKeys = new Set();
     for (const k of Object.keys(watchedMap || {})) excludeKeys.add(k.toLowerCase());
     for (const k of Object.keys(ratingsMap || {})) excludeKeys.add(k.toLowerCase());
@@ -5061,6 +5095,22 @@
     const excludeTitles = idx.typedNameYear
       ? new Set([...idx.typedNameYear, ...idx.typedNameOnly])
       : new Set([...idx.byNameYear, ...idx.byNameOnly]);
+
+    // 0. ML-trained recommendations (offline-ready, instant first paint, strictly excludes watched/rated/not-interested)
+    const mlItems = getMlRecommendations(excludeKeys, excludeTitles);
+    if (mlItems.length >= 20) {
+      forYouItems = mlItems;
+      renderForYouRail();
+      return forYouItems;
+    }
+
+    if (!profile.hasSignal && mlItems.length === 0) {
+      forYouItems = [];
+      renderForYouRail();
+      return [];
+    }
+
+    const candidates = [...mlItems];
 
     // 1. Fetch YTS direct-neighbor suggestions for top 3 loved movie seeds (rated >= 8)
     // Fresh Picks: rotate through all 8-10 star favourites, not always the same top 3.
@@ -5150,21 +5200,33 @@
       return;
     }
 
-    if (els.forYouSubtitle && lastForYouProfile) {
-      const activeSeedTitles = [];
-      for (const it of visible.slice(0, 8)) {
-        if (it._fromSeed && it._fromSeed.title && !activeSeedTitles.includes(it._fromSeed.title)) {
-          activeSeedTitles.push(it._fromSeed.title);
-          if (activeSeedTitles.length >= 2) break;
+    if (els.forYouSubtitle) {
+      const hasMl = visible.some(it => it._fromMl);
+      if (hasMl && window.ML_RECS && window.ML_RECS.trainedOnCount) {
+        const cnt = window.ML_RECS.trainedOnCount;
+        const isRu = (settings.appLang === 'ru');
+        els.forYouSubtitle.textContent = isRu
+          ? ('ML-модель · ' + cnt + ' оценок')
+          : ('ML model · ' + cnt + ' ratings');
+        els.forYouSubtitle.hidden = false;
+      } else if (lastForYouProfile) {
+        const activeSeedTitles = [];
+        for (const it of visible.slice(0, 8)) {
+          if (it._fromSeed && it._fromSeed.title && !activeSeedTitles.includes(it._fromSeed.title)) {
+            activeSeedTitles.push(it._fromSeed.title);
+            if (activeSeedTitles.length >= 2) break;
+          }
         }
-      }
-      const genreNames = (lastForYouProfile.topGenres || []).slice(0, 3).map(g => i18n ? i18n.translateGenre(g, g) : g);
-      if (activeSeedTitles.length > 0) {
-        els.forYouSubtitle.textContent = t('forYouSubtitleSeeds', { titles: activeSeedTitles.join(' & ') });
-        els.forYouSubtitle.hidden = false;
-      } else if (genreNames.length > 0) {
-        els.forYouSubtitle.textContent = t('forYouSubtitleGenres', { genres: genreNames.join(', ') });
-        els.forYouSubtitle.hidden = false;
+        const genreNames = (lastForYouProfile.topGenres || []).slice(0, 3).map(g => i18n ? i18n.translateGenre(g, g) : g);
+        if (activeSeedTitles.length > 0) {
+          els.forYouSubtitle.textContent = t('forYouSubtitleSeeds', { titles: activeSeedTitles.join(' & ') });
+          els.forYouSubtitle.hidden = false;
+        } else if (genreNames.length > 0) {
+          els.forYouSubtitle.textContent = t('forYouSubtitleGenres', { genres: genreNames.join(', ') });
+          els.forYouSubtitle.hidden = false;
+        } else {
+          els.forYouSubtitle.hidden = true;
+        }
       } else {
         els.forYouSubtitle.hidden = true;
       }

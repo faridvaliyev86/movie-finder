@@ -1,0 +1,659 @@
+"""
+Train, benchmark (5-fold Stratified CV), interpret, and rank unwatched Movies & TV Shows
+for Farid using his enriched ratings from MOVIES.md (read-only).
+
+Models compared on identical out-of-fold splits (strictly zero leakage):
+  1. Mean Baseline
+  2. IMDb Rating Linear Baseline
+  3. Structured + Genres/Countries + OOF Person TE (RidgeCV)
+  4. TF-IDF + Structured (RidgeCV)
+  5. LightGBM (regularized for ~600 samples)
+  6. Pretrained Sentence-Transformer Embeddings (all-MiniLM-L6-v2) + Structured (RidgeCV)
+  7. Blended Ensemble (Embeddings+Ridge + TF-IDF+Ridge + LightGBM)
+
+Exports compact ranked recommendations to app/src/main/assets/ml_recs.json.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import warnings
+from collections import defaultdict
+from datetime import date
+from pathlib import Path
+from typing import Any
+
+import lightgbm as lgb
+import numpy as np
+import pandas as pd
+from scipy.optimize import minimize
+from scipy.sparse import csr_matrix, hstack
+from scipy.stats import spearmanr
+from sklearn.decomposition import TruncatedSVD
+from sklearn.feature_extraction.text import TfidfVectorizer
+from sklearn.impute import SimpleImputer
+from sklearn.linear_model import Ridge, RidgeCV
+from sklearn.metrics import mean_absolute_error, root_mean_squared_error
+from sklearn.model_selection import StratifiedKFold
+from sklearn.preprocessing import MultiLabelBinarizer, StandardScaler
+
+warnings.filterwarnings("ignore")
+
+ROOT = Path(__file__).resolve().parent.parent
+CACHE_DIR = Path(__file__).resolve().parent / "cache"
+MODELS_DIR = Path(__file__).resolve().parent / "models"
+HF_CACHE_DIR = MODELS_DIR / "hf"
+RATED_PATH = CACHE_DIR / "rated_enriched.json"
+CANDIDATES_PATH = CACHE_DIR / "candidates_enriched.json"
+EVAL_REPORT_PATH = CACHE_DIR / "eval_report.json"
+APP_RECS_PATH = ROOT / "app" / "src" / "main" / "assets" / "ml_recs.js"
+
+os.environ.setdefault("HF_HOME", str(HF_CACHE_DIR))
+os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
+
+
+def parse_awards(text: str) -> tuple[int, int, int]:
+    s = (text or "").lower()
+    wins = sum(int(m) for m in re.findall(r"(\d+)\s+win", s))
+    noms = sum(int(m) for m in re.findall(r"(\d+)\s+nomination", s))
+    has_oscar = 1 if ("oscar" in s or "academy award" in s) else 0
+    return wins, noms, has_oscar
+
+
+def split_countries(text: str) -> list[str]:
+    if not text:
+        return []
+    out = []
+    for part in str(text).split(","):
+        c = part.strip()
+        if c:
+            out.append(c)
+    return out
+
+
+def build_rich_text(item: dict[str, Any]) -> str:
+    genres = ", ".join(item.get("genres") or [])
+    director = ", ".join(item.get("director") or [])
+    writer = ", ".join(item.get("writer") or [])
+    cast = ", ".join((item.get("cast") or [])[:6])
+    country = item.get("country") or ""
+    awards = item.get("awards") or ""
+    desc = item.get("description") or ""
+    typ = "TV Series" if item.get("type") == "series" else "Movie"
+    yr = item.get("year") or ""
+    return (
+        f"{item.get('name', '')} ({yr}). {typ}. "
+        f"Genres: {genres}. Director: {director}. Writer: {writer}. "
+        f"Cast: {cast}. Country: {country}. Awards: {awards}. "
+        f"Synopsis: {desc}"
+    )
+
+
+def extract_numeric_df(items: list[dict[str, Any]]) -> pd.DataFrame:
+    rows = []
+    for it in items:
+        wins, noms, has_oscar = parse_awards(it.get("awards") or "")
+        yr = it.get("year")
+        rows.append({
+            "imdb_rating": it.get("imdb_rating"),
+            "year": yr,
+            "age_from_2026": (2026 - yr) if yr else np.nan,
+            "runtime_min": it.get("runtime_min"),
+            "log_popularity": np.log1p(max(0.0, float(it.get("popularity") or 0.0))),
+            "is_series": 1.0 if it.get("type") == "series" else 0.0,
+            "awards_wins": np.log1p(wins),
+            "awards_noms": np.log1p(noms),
+            "has_oscar": float(has_oscar),
+            "num_genres": float(len(it.get("genres") or [])),
+            "desc_len": np.log1p(len(it.get("description") or "")),
+            "num_countries": float(len(split_countries(it.get("country") or ""))),
+        })
+    return pd.DataFrame(rows)
+
+
+def compute_person_te_features(
+    train_items: list[dict[str, Any]],
+    train_y: np.ndarray,
+    eval_items: list[dict[str, Any]],
+    prior_weight: float = 5.0,
+) -> np.ndarray:
+    """Smoothed target encoding for directors, writers, and cast (fit on train only)."""
+    global_mean = float(np.mean(train_y))
+
+    def build_stats(field: str) -> dict[str, tuple[float, int, int]]:
+        sums: dict[str, float] = defaultdict(float)
+        cnts: dict[str, int] = defaultdict(int)
+        highs: dict[str, int] = defaultdict(int)
+        for it, y in zip(train_items, train_y):
+            for p in it.get(field) or []:
+                p = str(p).strip().lower()
+                if not p:
+                    continue
+                sums[p] += float(y)
+                cnts[p] += 1
+                if y >= 8.0:
+                    highs[p] += 1
+        return {k: (sums[k], cnts[k], highs[k]) for k in cnts}
+
+    dir_stats = build_stats("director")
+    wri_stats = build_stats("writer")
+    cast_stats = build_stats("cast")
+
+    feats = []
+    for it in eval_items:
+        row_feats = []
+        for field, stats in (("director", dir_stats), ("writer", wri_stats), ("cast", cast_stats)):
+            vals = []
+            high_cnt = 0
+            for p in it.get(field) or []:
+                p = str(p).strip().lower()
+                if p in stats:
+                    s, c, h = stats[p]
+                    smoothed = (s + prior_weight * global_mean) / (c + prior_weight)
+                    vals.append(smoothed)
+                    high_cnt += h
+            row_feats.append(float(np.mean(vals)) if vals else global_mean)
+            row_feats.append(float(high_cnt))
+        feats.append(row_feats)
+    return np.asarray(feats, dtype=np.float32)
+
+
+def ndcg_at_k(y_true: np.ndarray, y_pred: np.ndarray, k: int = 25) -> float:
+    order = np.argsort(-y_pred)[:k]
+    gains = np.maximum(0.0, y_true[order] - 5.0)
+    discounts = 1.0 / np.log2(np.arange(2, len(gains) + 2))
+    dcg = float(np.sum(gains * discounts))
+
+    ideal_order = np.argsort(-y_true)[:k]
+    ideal_gains = np.maximum(0.0, y_true[ideal_order] - 5.0)
+    idcg = float(np.sum(ideal_gains * discounts))
+    return dcg / idcg if idcg > 0 else 0.0
+
+
+def evaluate_predictions(y_true: np.ndarray, y_pred: np.ndarray) -> dict[str, float]:
+    rmse = float(root_mean_squared_error(y_true, y_pred))
+    mae = float(mean_absolute_error(y_true, y_pred))
+    sp = float(spearmanr(y_true, y_pred).statistic)
+    if np.isnan(sp):
+        sp = 0.0
+    top25 = np.argsort(-y_pred)[:25]
+    p25_8plus = float(np.mean(y_true[top25] >= 8.0))
+    top25_mean = float(np.mean(y_true[top25]))
+    ndcg25 = ndcg_at_k(y_true, y_pred, k=25)
+    return {
+        "rmse": round(rmse, 4),
+        "mae": round(mae, 4),
+        "spearman": round(sp, 4),
+        "precision_at_25_8plus": round(p25_8plus, 4),
+        "top25_actual_mean": round(top25_mean, 3),
+        "ndcg_at_25": round(ndcg25, 4),
+    }
+
+
+def compute_embeddings(texts: list[str]) -> np.ndarray:
+    from sentence_transformers import SentenceTransformer
+
+    HF_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    model_name = "sentence-transformers/all-MiniLM-L6-v2"
+    print(f"Loading sentence-transformer {model_name} (cache: {HF_CACHE_DIR})...")
+    model = SentenceTransformer(model_name, cache_folder=str(HF_CACHE_DIR))
+    emb = model.encode(
+        texts,
+        batch_size=64,
+        show_progress_bar=False,
+        normalize_embeddings=True,
+        convert_to_numpy=True,
+    )
+    return emb.astype(np.float32)
+
+
+def analyze_taste(rated: list[dict[str, Any]]) -> dict[str, Any]:
+    ratings = np.array([r["user_rating"] for r in rated], dtype=float)
+    imdb = np.array([r["imdb_rating"] for r in rated if r.get("imdb_rating")], dtype=float)
+    diffs = [r["user_rating"] - r["imdb_rating"] for r in rated if r.get("imdb_rating")]
+
+    # Genre breakdown (min 8 films)
+    g_map: dict[str, list[float]] = defaultdict(list)
+    g_diff: dict[str, list[float]] = defaultdict(list)
+    for r in rated:
+        for g in r.get("genres") or []:
+            g_map[g].append(r["user_rating"])
+            if r.get("imdb_rating"):
+                g_diff[g].append(r["user_rating"] - r["imdb_rating"])
+    genre_stats = [
+        {
+            "genre": g,
+            "count": len(vals),
+            "avg_rating": round(float(np.mean(vals)), 2),
+            "vs_imdb": round(float(np.mean(g_diff[g])), 2) if g_diff[g] else 0.0,
+        }
+        for g, vals in g_map.items()
+        if len(vals) >= 8
+    ]
+    genre_stats.sort(key=lambda x: x["avg_rating"], reverse=True)
+
+    # Country breakdown (min 6 films)
+    c_map: dict[str, list[float]] = defaultdict(list)
+    for r in rated:
+        for c in split_countries(r.get("country") or ""):
+            c_map[c].append(r["user_rating"])
+    country_stats = [
+        {"country": c, "count": len(vals), "avg_rating": round(float(np.mean(vals)), 2)}
+        for c, vals in c_map.items()
+        if len(vals) >= 6
+    ]
+    country_stats.sort(key=lambda x: x["avg_rating"], reverse=True)
+
+    # Director breakdown (min 3 films)
+    d_map: dict[str, list[float]] = defaultdict(list)
+    for r in rated:
+        for d in r.get("director") or []:
+            d_map[d].append(r["user_rating"])
+    director_stats = [
+        {"director": d, "count": len(vals), "avg_rating": round(float(np.mean(vals)), 2)}
+        for d, vals in d_map.items()
+        if len(vals) >= 3
+    ]
+    director_stats.sort(key=lambda x: (x["avg_rating"], x["count"]), reverse=True)
+
+    # Decade breakdown
+    dec_map: dict[str, list[float]] = defaultdict(list)
+    for r in rated:
+        yr = r.get("year")
+        if not yr:
+            continue
+        label = "<1980" if yr < 1980 else f"{(yr // 10) * 10}s"
+        dec_map[label].append(r["user_rating"])
+    decade_order = ["<1980", "1980s", "1990s", "2000s", "2010s", "2020s"]
+    decade_stats = [
+        {"decade": d, "count": len(dec_map[d]), "avg_rating": round(float(np.mean(dec_map[d])), 2)}
+        for d in decade_order
+        if dec_map[d]
+    ]
+
+    return {
+        "total_rated": len(rated),
+        "movies_count": sum(1 for r in rated if r.get("type") != "series"),
+        "series_count": sum(1 for r in rated if r.get("type") == "series"),
+        "mean_rating": round(float(np.mean(ratings)), 2),
+        "std_rating": round(float(np.std(ratings)), 2),
+        "pct_8_plus": round(float(np.mean(ratings >= 8.0) * 100), 1),
+        "mean_imdb": round(float(np.mean(imdb)), 2) if len(imdb) else None,
+        "mean_diff_vs_imdb": round(float(np.mean(diffs)), 2) if diffs else None,
+        "top_genres": genre_stats[:7],
+        "bottom_genres": genre_stats[-5:],
+        "top_countries": country_stats[:6],
+        "bottom_countries": country_stats[-4:],
+        "top_directors": director_stats[:8],
+        "decades": decade_stats,
+    }
+
+
+def main() -> None:
+    rated: list[dict[str, Any]] = json.loads(RATED_PATH.read_text(encoding="utf-8"))
+    candidates: list[dict[str, Any]] = json.loads(CANDIDATES_PATH.read_text(encoding="utf-8"))
+    print(f"Loaded {len(rated)} enriched rated items and {len(candidates)} unwatched candidates.")
+
+    y = np.array([float(r["user_rating"]) for r in rated], dtype=np.float32)
+    # Stratified bins: <=5, 6, 7, 8, >=9
+    y_bins = np.clip(np.round(y).astype(int), 5, 9)
+
+    rated_num_df = extract_numeric_df(rated)
+    cand_num_df = extract_numeric_df(candidates)
+
+    rated_texts = [build_rich_text(r) for r in rated]
+    cand_texts = [build_rich_text(c) for c in candidates]
+
+    # Pretrained embeddings are fixed (zero label leakage — pretrained on external corpus)
+    all_emb = compute_embeddings(rated_texts + cand_texts)
+    X_emb_rated = all_emb[: len(rated)]
+    X_emb_cand = all_emb[len(rated) :]
+    print(f"Computed embeddings: rated={X_emb_rated.shape}, candidates={X_emb_cand.shape}")
+
+    skf = StratifiedKFold(n_splits=5, shuffle=True, random_state=42)
+
+    oof = {
+        "mean_baseline": np.zeros(len(rated), dtype=np.float32),
+        "imdb_linear": np.zeros(len(rated), dtype=np.float32),
+        "structured_ridge": np.zeros(len(rated), dtype=np.float32),
+        "tfidf_structured_ridge": np.zeros(len(rated), dtype=np.float32),
+        "lightgbm": np.zeros(len(rated), dtype=np.float32),
+        "embeddings_structured_ridge": np.zeros(len(rated), dtype=np.float32),
+    }
+
+    alphas = np.logspace(-1, 4, 30)
+
+    for fold, (tr_idx, va_idx) in enumerate(skf.split(rated, y_bins), start=1):
+        tr_items = [rated[i] for i in tr_idx]
+        va_items = [rated[i] for i in va_idx]
+        y_tr, y_va = y[tr_idx], y[va_idx]
+
+        # 1. Mean baseline
+        oof["mean_baseline"][va_idx] = float(np.mean(y_tr))
+
+        # 2. IMDb rating linear baseline
+        imp_imdb = SimpleImputer(strategy="median")
+        imdb_tr = imp_imdb.fit_transform(rated_num_df.iloc[tr_idx][["imdb_rating"]])
+        imdb_va = imp_imdb.transform(rated_num_df.iloc[va_idx][["imdb_rating"]])
+        m_imdb = Ridge(alpha=1.0).fit(imdb_tr, y_tr)
+        oof["imdb_linear"][va_idx] = m_imdb.predict(imdb_va)
+
+        # Structured features (fit strictly inside fold)
+        imp = SimpleImputer(strategy="median")
+        scaler = StandardScaler()
+        num_tr = scaler.fit_transform(imp.fit_transform(rated_num_df.iloc[tr_idx]))
+        num_va = scaler.transform(imp.transform(rated_num_df.iloc[va_idx]))
+
+        # Multi-hot genres & countries (keep tags with >= 3 train occurrences)
+        g_counts: dict[str, int] = defaultdict(int)
+        c_counts: dict[str, int] = defaultdict(int)
+        for it in tr_items:
+            for g in it.get("genres") or []:
+                g_counts[g] += 1
+            for c in split_countries(it.get("country") or ""):
+                c_counts[c] += 1
+        keep_g = sorted(g for g, cnt in g_counts.items() if cnt >= 3)
+        keep_c = sorted(c for c, cnt in c_counts.items() if cnt >= 3)
+
+        mlb_g = MultiLabelBinarizer(classes=keep_g)
+        mlb_c = MultiLabelBinarizer(classes=keep_c)
+        g_tr = mlb_g.fit_transform([[g for g in (it.get("genres") or []) if g in g_counts and g_counts[g] >= 3] for it in tr_items])
+        g_va = mlb_g.transform([[g for g in (it.get("genres") or []) if g in g_counts and g_counts[g] >= 3] for it in va_items])
+        c_tr = mlb_c.fit_transform([[c for c in split_countries(it.get("country") or "") if c in c_counts and c_counts[c] >= 3] for it in tr_items])
+        c_va = mlb_c.transform([[c for c in split_countries(it.get("country") or "") if c in c_counts and c_counts[c] >= 3] for it in va_items])
+
+        # Nested OOF person TE for training rows (to avoid overfitting train_y)
+        inner_skf = StratifiedKFold(n_splits=4, shuffle=True, random_state=fold)
+        tr_bins = y_bins[tr_idx]
+        te_tr = np.zeros((len(tr_items), 6), dtype=np.float32)
+        for itr, iva in inner_skf.split(tr_items, tr_bins):
+            te_tr[iva] = compute_person_te_features(
+                [tr_items[i] for i in itr], y_tr[itr], [tr_items[i] for i in iva]
+            )
+        te_va = compute_person_te_features(tr_items, y_tr, va_items)
+        te_scaler = StandardScaler()
+        te_tr_s = te_scaler.fit_transform(te_tr)
+        te_va_s = te_scaler.transform(te_va)
+
+        X_struct_tr = np.hstack([num_tr, g_tr, c_tr, te_tr_s])
+        X_struct_va = np.hstack([num_va, g_va, c_va, te_va_s])
+
+        # 3. Structured + RidgeCV
+        m_struct = RidgeCV(alphas=alphas).fit(X_struct_tr, y_tr)
+        oof["structured_ridge"][va_idx] = m_struct.predict(X_struct_va)
+
+        # 4. TF-IDF + Structured + RidgeCV
+        tfidf = TfidfVectorizer(
+            max_features=3000, ngram_range=(1, 2), min_df=2, stop_words="english", sublinear_tf=True
+        )
+        t_tr = tfidf.fit_transform([rated_texts[i] for i in tr_idx])
+        t_va = tfidf.transform([rated_texts[i] for i in va_idx])
+        X_tf_tr = hstack([csr_matrix(X_struct_tr * 0.5), t_tr * 1.5])
+        X_tf_va = hstack([csr_matrix(X_struct_va * 0.5), t_va * 1.5])
+        m_tf = RidgeCV(alphas=alphas).fit(X_tf_tr, y_tr)
+        oof["tfidf_structured_ridge"][va_idx] = m_tf.predict(X_tf_va)
+
+        # 5. LightGBM (structured + 16-dim SVD of embeddings)
+        svd = TruncatedSVD(n_components=16, random_state=42)
+        emb_svd_tr = svd.fit_transform(X_emb_rated[tr_idx])
+        emb_svd_va = svd.transform(X_emb_rated[va_idx])
+        X_lgb_tr = np.hstack([X_struct_tr, emb_svd_tr])
+        X_lgb_va = np.hstack([X_struct_va, emb_svd_va])
+        m_lgb = lgb.LGBMRegressor(
+            n_estimators=180,
+            learning_rate=0.03,
+            num_leaves=7,
+            max_depth=3,
+            min_child_samples=15,
+            subsample=0.8,
+            subsample_freq=1,
+            colsample_bytree=0.7,
+            reg_alpha=1.0,
+            reg_lambda=5.0,
+            random_state=42 + fold,
+            verbose=-1,
+        )
+        m_lgb.fit(X_lgb_tr, y_tr)
+        oof["lightgbm"][va_idx] = m_lgb.predict(X_lgb_va)
+
+        # 6. Pretrained Embeddings + Structured + RidgeCV
+        # Scale embeddings slightly so ridge balances dense 384-d semantic vectors with structured signals
+        X_er_tr = np.hstack([X_struct_tr * 0.35, X_emb_rated[tr_idx] * 2.0])
+        X_er_va = np.hstack([X_struct_va * 0.35, X_emb_rated[va_idx] * 2.0])
+        m_er = RidgeCV(alphas=alphas).fit(X_er_tr, y_tr)
+        oof["embeddings_structured_ridge"][va_idx] = m_er.predict(X_er_va)
+
+    # 7. Out-of-fold nested Ensemble of top 3 diverse families
+    ens_keys = ["embeddings_structured_ridge", "tfidf_structured_ridge", "lightgbm"]
+    oof_ens = np.zeros(len(rated), dtype=np.float32)
+    learned_weights = []
+    for _, (tr_idx, va_idx) in enumerate(skf.split(rated, y_bins)):
+        P_tr = np.column_stack([oof[k][tr_idx] for k in ens_keys])
+        P_va = np.column_stack([oof[k][va_idx] for k in ens_keys])
+
+        def loss(w: np.ndarray) -> float:
+            w = w / np.sum(w)
+            pred = P_tr @ w
+            return float(np.mean((y[tr_idx] - pred) ** 2))
+
+        res = minimize(
+            loss,
+            x0=np.array([0.5, 0.25, 0.25]),
+            bounds=[(0.0, 1.0)] * len(ens_keys),
+        )
+        w = res.x / np.sum(res.x)
+        learned_weights.append(w)
+        oof_ens[va_idx] = P_va @ w
+
+    mean_w = np.mean(learned_weights, axis=0)
+    mean_w = mean_w / np.sum(mean_w)
+    oof["blended_ensemble"] = oof_ens
+
+    # Print CV benchmark table
+    results: dict[str, dict[str, float]] = {}
+    print("\n=== 5-Fold Stratified Cross-Validation Benchmark (N =", len(rated), ") ===")
+    print(f"{'Model':32s} | {'RMSE':>6s} | {'MAE':>6s} | {'Spearman':>8s} | {'P@25(8+)':>8s} | {'NDCG@25':>7s}")
+    print("-" * 82)
+    for name, preds in oof.items():
+        m = evaluate_predictions(y, preds)
+        results[name] = m
+        print(
+            f"{name:32s} | {m['rmse']:6.4f} | {m['mae']:6.4f} | "
+            f"{m['spearman']:8.4f} | {m['precision_at_25_8plus']*100:7.1f}% | {m['ndcg_at_25']:7.4f}"
+        )
+    print(
+        f"Ensemble weights: Embeddings+Ridge={mean_w[0]:.2f}, "
+        f"TF-IDF+Ridge={mean_w[1]:.2f}, LightGBM={mean_w[2]:.2f}"
+    )
+
+    # Pick winner by Spearman (primary ranking metric) + RMSE tiebreak
+    best_model_name = max(
+        results.keys(), key=lambda k: (results[k]["spearman"], -results[k]["rmse"])
+    )
+    print(f"\nWinning model: {best_model_name} (Spearman={results[best_model_name]['spearman']:.4f}, RMSE={results[best_model_name]['rmse']:.4f})")
+
+    # Fit full models on 100% of rated data and score all candidates
+    imp = SimpleImputer(strategy="median")
+    scaler = StandardScaler()
+    num_all = scaler.fit_transform(imp.fit_transform(rated_num_df))
+    num_cand = scaler.transform(imp.transform(cand_num_df))
+
+    g_counts = defaultdict(int)
+    c_counts = defaultdict(int)
+    for it in rated:
+        for g in it.get("genres") or []:
+            g_counts[g] += 1
+        for c in split_countries(it.get("country") or ""):
+            c_counts[c] += 1
+    keep_g = sorted(g for g, cnt in g_counts.items() if cnt >= 3)
+    keep_c = sorted(c for c, cnt in c_counts.items() if cnt >= 3)
+
+    mlb_g = MultiLabelBinarizer(classes=keep_g)
+    mlb_c = MultiLabelBinarizer(classes=keep_c)
+    g_all = mlb_g.fit_transform([[g for g in (it.get("genres") or []) if g_counts[g] >= 3] for it in rated])
+    g_cand = mlb_g.transform([[g for g in (it.get("genres") or []) if g_counts[g] >= 3] for it in candidates])
+    c_all = mlb_c.fit_transform([[c for c in split_countries(it.get("country") or "") if c_counts[c] >= 3] for it in rated])
+    c_cand = mlb_c.transform([[c for c in split_countries(it.get("country") or "") if c_counts[c] >= 3] for it in candidates])
+
+    # Out-of-fold TE on full rated set, full-train TE on candidates
+    te_all = np.zeros((len(rated), 6), dtype=np.float32)
+    for tr_i, va_i in skf.split(rated, y_bins):
+        te_all[va_i] = compute_person_te_features(
+            [rated[i] for i in tr_i], y[tr_i], [rated[i] for i in va_i]
+        )
+    te_cand = compute_person_te_features(rated, y, candidates)
+    te_scaler = StandardScaler()
+    te_all_s = te_scaler.fit_transform(te_all)
+    te_cand_s = te_scaler.transform(te_cand)
+
+    X_struct_all = np.hstack([num_all, g_all, c_all, te_all_s])
+    X_struct_cand = np.hstack([num_cand, g_cand, c_cand, te_cand_s])
+
+    # Full Embeddings+Ridge
+    m_er_full = RidgeCV(alphas=alphas).fit(
+        np.hstack([X_struct_all * 0.35, X_emb_rated * 2.0]), y
+    )
+    pred_er = m_er_full.predict(np.hstack([X_struct_cand * 0.35, X_emb_cand * 2.0]))
+
+    # Full TF-IDF+Ridge
+    tfidf_full = TfidfVectorizer(
+        max_features=3000, ngram_range=(1, 2), min_df=2, stop_words="english", sublinear_tf=True
+    )
+    t_all = tfidf_full.fit_transform(rated_texts)
+    t_cand = tfidf_full.transform(cand_texts)
+    m_tf_full = RidgeCV(alphas=alphas).fit(
+        hstack([csr_matrix(X_struct_all * 0.5), t_all * 1.5]), y
+    )
+    pred_tf = m_tf_full.predict(hstack([csr_matrix(X_struct_cand * 0.5), t_cand * 1.5]))
+
+    # Full LightGBM
+    svd_full = TruncatedSVD(n_components=16, random_state=42)
+    emb_svd_all = svd_full.fit_transform(X_emb_rated)
+    emb_svd_cand = svd_full.transform(X_emb_cand)
+    m_lgb_full = lgb.LGBMRegressor(
+        n_estimators=180,
+        learning_rate=0.03,
+        num_leaves=7,
+        max_depth=3,
+        min_child_samples=15,
+        subsample=0.8,
+        subsample_freq=1,
+        colsample_bytree=0.7,
+        reg_alpha=1.0,
+        reg_lambda=5.0,
+        random_state=42,
+        verbose=-1,
+    ).fit(np.hstack([X_struct_all, emb_svd_all]), y)
+    pred_lgb = m_lgb_full.predict(np.hstack([X_struct_cand, emb_svd_cand]))
+
+    # Full Structured Ridge
+    m_struct_full = RidgeCV(alphas=alphas).fit(X_struct_all, y)
+    pred_struct = m_struct_full.predict(X_struct_cand)
+
+    pred_ens = mean_w[0] * pred_er + mean_w[1] * pred_tf + mean_w[2] * pred_lgb
+
+    cand_preds_map = {
+        "embeddings_structured_ridge": pred_er,
+        "tfidf_structured_ridge": pred_tf,
+        "lightgbm": pred_lgb,
+        "structured_ridge": pred_struct,
+        "blended_ensemble": pred_ens,
+    }
+    final_scores = np.clip(cand_preds_map.get(best_model_name, pred_ens), 1.0, 10.0)
+
+    # Nearest-neighbor explanation against Farid's 9-10★ favorites in embedding space
+    fav_indices = [i for i, r in enumerate(rated) if r["user_rating"] >= 9.0]
+    fav_emb = X_emb_rated[fav_indices]
+    fav_names = [rated[i]["name"] for i in fav_indices]
+    fav_types = [rated[i].get("type", "movie") for i in fav_indices]
+
+    # Precompute cosine similarity (embeddings are L2-normalized)
+    sim_matrix = X_emb_cand @ fav_emb.T
+
+    scored_movies = []
+    scored_series = []
+    for idx, (cand, score) in enumerate(zip(candidates, final_scores)):
+        # Prefer same media type for nearest-neighbor explanation if similarity is close
+        sims = sim_matrix[idx].copy()
+        ctype = cand.get("type", "movie")
+        for j, ft in enumerate(fav_types):
+            if ft == ctype:
+                sims[j] += 0.04
+        top_nn = np.argsort(-sims)[:2]
+        similar_to = [fav_names[j] for j in top_nn if sims[j] > 0.25]
+        reason = f"Similar to {', '.join(similar_to)}" if similar_to else "Matches your taste profile"
+
+        rec = {
+            "id": cand["imdb_id"],
+            "title": cand["name"],
+            "year": cand.get("year"),
+            "type": ctype,
+            "imdbRating": round(float(cand["imdb_rating"]), 1) if cand.get("imdb_rating") else None,
+            "mlScore": round(float(score), 2),
+            "genres": (cand.get("genres") or [])[:4],
+            "poster": cand.get("poster") or "",
+            "reason": reason,
+        }
+        if ctype == "series":
+            scored_series.append(rec)
+        else:
+            scored_movies.append(rec)
+
+    scored_movies.sort(key=lambda x: x["mlScore"], reverse=True)
+    scored_series.sort(key=lambda x: x["mlScore"], reverse=True)
+
+    print("\n=== Top 15 Unwatched Movie Predictions ===")
+    for i, m in enumerate(scored_movies[:15], 1):
+        print(
+            f"{i:2d}. {m['title']} ({m['year']}) | Pred: {m['mlScore']:.2f} | "
+            f"IMDb: {m['imdbRating']} | {', '.join(m['genres'][:2])} | {m['reason']}"
+        )
+
+    print("\n=== Top 15 Unwatched TV Show Predictions ===")
+    for i, s in enumerate(scored_series[:15], 1):
+        print(
+            f"{i:2d}. {s['title']} ({s['year']}) | Pred: {s['mlScore']:.2f} | "
+            f"IMDb: {s['imdbRating']} | {', '.join(s['genres'][:2])} | {s['reason']}"
+        )
+
+    taste = analyze_taste(rated)
+
+    # Export compact recommendations for Movie Finder app
+    app_payload = {
+        "generatedOn": str(date.today()),
+        "trainedOnCount": len(rated),
+        "model": best_model_name,
+        "cvMetrics": results[best_model_name],
+        "movies": scored_movies[:120],
+        "series": scored_series[:80],
+    }
+    APP_RECS_PATH.write_text(
+        "// Auto-generated by ml/train_and_rank.py — do not edit by hand.\nwindow.ML_RECS = "
+        + json.dumps(app_payload, ensure_ascii=False, separators=(",", ":"))
+        + ";\n",
+        encoding="utf-8",
+    )
+    print(f"\nExported {len(app_payload['movies'])} movies & {len(app_payload['series'])} series to {APP_RECS_PATH}")
+
+    # Save detailed evaluation report for inspection
+    report = {
+        "generatedOn": str(date.today()),
+        "benchmark": results,
+        "winningModel": best_model_name,
+        "ensembleWeights": {
+            "embeddings_structured_ridge": round(float(mean_w[0]), 3),
+            "tfidf_structured_ridge": round(float(mean_w[1]), 3),
+            "lightgbm": round(float(mean_w[2]), 3),
+        },
+        "tasteProfile": taste,
+        "top20Movies": scored_movies[:20],
+        "top15Series": scored_series[:15],
+    }
+    EVAL_REPORT_PATH.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+    print(f"Saved detailed eval report to {EVAL_REPORT_PATH}")
+
+
+if __name__ == "__main__":
+    main()

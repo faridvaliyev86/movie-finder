@@ -12,3 +12,7 @@ tools/
 .gradle-home/
 .android-home/
 .npm-cache/
+ml/.venv/
+ml/cache/
+ml/models/
+ml/__pycache__/
