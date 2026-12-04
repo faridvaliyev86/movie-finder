@@ -12,7 +12,6 @@
   <script defer src="storage.js"></script>
   <script defer src="mdsync.js"></script>
   <script defer src="tv.js"></script>
-  <script defer src="ml_recs.js"></script>
   <script defer src="app.js"></script>
 </head>
 <body>
@@ -667,6 +666,20 @@
           <span id="tvSyncAddress" class="tv-sync-addr">--</span>
         </div>
         <p class="hint" data-i18n="tvSyncHintTv">Open Movie Finder on your phone -> Settings -> Sync library to Google TV.</p>
+      </div>
+
+      <h3 data-i18n="settingsMlSyncSection">Personal ML recommendations</h3>
+      <label class="nf-switch-row">
+        <input id="mlSyncEnabledCheck" type="checkbox">
+        <span data-i18n="settingsMlSyncEnable">Sync personalized ML picks from my PC on Wi-Fi</span>
+      </label>
+      <div id="mlSyncControls" class="md-sync-box" hidden>
+        <p id="mlSyncStatusText" class="hint md-sync-status"></p>
+        <div class="inline-row">
+          <button id="mlSyncNowBtn" type="button" class="nf-btn nf-btn--sm nf-btn--dark" style="flex:1" data-i18n="mlSyncNow">Sync now</button>
+          <button id="mlSyncHostBtn" type="button" class="nf-btn nf-btn--sm nf-btn--outline" style="flex:1" data-i18n="mlSyncSetHost">Set PC IP</button>
+        </div>
+        <p class="hint" data-i18n="settingsMlSyncHint">Optional. Connects to your PC on home Wi-Fi when available and caches recommendations on this device.</p>
       </div>
 
       <div class="phone-only-setting">

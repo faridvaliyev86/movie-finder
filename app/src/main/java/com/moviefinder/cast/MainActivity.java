@@ -78,6 +78,8 @@ import java.util.regex.Pattern;
 public final class MainActivity extends AppCompatActivity {
     private static final int REQUEST_NOTIFICATIONS = 4202;
     public static final String EXTRA_OPEN_REMOTE = "openRemote";
+    public static final String EXTRA_ENABLE_ML_SYNC = "enableMlSync";
+    public static final String EXTRA_ML_HOST = "mlHost";
     private static final String DEFAULT_UA =
         "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
 
@@ -197,6 +199,8 @@ public final class MainActivity extends AppCompatActivity {
     private String pendingBackupPayload = "";
     private String pendingDeepLinkImdbId = "";
     private boolean pendingOpenRemote = false;
+    private boolean pendingEnableMlSync = false;
+    private String pendingMlHost = "";
     private boolean uiReady = false;
     private boolean activityStopped = false;
     private Boolean lastCastBtnConnected = null;
@@ -585,6 +589,22 @@ public final class MainActivity extends AppCompatActivity {
 
     private void handleIncomingIntent(Intent intent) {
         if (intent == null) return;
+        if (intent.getBooleanExtra(EXTRA_ENABLE_ML_SYNC, false)) {
+            String hostExtra = intent.getStringExtra(EXTRA_ML_HOST);
+            if (hostExtra != null && !hostExtra.trim().isEmpty()) {
+                MlLanClient.saveHost(this, hostExtra.trim(), "");
+            }
+            if (uiReady && uiWebView != null) {
+                final String h = hostExtra != null ? hostExtra.trim() : "";
+                runOnUiThread(() -> uiWebView.evaluateJavascript(
+                    "window.__enableMlSyncFromIntent && window.__enableMlSyncFromIntent(" + JSONObject.quote(h) + ")",
+                    null
+                ));
+            } else {
+                pendingEnableMlSync = true;
+                pendingMlHost = hostExtra != null ? hostExtra.trim() : "";
+            }
+        }
         if (intent.getBooleanExtra(EXTRA_OPEN_REMOTE, false)) {
             if (uiReady && uiWebView != null) {
                 runOnUiThread(() -> uiWebView.evaluateJavascript("window.__openRemoteTab && window.__openRemoteTab()", null));
@@ -848,6 +868,15 @@ public final class MainActivity extends AppCompatActivity {
                     view.postDelayed(() -> view.evaluateJavascript(
                         "window.__openRemoteTab && window.__openRemoteTab()", null
                     ), 250L);
+                }
+                if (pendingEnableMlSync) {
+                    pendingEnableMlSync = false;
+                    final String h = pendingMlHost;
+                    pendingMlHost = "";
+                    view.postDelayed(() -> view.evaluateJavascript(
+                        "window.__enableMlSyncFromIntent && window.__enableMlSyncFromIntent(" + JSONObject.quote(h) + ")",
+                        null
+                    ), 350L);
                 }
                 if (!pendingDeepLinkImdbId.isEmpty()) {
                     String id = pendingDeepLinkImdbId;
@@ -2138,6 +2167,36 @@ public final class MainActivity extends AppCompatActivity {
                 query,
                 (ok, msg) -> replyToJs(requestId, ok, msg)
             ));
+        }
+
+        @JavascriptInterface
+        public void syncMlRecommendations(String requestId, String manualHost, String currentEtag) {
+            workers.execute(() -> {
+                String res = MlLanClient.syncNow(MainActivity.this, manualHost, currentEtag);
+                replyToJs(requestId, true, res);
+            });
+        }
+
+        @JavascriptInterface
+        public String getMlSyncInfo() {
+            try {
+                JSONObject o = new JSONObject();
+                o.put("host", MlLanClient.getSavedHost(MainActivity.this));
+                o.put("pcName", MlLanClient.getSavedPcName(MainActivity.this));
+                return o.toString();
+            } catch (Exception e) {
+                return "{}";
+            }
+        }
+
+        @JavascriptInterface
+        public void saveMlSyncHost(String host) {
+            MlLanClient.saveHost(MainActivity.this, host == null ? "" : host.trim(), "");
+        }
+
+        @JavascriptInterface
+        public void clearMlSyncHost() {
+            MlLanClient.clearSavedHost(MainActivity.this);
         }
 
         @JavascriptInterface

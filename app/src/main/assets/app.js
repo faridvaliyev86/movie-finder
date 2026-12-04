@@ -328,6 +328,11 @@
     mdSyncPickBtn: document.getElementById('mdSyncPickBtn'),
     mdSyncImportBtn: document.getElementById('mdSyncImportBtn'),
     mdSyncUnlinkBtn: document.getElementById('mdSyncUnlinkBtn'),
+    mlSyncEnabledCheck: document.getElementById('mlSyncEnabledCheck'),
+    mlSyncControls: document.getElementById('mlSyncControls'),
+    mlSyncStatusText: document.getElementById('mlSyncStatusText'),
+    mlSyncNowBtn: document.getElementById('mlSyncNowBtn'),
+    mlSyncHostBtn: document.getElementById('mlSyncHostBtn'),
     customSiteInput: document.getElementById('customSiteInput'),
     openCustomSiteBtn: document.getElementById('openCustomSiteBtn'),
     inputDialog: document.getElementById('inputDialog'),
@@ -355,6 +360,7 @@
         ratePrompt: saved.ratePrompt !== false,
         hideWatched: Boolean(saved.hideWatched),
         mdSyncEnabled: Boolean(saved.mdSyncEnabled),
+        mlSyncEnabled: Boolean(saved.mlSyncEnabled),
         prefAudio: saved.prefAudio || 'default',
         prefQuality: saved.prefQuality || 'best',
         prefSub: saved.prefSub || 'off',
@@ -372,6 +378,7 @@
         ratePrompt: true,
         hideWatched: false,
         mdSyncEnabled: false,
+        mlSyncEnabled: false,
         prefAudio: 'default',
         prefQuality: 'best',
         prefSub: 'off',
@@ -482,6 +489,7 @@
       ratePrompt: next.ratePrompt !== false,
       hideWatched: Boolean(next.hideWatched),
       mdSyncEnabled: Boolean(next.mdSyncEnabled),
+      mlSyncEnabled: Boolean(next.mlSyncEnabled),
       prefAudio: next.prefAudio || 'default',
       prefQuality: next.prefQuality || 'best',
       prefSub: next.prefSub || 'off',
@@ -707,6 +715,134 @@
     importFromLinkedMarkdown(true);
   };
 
+  // ---- OPTIONAL PERSONAL ML SYNC (PC ON HOME WI-FI, DISABLED BY DEFAULT) ----
+  const ML_CACHE_KEY = 'mf_ml_recs_v1';
+  let cachedMlStore = null;
+  let mlSyncInFlight = false;
+  let mlLastSyncOnline = false;
+
+  function loadMlStore() {
+    if (cachedMlStore !== null) return cachedMlStore;
+    try {
+      const raw = localStorage.getItem(ML_CACHE_KEY);
+      cachedMlStore = raw ? (JSON.parse(raw) || {}) : {};
+    } catch (_) {
+      cachedMlStore = {};
+    }
+    return cachedMlStore;
+  }
+
+  function saveMlStore(store) {
+    cachedMlStore = store || {};
+    try {
+      localStorage.setItem(ML_CACHE_KEY, JSON.stringify(cachedMlStore));
+    } catch (_) {}
+  }
+
+  function getActiveMlData() {
+    if (!settings.mlSyncEnabled) return null;
+    const store = loadMlStore();
+    const d = store && store.data;
+    if (!d || (!Array.isArray(d.movies) && !Array.isArray(d.series))) return null;
+    return d;
+  }
+
+  function refreshMlSyncUi() {
+    const enabled = Boolean(settings.mlSyncEnabled);
+    if (els.mlSyncEnabledCheck) els.mlSyncEnabledCheck.checked = enabled;
+    if (els.mlSyncControls) els.mlSyncControls.hidden = !enabled;
+    if (!els.mlSyncStatusText) return;
+    const store = loadMlStore();
+    const count = store && store.data && Number(store.data.trainedOnCount) ? Number(store.data.trainedOnCount) : 0;
+    const pcName = (store && store.pcName) || 'PC';
+    if (count > 0 && mlLastSyncOnline) {
+      els.mlSyncStatusText.textContent = t('mlSyncSynced', { pc: pcName, n: count });
+    } else if (count > 0) {
+      els.mlSyncStatusText.textContent = t('mlSyncCachedOffline', { n: count });
+    } else {
+      els.mlSyncStatusText.textContent = t('mlSyncWaiting');
+    }
+  }
+
+  function refreshAllMlDrivenSections() {
+    genreRailCache.clear();
+    sessionHeroPicks.clear();
+    loadPersonalizedRecommendations();
+    renderHomeRails();
+    if (displayedItems.length > 0 && (isDefaultHomeView() || isDefaultSeriesView())) {
+      renderFeaturedHero(displayedItems);
+    }
+  }
+
+  async function syncMlRecommendationsFromPc(interactive, manualHostOverride) {
+    if (!settings.mlSyncEnabled) return false;
+    if (!native || !native.syncMlRecommendations) {
+      if (interactive) showToast(t('toastAndroidOnly'));
+      return false;
+    }
+    if (mlSyncInFlight) return false;
+    mlSyncInFlight = true;
+    try {
+      const store = loadMlStore();
+      const etag = (store && store.etag) || '';
+      const manualHost = typeof manualHostOverride === 'string' ? manualHostOverride.trim() : '';
+      const rawRes = await callNativeAsync(id => native.syncMlRecommendations(id, manualHost, etag));
+      const res = JSON.parse(rawRes || '{}');
+      if (!res || !res.ok) {
+        mlLastSyncOnline = false;
+        refreshMlSyncUi();
+        if (interactive) showToast(t('toastMlOffline'));
+        return false;
+      }
+      mlLastSyncOnline = true;
+      if (res.status === 'updated' && res.data) {
+        saveMlStore({
+          etag: res.etag || '',
+          host: res.host || '',
+          pcName: res.pcName || 'PC',
+          syncedAt: Date.now(),
+          data: res.data
+        });
+        refreshMlSyncUi();
+        refreshAllMlDrivenSections();
+        if (interactive) {
+          showToast(t('toastMlSynced', { n: res.data.trainedOnCount || 0 }));
+        }
+        return true;
+      }
+      // status === 'unchanged'
+      if (res.pcName || res.host) {
+        saveMlStore(Object.assign({}, store, {
+          etag: res.etag || store.etag || '',
+          host: res.host || store.host || '',
+          pcName: res.pcName || store.pcName || 'PC',
+          syncedAt: Date.now()
+        }));
+      }
+      refreshMlSyncUi();
+      if (interactive) showToast(t('toastMlUpToDate'));
+      return true;
+    } catch (_) {
+      mlLastSyncOnline = false;
+      refreshMlSyncUi();
+      if (interactive) showToast(t('toastMlOffline'));
+      return false;
+    } finally {
+      mlSyncInFlight = false;
+    }
+  }
+
+  window.__enableMlSyncFromIntent = (host) => {
+    if (!settings.mlSyncEnabled) {
+      saveSettings(Object.assign({}, settings, { mlSyncEnabled: true }));
+    }
+    if (host && native && native.saveMlSyncHost) {
+      native.saveMlSyncHost(host);
+    }
+    refreshMlSyncUi();
+    syncMlRecommendationsFromPc(false, host || '');
+  };
+
   function extractYearFromText(text) {
     const ym = String(text || '').match(/\b(19\d\d|20\d\d)\b/);
     return ym ? Number(ym[1]) : 0;
@@ -769,6 +905,11 @@
     }
     localStorage.setItem(RATINGS_KEY, JSON.stringify(map));
     invalidateLibraryCaches();
+    if (getActiveMlData()) {
+      genreRailCache.clear();
+      sessionHeroPicks.clear();
+      renderHomeRails();
+    }
     loadPersonalizedRecommendations();
     if (!skipMdSync && (mergedForMd.enTitle || mergedForMd.title) && settings.mdSyncEnabled) {
       if (!mergedForMd.year && m.imdbId) {
@@ -926,6 +1067,22 @@
     const ni = loadNotInterested();
     const wantSeries = queryState.scope === 'series';
     const wantMovies = queryState.scope === 'movies';
+    const matchesScope = (x) => wantSeries ? isSeriesItem(x) : (wantMovies ? !isSeriesItem(x) : true);
+
+    // When Personal ML sync is active, roll from top 45 unwatched ML picks for this tab first.
+    if (getActiveMlData()) {
+      const mlPool = getMlItemsForCurrentLibrary(wantSeries ? 'series' : (wantMovies ? 'movie' : ''))
+        .filter(x => matchesScope(x) && !isItemWatched(x) && !ni[getTitleKey(x)])
+        .slice(0, 45);
+      if (mlPool.length > 0) {
+        const picked = mlPool[Math.floor(Math.random() * mlPool.length)];
+        const rText = picked.ratingText ? (' (★ ' + picked.ratingText + ')') : '';
+        showToast(t('toastPicked', { title: picked.title + rText }));
+        openMovieDetails(picked);
+        return;
+      }
+    }
+
     const seen = new Set();
     const rawPool = [];
     const pushAll = (arr) => {
@@ -949,7 +1106,6 @@
       if (colKey === 'bottom') continue;
       pushAll(imdb.CURATED_COLLECTIONS[colKey]);
     }
-    const matchesScope = (x) => wantSeries ? isSeriesItem(x) : (wantMovies ? !isSeriesItem(x) : true);
     let pool = rawPool.filter(x =>
       matchesScope(x)
       && (Number(x.rating) || 0) >= 7.0
@@ -4808,16 +4964,24 @@
       pick = items[0];
     } else {
       const scopeKey = [queryState.scope, queryState.collectionKey, queryState.genre, queryState.year].join('|');
+      // When Personal ML sync is active on default Home/TV Shows, feature from top 12 unwatched ML picks.
+      const onDefaultTab = isDefaultHomeView() || isDefaultSeriesView();
+      const mlHeroSource = (onDefaultTab && getActiveMlData())
+        ? getMlItemsForCurrentLibrary(isDefaultSeriesView() ? 'series' : 'movie')
+            .filter(x => x && x.imdbId && (x.posterUrl || x.backdropUrl))
+            .slice(0, 12)
+        : [];
+      const candidateItems = mlHeroSource.length > 0 ? mlHeroSource : items;
       const rememberedId = sessionHeroPicks.get(scopeKey);
       if (rememberedId) {
-        pick = items.find(x => x && (x.imdbId === rememberedId || getTitleKey(x) === rememberedId)) || null;
+        pick = candidateItems.find(x => x && (x.imdbId === rememberedId || getTitleKey(x) === rememberedId)) || null;
       }
       if (!pick) {
-        const withArt = items.filter(x => x && x.imdbId && (x.posterUrl || x.backdropUrl));
+        const withArt = candidateItems.filter(x => x && x.imdbId && (x.posterUrl || x.backdropUrl));
         const topPool = withArt.slice(0, 18);
         const unwatchedPool = topPool.filter(x => !isItemWatched(x));
-        const pool = unwatchedPool.length > 0 ? unwatchedPool : (topPool.length > 0 ? topPool : items);
-        pick = pool[Math.floor(Math.random() * pool.length)] || items[0];
+        const pool = unwatchedPool.length > 0 ? unwatchedPool : (topPool.length > 0 ? topPool : candidateItems);
+        pick = pool[Math.floor(Math.random() * pool.length)] || candidateItems[0];
         if (pick) sessionHeroPicks.set(scopeKey, pick.imdbId || getTitleKey(pick));
       }
     }
@@ -5038,10 +5202,12 @@
     renderHomeRails();
   }
 
-  function getMlRecommendations(excludeKeys, excludeTitles) {
-    const ml = window.ML_RECS;
-    if (!ml || (!Array.isArray(ml.movies) && !Array.isArray(ml.series))) return [];
-    const combined = [...(ml.movies || []), ...(ml.series || [])];
+  function getMlRecommendations(excludeKeys, excludeTitles, onlyType) {
+    const ml = getActiveMlData();
+    if (!ml) return [];
+    const combined = onlyType === 'movie'
+      ? (ml.movies || [])
+      : (onlyType === 'series' ? (ml.series || []) : [...(ml.movies || []), ...(ml.series || [])]);
     const out = [];
     const seen = new Set();
     for (const r of combined) {
@@ -5057,6 +5223,7 @@
         imdbRating: r.imdbRating,
         genres: r.genres,
         poster: r.poster,
+        background: r.background || ''
       }, r.type);
       const tKey = getTitleKey(norm).toLowerCase();
       if (excludeKeys.has(idLow) || excludeKeys.has(tKey)) continue;
@@ -5070,12 +5237,26 @@
         continue;
       }
       norm._mlScore = Number(r.mlScore) || 0;
-      norm._mlReason = r.reason || '';
       norm._fromMl = true;
       seen.add(idLow);
       out.push(norm);
     }
     return out;
+  }
+
+  function getMlItemsForCurrentLibrary(onlyType) {
+    if (!getActiveMlData()) return [];
+    const ratingsMap = loadRatingsMap();
+    const watchedMap = loadWatchedMap();
+    const excludeKeys = new Set();
+    for (const k of Object.keys(watchedMap || {})) excludeKeys.add(k.toLowerCase());
+    for (const k of Object.keys(ratingsMap || {})) excludeKeys.add(k.toLowerCase());
+    for (const k of Object.keys(loadNotInterested())) excludeKeys.add(k.toLowerCase());
+    const idx = getRatingTitleIndex();
+    const excludeTitles = idx.typedNameYear
+      ? new Set([...idx.typedNameYear, ...idx.typedNameOnly])
+      : new Set([...idx.byNameYear, ...idx.byNameOnly]);
+    return getMlRecommendations(excludeKeys, excludeTitles, onlyType);
   }
 
   async function loadPersonalizedRecommendations() {
@@ -5202,13 +5383,8 @@
 
     if (els.forYouSubtitle) {
       const hasMl = visible.some(it => it._fromMl);
-      if (hasMl && window.ML_RECS && window.ML_RECS.trainedOnCount) {
-        const cnt = window.ML_RECS.trainedOnCount;
-        const isRu = (settings.appLang === 'ru');
-        els.forYouSubtitle.textContent = isRu
-          ? ('ML-модель · ' + cnt + ' оценок')
-          : ('ML model · ' + cnt + ' ratings');
-        els.forYouSubtitle.hidden = false;
+      if (hasMl) {
+        els.forYouSubtitle.hidden = true;
       } else if (lastForYouProfile) {
         const activeSeedTitles = [];
         for (const it of visible.slice(0, 8)) {
@@ -5280,27 +5456,51 @@
     if (genreRailCache.has(cacheKey)) return genreRailCache.get(cacheKey);
     const isComics = genre === 'Comics';
     const isSciFi = genre === 'Sci-Fi';
-    const urls = imdb.buildCinemetaUrls({ type: mediaType, genre: genre, sort: 'popular', page: 1 });
-    const fetchUrls = isComics ? urls : urls.slice(0, 1);
-    const responses = await Promise.all(fetchUrls.map(fetchJsonSafe));
     const list = [];
     const seen = new Set();
-    for (const res of responses) {
-      if (!res || !Array.isArray(res.metas)) continue;
-      for (const m of res.metas) {
-        const it = imdb.normalizeCinemetaItem(m, mediaType);
+
+    // When Personal ML sync is active, rank matching unwatched ML picks first for this genre row.
+    if (getActiveMlData()) {
+      const wantLow = genre.toLowerCase();
+      const mlPool = getMlItemsForCurrentLibrary(mediaType);
+      for (const it of mlPool) {
         if (!it || !it.title || it.type !== mediaType) continue;
-        // Skip unreleased/unrated titles that have no IMDb rating yet
-        if (!(Number(it.rating) > 0)) continue;
-        if (isComics && imdb.isComicsItem && !imdb.isComicsItem(it)) continue;
-        if (isSciFi && imdb.isComicsItem && imdb.isComicsItem(it)) continue;
+        if (isComics) {
+          if (!imdb.isComicsItem || !imdb.isComicsItem(it)) continue;
+        } else {
+          if (isSciFi && imdb.isComicsItem && imdb.isComicsItem(it)) continue;
+          const genres = Array.isArray(it.genres) ? it.genres : [];
+          if (!genres.some(g => String(g || '').toLowerCase() === wantLow)) continue;
+        }
         const k = it.imdbId || it.title;
         if (seen.has(k)) continue;
         seen.add(k);
         list.push(it);
         if (list.length >= 24) break;
       }
-      if (list.length >= 24) break;
+    }
+
+    if (list.length < 24) {
+      const urls = imdb.buildCinemetaUrls({ type: mediaType, genre: genre, sort: 'popular', page: 1 });
+      const fetchUrls = isComics ? urls : urls.slice(0, 1);
+      const responses = await Promise.all(fetchUrls.map(fetchJsonSafe));
+      for (const res of responses) {
+        if (!res || !Array.isArray(res.metas)) continue;
+        for (const m of res.metas) {
+          const it = imdb.normalizeCinemetaItem(m, mediaType);
+          if (!it || !it.title || it.type !== mediaType) continue;
+          // Skip unreleased/unrated titles that have no IMDb rating yet
+          if (!(Number(it.rating) > 0)) continue;
+          if (isComics && imdb.isComicsItem && !imdb.isComicsItem(it)) continue;
+          if (isSciFi && imdb.isComicsItem && imdb.isComicsItem(it)) continue;
+          const k = it.imdbId || it.title;
+          if (seen.has(k)) continue;
+          seen.add(k);
+          list.push(it);
+          if (list.length >= 24) break;
+        }
+        if (list.length >= 24) break;
+      }
     }
     if (list.length > 0) genreRailCache.set(cacheKey, list);
     return list;
@@ -7017,6 +7217,7 @@
   function persistSettingsFromDialog() {
     const prevHide = Boolean(settings.hideWatched);
     const prevLang = settings.lang;
+    const prevMl = Boolean(settings.mlSyncEnabled);
     const nextVals = {
       theme: els.themeModeSelect.value,
       lang: els.appLangSelect.value,
@@ -7031,6 +7232,7 @@
       ratePrompt: Boolean(els.ratePromptCheck && els.ratePromptCheck.checked),
       hideWatched: Boolean(els.hideWatchedCheck && els.hideWatchedCheck.checked),
       mdSyncEnabled: Boolean(els.mdSyncEnabledCheck && els.mdSyncEnabledCheck.checked),
+      mlSyncEnabled: Boolean(els.mlSyncEnabledCheck && els.mlSyncEnabledCheck.checked),
       useProxy: els.useProxyCheck.checked
     };
     // These two live in native preferences (the background service and downloader read them).
@@ -7041,6 +7243,13 @@
     saveSettings(nextVals);
     syncHideWatchedButtons();
     refreshMdSyncUi();
+    refreshMlSyncUi();
+    if (prevMl !== Boolean(settings.mlSyncEnabled)) {
+      refreshAllMlDrivenSections();
+      if (settings.mlSyncEnabled) {
+        syncMlRecommendationsFromPc(true);
+      }
+    }
     if (prevHide !== Boolean(settings.hideWatched) || prevLang !== settings.lang) {
       if (displayedItems.length > 0 && queryState.scope !== 'watchlist') renderMovieCards(displayedItems);
       renderHomeRails();
@@ -7071,8 +7280,10 @@
     }
     if (els.hideWatchedCheck) els.hideWatchedCheck.checked = Boolean(settings.hideWatched);
     if (els.mdSyncEnabledCheck) els.mdSyncEnabledCheck.checked = Boolean(settings.mdSyncEnabled);
+    if (els.mlSyncEnabledCheck) els.mlSyncEnabledCheck.checked = Boolean(settings.mlSyncEnabled);
     els.useProxyCheck.checked = settings.useProxy;
     refreshMdSyncUi();
+    refreshMlSyncUi();
     els.settingsDialog.showModal();
   });
   [
@@ -7085,6 +7296,7 @@
     els.autoCleanDlCheck,
     els.hideWatchedCheck,
     els.mdSyncEnabledCheck,
+    els.mlSyncEnabledCheck,
     els.useProxyCheck,
     els.mirrorInput,
     els.backupMirrorsInput,
@@ -7655,7 +7867,27 @@
     if (settings.mdSyncEnabled && getMdSyncInfo().linked) {
       importFromLinkedMarkdown(false).then(() => flushPendingMdRatings()).catch(() => {});
     }
+    // Optional: silently pull fresh ML rankings from the user's PC on home Wi-Fi when enabled.
+    if (settings.mlSyncEnabled) {
+      syncMlRecommendationsFromPc(false);
+    }
   }, 1200);
+  if (els.mlSyncNowBtn) {
+    els.mlSyncNowBtn.addEventListener('click', () => syncMlRecommendationsFromPc(true));
+  }
+  if (els.mlSyncHostBtn) {
+    els.mlSyncHostBtn.addEventListener('click', () => {
+      let currentHost = '';
+      if (native && native.getMlSyncInfo) {
+        try { currentHost = (JSON.parse(native.getMlSyncInfo() || '{}').host) || ''; } catch (_) {}
+      }
+      openInputModal(t('mlSyncPromptTitle'), t('mlSyncPromptPlaceholder'), currentHost, (entered) => {
+        const clean = String(entered || '').trim();
+        if (native && native.saveMlSyncHost) native.saveMlSyncHost(clean);
+        syncMlRecommendationsFromPc(true, clean);
+      });
+    });
+  }
   renderTvQueueRow();
   updateReconnectButton();
   updateRemoteSleepBtn();

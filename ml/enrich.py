@@ -7,6 +7,7 @@ All caches stay inside ml/cache/ (git-ignored). MOVIES.md is NEVER modified.
 
 from __future__ import annotations
 
+import argparse
 import json
 import re
 import time
@@ -305,6 +306,14 @@ def is_russian_film(meta: dict[str, Any]) -> bool:
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "--incremental",
+        action="store_true",
+        help="Reuse cached candidate pool if < 7 days old and only filter newly watched titles.",
+    )
+    args = parser.parse_args()
+
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
     rated_rows = parse_movies_md(MOVIES_MD_PATH)
     print(f"Parsed {len(rated_rows)} rated entries from MOVIES.md")
@@ -399,7 +408,34 @@ def main() -> None:
         f"({len(rated_enriched)/max(1, len(rated_rows))*100:.1f}%)"
     )
 
-    # 3. Build unwatched candidate pool from Cinemeta catalogs
+    # 3. Build or reuse unwatched candidate pool from Cinemeta catalogs
+    reuse_candidates = False
+    if args.incremental and CANDIDATES_OUT_PATH.exists():
+        age_days = (time.time() - CANDIDATES_OUT_PATH.stat().st_mtime) / 86400.0
+        if age_days < 7.0:
+            reuse_candidates = True
+
+    if reuse_candidates:
+        prev_cands = load_json(CANDIDATES_OUT_PATH, [])
+        candidates_enriched = []
+        for meta in prev_cands:
+            iid = str(meta.get("imdb_id") or "")
+            if not iid or iid in watched_ids or is_russian_film(meta):
+                continue
+            nt = norm_title(meta.get("name", ""))
+            yr = meta.get("year")
+            if any((nt, y) in watched_title_years for y in (yr, (yr - 1) if yr else None, (yr + 1) if yr else None)):
+                continue
+            candidates_enriched.append(meta)
+        save_json(CANDIDATES_OUT_PATH, candidates_enriched)
+        movies_cnt = sum(1 for x in candidates_enriched if x["type"] == "movie")
+        series_cnt = sum(1 for x in candidates_enriched if x["type"] == "series")
+        print(
+            f"Reused cached candidate pool ({movies_cnt} movies, {series_cnt} series; "
+            f"filtered against latest MOVIES.md)."
+        )
+        return
+
     catalog_urls: list[tuple[str, str]] = []
     for mtype in ("movie", "series"):
         for cat in ("top", "imdbRating"):
