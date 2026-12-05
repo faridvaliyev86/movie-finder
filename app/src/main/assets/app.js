@@ -3497,12 +3497,13 @@
 
   function renderSearchGrid(items) {
     lastSearchItems = Array.isArray(items) ? items : [];
-    const visible = settings.hideWatched
+    const hasQuery = Boolean(els.searchInput && els.searchInput.value.trim());
+    const visible = (!hasQuery && settings.hideWatched)
       ? lastSearchItems.filter(x => !isItemWatched(x))
       : lastSearchItems;
     els.searchResultCount.textContent = visible.length ? formatTitleCount(visible.length) : '';
     els.searchResults.textContent = '';
-    if (lastSearchItems.length > 0 && visible.length === 0 && settings.hideWatched) {
+    if (lastSearchItems.length > 0 && visible.length === 0 && !hasQuery && settings.hideWatched) {
       renderAllWatchedEmpty(lastSearchItems.length, els.searchResults);
       return;
     }
