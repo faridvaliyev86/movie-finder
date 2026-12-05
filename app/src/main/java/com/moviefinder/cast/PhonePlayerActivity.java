@@ -325,6 +325,9 @@ public final class PhonePlayerActivity extends AppCompatActivity {
     private GestureDetector gestureDetector;
     private ScaleGestureDetector scaleGestureDetector;
     private int gestureMode = 0; // 0=none, 1=brightness, 2=volume
+    private int lastSeekTapSide = 0; // -1=left, 1=right
+    private long lastSeekTapMs = 0L;
+    private int accumSeekSec = 0;
     private float touchStartX = 0f;
     private float touchStartY = 0f;
     private float startBrightness = 0.5f;
@@ -466,7 +469,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
                     setControlsVisible(false);
                     return;
                 }
-                finishWithAction("closed");
+                enterPipOrClose();
             }
         });
         initPlayer();
@@ -955,12 +958,12 @@ public final class PhonePlayerActivity extends AppCompatActivity {
     }
 
     private void buildControlsOverlay(FrameLayout root) {
-        // Netflix-style pure black gradient controls overlay
+        // Netflix-style pure black gradient controls overlay (non-clickable so double-tap passes through to gestureLayer)
         overlay = new FrameLayout(this);
-        overlay.setOnClickListener(v -> setControlsVisible(false));
 
         // Top gradient bar
         LinearLayout topBar = new LinearLayout(this);
+        topBar.setClickable(true);
         topBar.setOrientation(LinearLayout.HORIZONTAL);
         topBar.setGravity(Gravity.CENTER_VERTICAL);
         topBar.setPadding(dp(14), dp(14), dp(14), dp(18));
@@ -969,7 +972,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
             new int[]{Color.parseColor("#E0000000"), Color.TRANSPARENT}
         ));
 
-        ImageView backBtn = makeIconPillButton(R.drawable.ic_player_back, v -> finishWithAction("closed"));
+        ImageView backBtn = makeIconPillButton(R.drawable.ic_player_back, v -> enterPipOrClose());
         topBar.addView(backBtn);
 
         titleView = new TextView(this);
@@ -992,14 +995,6 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         if (isTvDevice) lockBtn.setVisibility(View.GONE);
         topBar.addView(lockBtn, lockLp);
 
-        TextView pipBtn = makePillButton("PiP", false, v -> enterPipNow());
-        LinearLayout.LayoutParams pipLp = new LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
-        );
-        pipLp.rightMargin = dp(6);
-        if (isTvDevice) pipBtn.setVisibility(View.GONE);
-        topBar.addView(pipBtn, pipLp);
-
         TextView castBtn = makePillButton(tr("Cast TV", "На ТВ"), true, v -> finishWithAction("castFromPhone"));
         if (isTvDevice) castBtn.setVisibility(View.GONE);
         topBar.addView(castBtn);
@@ -1008,35 +1003,15 @@ public final class PhonePlayerActivity extends AppCompatActivity {
             FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP
         ));
 
-        // Center transport row: -10s | Play/Pause | +10s
-        LinearLayout centerRow = new LinearLayout(this);
-        centerRow.setOrientation(LinearLayout.HORIZONTAL);
-        centerRow.setGravity(Gravity.CENTER);
-
-        ImageView back10 = makeCircleIconButton(R.drawable.ic_media_rew10, 56, false, v -> {
-            seekByMs(-10_000);
-            showHud("-10s");
-        });
-        centerRow.addView(back10);
-
+        // Center Play/Pause circle only (YouTube style — double-tap left/right seeks ±10s anytime)
         playPauseBtn = makeCircleIconButton(R.drawable.ic_media_pause, 72, true, v -> togglePlayPause());
-        LinearLayout.LayoutParams ppLp = new LinearLayout.LayoutParams(dp(72), dp(72));
-        ppLp.leftMargin = dp(28);
-        ppLp.rightMargin = dp(28);
-        centerRow.addView(playPauseBtn, ppLp);
-
-        ImageView fwd10 = makeCircleIconButton(R.drawable.ic_media_fwd10, 56, false, v -> {
-            seekByMs(10_000);
-            showHud("+10s");
-        });
-        centerRow.addView(fwd10);
-
-        overlay.addView(centerRow, new FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER
+        overlay.addView(playPauseBtn, new FrameLayout.LayoutParams(
+            dp(72), dp(72), Gravity.CENTER
         ));
 
         // Bottom bar: Netflix red scrubber + scrollable pills
         LinearLayout bottomBar = new LinearLayout(this);
+        bottomBar.setClickable(true);
         bottomBar.setOrientation(LinearLayout.VERTICAL);
         bottomBar.setPadding(dp(16), dp(22), dp(16), dp(14));
         bottomBar.setBackground(new GradientDrawable(
@@ -1316,13 +1291,24 @@ public final class PhonePlayerActivity extends AppCompatActivity {
                 }
                 int w = target.getWidth();
                 if (w <= 0) return false;
+                long now = System.currentTimeMillis();
                 if (e.getX() < w * 0.45f) {
+                    accumSeekSec = (lastSeekTapSide == -1 && now - lastSeekTapMs < 1100L) ? (accumSeekSec + 10) : 10;
+                    lastSeekTapSide = -1;
+                    lastSeekTapMs = now;
                     seekByMs(-10_000);
-                    showHud("« 10s");
+                    showHud("« " + accumSeekSec + "s");
+                    if (controlsVisible) scheduleHideControls();
                 } else if (e.getX() > w * 0.55f) {
+                    accumSeekSec = (lastSeekTapSide == 1 && now - lastSeekTapMs < 1100L) ? (accumSeekSec + 10) : 10;
+                    lastSeekTapSide = 1;
+                    lastSeekTapMs = now;
                     seekByMs(10_000);
-                    showHud("10s »");
+                    showHud(accumSeekSec + "s »");
+                    if (controlsVisible) scheduleHideControls();
                 } else {
+                    lastSeekTapSide = 0;
+                    accumSeekSec = 0;
                     togglePlayPause();
                 }
                 return true;
@@ -1332,7 +1318,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         scaleGestureDetector = new ScaleGestureDetector(this, new ScaleGestureDetector.SimpleOnScaleGestureListener() {
             @Override
             public boolean onScale(@NonNull ScaleGestureDetector detector) {
-                if (screenLocked) return false;
+                if (screenLocked || (!isTvDevice && !isCurrentlyLandscape())) return false;
                 float factor = detector.getScaleFactor();
                 if (factor > 1.12f && resizeModeIndex != 1) {
                     setResizeMode(1);
@@ -2385,6 +2371,27 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         }
     }
 
+    private boolean canEnterPipAutomatically() {
+        return !isTvDevice
+            && !inPipMode
+            && player != null
+            && !completedSent
+            && player.getPlaybackState() != Player.STATE_IDLE
+            && player.getPlaybackState() != Player.STATE_ENDED
+            && getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE);
+    }
+
+    private void enterPipOrClose() {
+        if (canEnterPipAutomatically()) {
+            try {
+                enterPictureInPictureMode(buildPipParams(player.isPlaying()));
+                return;
+            } catch (Exception ignored) {
+            }
+        }
+        finishWithAction("closed");
+    }
+
     private void enterPipNow() {
         try {
             enterPictureInPictureMode(buildPipParams(player != null && player.isPlaying()));
@@ -2468,6 +2475,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
             }
             if (subtitleView != null) subtitleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, subtitleSizeSp);
             enterImmersiveMode();
+            updateRotateButtonLabel();
         }
     }
 
@@ -2526,8 +2534,12 @@ public final class PhonePlayerActivity extends AppCompatActivity {
     }
 
     private void updateRotateButtonLabel() {
+        boolean landscape = isCurrentlyLandscape();
         if (rotateBtn != null) {
-            rotateBtn.setContentDescription(isCurrentlyLandscape() ? "Portrait" : "Landscape");
+            rotateBtn.setContentDescription(landscape ? "Portrait" : "Landscape");
+        }
+        if (zoomBtn != null && !isTvDevice) {
+            zoomBtn.setVisibility(landscape ? View.VISIBLE : View.GONE);
         }
     }
 
