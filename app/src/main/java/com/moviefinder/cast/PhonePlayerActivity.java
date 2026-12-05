@@ -230,13 +230,16 @@ public final class PhonePlayerActivity extends AppCompatActivity {
     private TextView subPlusBtn;
     private TextView speedBtn;
     private TextView zoomBtn;
+    private TextView orientLockBtn;
     private TextView sleepBtn;
     private ImageView rotateBtn;
     private TextView unlockBtn;
     private TextView gestureHud;
 
-    // YouTube-style seamless sensor + manual orientation state
+    // VLC-style sensor auto-rotate (ignores system Auto-rotate OFF) + Orientation Lock toggle
     private OrientationEventListener orientationListener;
+    private boolean orientationLocked = false;
+    private int lockedOrientationMode = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED;
     private boolean manualOrientationLock = false;
     private int manualTargetBand = -1; // 0=portrait, 1=landscape
     private int currentOrientationBand = 0; // 0=portrait, 1=landscape, 2=reverse-landscape
@@ -1113,6 +1116,13 @@ public final class PhonePlayerActivity extends AppCompatActivity {
 
         zoomBtn = makePillButton(getResizeLabel(resizeModeIndex), false, v -> cycleResizeMode());
         addPillSpacing(pillsRow, zoomBtn);
+
+        orientLockBtn = makePillButton(tr("Auto", "Авто"), false, v -> toggleOrientationLock());
+        orientLockBtn.setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_player_orient_auto, 0, 0, 0);
+        orientLockBtn.setCompoundDrawablePadding(dp(5));
+        orientLockBtn.setGravity(Gravity.CENTER_VERTICAL);
+        if (isTvDevice) orientLockBtn.setVisibility(View.GONE);
+        addPillSpacing(pillsRow, orientLockBtn);
 
         sleepBtn = makePillButton(tr("Sleep", "Сон"), false, v -> showSleepTimerDialog());
         sleepBtn.setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_player_sleep, 0, 0, 0);
@@ -2478,11 +2488,18 @@ public final class PhonePlayerActivity extends AppCompatActivity {
                 return;
             }
             if (subtitleView != null) subtitleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, subtitleSizeSp);
-            if (!isTvDevice && wasLandscapeBeforePip) {
-                pendingLandscapeRestoreAfterPip = true;
-                restoreLandscapeAfterPip();
-                handler.post(this::restoreLandscapeAfterPip);
-                handler.postDelayed(this::restoreLandscapeAfterPip, 180L);
+            if (!isTvDevice) {
+                boolean shouldRestoreLandscape = orientationLocked
+                    ? (lockedOrientationMode == ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+                        || lockedOrientationMode == ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE
+                        || lockedOrientationMode == ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE)
+                    : wasLandscapeBeforePip;
+                if (shouldRestoreLandscape) {
+                    pendingLandscapeRestoreAfterPip = true;
+                    restoreLandscapeAfterPip();
+                    handler.post(this::restoreLandscapeAfterPip);
+                    handler.postDelayed(this::restoreLandscapeAfterPip, 180L);
+                }
             }
             enterImmersiveMode();
             updateRotateButtonLabel();
@@ -2554,13 +2571,81 @@ public final class PhonePlayerActivity extends AppCompatActivity {
             updateRotateButtonLabel();
             return;
         }
-        manualOrientationLock = true;
-        manualTargetBand = 1;
-        currentOrientationBand = 1;
-        if (getRequestedOrientation() == ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE) {
+        int targetOrient = (orientationLocked && lockedOrientationMode != ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED)
+            ? lockedOrientationMode
+            : ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE;
+        if (!orientationLocked) {
+            manualOrientationLock = true;
+            manualTargetBand = 1;
+        }
+        currentOrientationBand = (targetOrient == ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE) ? 2 : 1;
+        if (getRequestedOrientation() == targetOrient) {
             setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
         }
-        setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+        setRequestedOrientation(targetOrient);
+    }
+
+    private int detectCurrentLandscapeOrientation() {
+        int rot = android.view.Surface.ROTATION_90;
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && getDisplay() != null) {
+                rot = getDisplay().getRotation();
+            } else if (getWindowManager() != null && getWindowManager().getDefaultDisplay() != null) {
+                rot = getWindowManager().getDefaultDisplay().getRotation();
+            }
+        } catch (Exception ignored) {}
+        if (rot == android.view.Surface.ROTATION_270) {
+            return ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE;
+        }
+        return ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE;
+    }
+
+    private void updateOrientLockButton() {
+        if (orientLockBtn == null || isTvDevice) return;
+        orientLockBtn.setText(orientationLocked ? tr("Locked", "Заблок.") : tr("Auto", "Авто"));
+        orientLockBtn.setCompoundDrawablesRelativeWithIntrinsicBounds(
+            orientationLocked ? R.drawable.ic_player_orient_lock : R.drawable.ic_player_orient_auto, 0, 0, 0
+        );
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(dp(6));
+        if (orientationLocked) {
+            bg.setColor(Color.parseColor("#CC2A0B0D"));
+            bg.setStroke(dp(1), Color.parseColor("#E50914"));
+        } else {
+            bg.setColor(Color.parseColor("#B8141414"));
+            bg.setStroke(dp(1), Color.parseColor("#38FFFFFF"));
+        }
+        orientLockBtn.setBackground(bg);
+    }
+
+    @SuppressLint("SourceLockedOrientationActivity")
+    private void toggleOrientationLock() {
+        if (isTvDevice) return;
+        pendingLandscapeRestoreAfterPip = false;
+        manualOrientationLock = false;
+        manualTargetBand = -1;
+        if (orientationLocked) {
+            orientationLocked = false;
+            lockedOrientationMode = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED;
+            lastSensorRotateMs = 0L;
+            showHud(tr("Auto-rotate", "Автоповорот"));
+        } else {
+            orientationLocked = true;
+            if (isCurrentlyLandscape()) {
+                lockedOrientationMode = detectCurrentLandscapeOrientation();
+                currentOrientationBand = (lockedOrientationMode == ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE) ? 2 : 1;
+                setRequestedOrientation(lockedOrientationMode);
+                showHud(tr("Locked: Horizontal", "Заблок.: горизонтально"));
+            } else {
+                lockedOrientationMode = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT;
+                currentOrientationBand = 0;
+                setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
+                showHud(tr("Locked: Vertical", "Заблок.: вертикально"));
+            }
+        }
+        updateOrientLockButton();
+        updateRotateButtonLabel();
+        scheduleHideControls();
     }
 
     private void updateRotateButtonLabel() {
@@ -2584,7 +2669,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
             @Override
             public void onOrientationChanged(int orientation) {
                 if (orientation == OrientationEventListener.ORIENTATION_UNKNOWN) return;
-                if (inPipMode || screenLocked) return;
+                if (inPipMode || screenLocked || orientationLocked) return;
 
                 int physicalBand = -1;
                 if (orientation >= 330 || orientation <= 30) {
@@ -2596,7 +2681,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
                 }
                 if (physicalBand < 0) return;
 
-                // Keep manual Rotate override until the phone physically turns to match it (YouTube behavior)
+                // Keep manual Rotate override until the phone physically turns to match it
                 if (manualOrientationLock) {
                     boolean matched = (manualTargetBand == 0 && physicalBand == 0)
                         || (manualTargetBand == 1 && (physicalBand == 1 || physicalBand == 2));
@@ -2614,13 +2699,6 @@ public final class PhonePlayerActivity extends AppCompatActivity {
                 }
 
                 if (physicalBand == currentOrientationBand) return;
-                try {
-                    if (android.provider.Settings.System.getInt(
-                        getContentResolver(), android.provider.Settings.System.ACCELEROMETER_ROTATION, 1
-                    ) == 0) {
-                        return;
-                    }
-                } catch (Exception ignored) {}
                 long now = System.currentTimeMillis();
                 if (now - lastSensorRotateMs < 450L) return;
                 lastSensorRotateMs = now;
@@ -2642,6 +2720,25 @@ public final class PhonePlayerActivity extends AppCompatActivity {
     private void toggleOrientationManual() {
         pendingLandscapeRestoreAfterPip = false;
         lastSensorRotateMs = System.currentTimeMillis();
+        if (orientationLocked) {
+            manualOrientationLock = false;
+            manualTargetBand = -1;
+            if (isCurrentlyLandscape()) {
+                lockedOrientationMode = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT;
+                currentOrientationBand = 0;
+                setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
+                showHud(tr("Locked: Vertical", "Заблок.: вертикально"));
+            } else {
+                lockedOrientationMode = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE;
+                currentOrientationBand = 1;
+                setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE);
+                showHud(tr("Locked: Horizontal", "Заблок.: горизонтально"));
+            }
+            updateOrientLockButton();
+            updateRotateButtonLabel();
+            scheduleHideControls();
+            return;
+        }
         manualOrientationLock = true;
         if (isCurrentlyLandscape()) {
             manualTargetBand = 0;
