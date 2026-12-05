@@ -1,0 +1,445 @@
+package com.moviefinder.cast;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/**
+ * Resolves movies and multi-season TV series from lv.kinogo.ec and its primary
+ * Collaps/VenomPlayer backend (api.datavex.ws).
+ *
+ * Strategy:
+ * 1. Direct exact IMDb lookup: https://api.datavex.ws/embed/imdb/{tt...}
+ * 2. Fallback site search: https://lv.kinogo.ec/ lightsearch -> movie page -> api.datavex.ws embed
+ */
+public final class KinoGoClient {
+    static final String KINOGO_BASE = "https://lv.kinogo.ec";
+    static final String DATAVEX_BASE = "https://api.datavex.ws";
+    static final String STREAM_REFERER = "https://api.datavex.ws/";
+    private static final String USER_AGENT =
+        "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Mobile Safari/537.36";
+
+    private static final Pattern IMDB_ID_PATTERN = Pattern.compile("^tt\\d{6,10}$", Pattern.CASE_INSENSITIVE);
+    private static final Pattern LOGIN_HASH_PATTERN = Pattern.compile("dle_login_hash\\s*=\\s*'([^']+)'");
+    private static final Pattern SKIN_PATTERN = Pattern.compile("dle_skin\\s*=\\s*'([^']+)'");
+    private static final Pattern LIGHTSEARCH_ITEM_PATTERN = Pattern.compile(
+        "<a[^>]+href=\"([^\"]+\\.html)\"[^>]*class=\"lightsearch__item\"[^>]*>(.*?)</a>",
+        Pattern.CASE_INSENSITIVE | Pattern.DOTALL
+    );
+    private static final Pattern LIGHTSEARCH_TITLE_PATTERN = Pattern.compile(
+        "class=\"lightsearch__itemTitle\"[^>]*>(.*?)</div>",
+        Pattern.CASE_INSENSITIVE | Pattern.DOTALL
+    );
+    private static final Pattern YEAR_PATTERN = Pattern.compile("\\b(19\\d\\d|20\\d\\d)\\b");
+    private static final Pattern DATAVEX_EMBED_PATTERN = Pattern.compile(
+        "https?://api\\.datavex\\.ws/embed/[^\"'\\s<>]+",
+        Pattern.CASE_INSENSITIVE
+    );
+    private static final Pattern STRING_FIELD_TITLE = Pattern.compile("\\btitle\\s*:\\s*\"((?:\\\\.|[^\"\\\\])*)\"");
+    private static final Pattern STRING_FIELD_DASH = Pattern.compile("\\bdash\\s*:\\s*\"((?:\\\\.|[^\"\\\\])*)\"");
+    private static final Pattern STRING_FIELD_HLS = Pattern.compile("\\bhls\\s*:\\s*\"((?:\\\\.|[^\"\\\\])*)\"");
+
+    private static volatile String cachedLoginHash = "";
+    private static volatile String cachedSkin = "smartphone";
+    private static volatile long cachedHashAtMs = 0L;
+
+    private KinoGoClient() {}
+
+    static final class SearchHit {
+        final String url;
+        final String title;
+        final int year;
+        final boolean isSeries;
+
+        SearchHit(String url, String title, int year, boolean isSeries) {
+            this.url = url;
+            this.title = title;
+            this.year = year;
+            this.isSeries = isSeries;
+        }
+    }
+
+    public static String resolveAndLoad(String imdbId, String title, int year, boolean isSeries) throws Exception {
+        String cleanImdb = imdbId == null ? "" : imdbId.trim();
+        if (IMDB_ID_PATTERN.matcher(cleanImdb).matches()) {
+            String embedUrl = DATAVEX_BASE + "/embed/imdb/" + cleanImdb;
+            try {
+                String html = httpGet(embedUrl, KINOGO_BASE + "/");
+                JSONObject parsed = parseEmbedHtml(html, embedUrl);
+                if (parsed != null && parsed.optBoolean("found", false)) {
+                    return parsed.toString();
+                }
+            } catch (Exception ignored) {
+                // Fall through to lv.kinogo.ec title search
+            }
+        }
+
+        String cleanTitle = title == null ? "" : title.trim();
+        if (!cleanTitle.isEmpty()) {
+            String pageUrl = searchKinoGoPage(cleanTitle, year, isSeries);
+            if (!pageUrl.isEmpty()) {
+                String pageHtml = httpGet(pageUrl, KINOGO_BASE + "/");
+                String embedUrl = extractDatavexEmbedUrl(pageHtml);
+                if (!embedUrl.isEmpty()) {
+                    String embedHtml = httpGet(embedUrl, pageUrl);
+                    JSONObject parsed = parseEmbedHtml(embedHtml, embedUrl);
+                    if (parsed != null && parsed.optBoolean("found", false)) {
+                        parsed.put("kinogoPageUrl", pageUrl);
+                        return parsed.toString();
+                    }
+                }
+            }
+        }
+
+        JSONObject notFound = new JSONObject();
+        notFound.put("found", false);
+        notFound.put("provider", "kinogo");
+        return notFound.toString();
+    }
+
+    private static String searchKinoGoPage(String title, int year, boolean isSeries) {
+        try {
+            ensureSearchHash();
+            if (cachedLoginHash.isEmpty()) return "";
+            String[] queries = year > 1900 ? new String[]{title, title + " " + year} : new String[]{title};
+            for (String q : queries) {
+                String body = "method=search"
+                    + "&query=" + URLEncoder.encode(q, "UTF-8")
+                    + "&story=" + URLEncoder.encode(q, "UTF-8")
+                    + "&user_hash=" + URLEncoder.encode(cachedLoginHash, "UTF-8")
+                    + "&skin=" + URLEncoder.encode(cachedSkin, "UTF-8");
+                String rawJson = httpPostForm(
+                    KINOGO_BASE + "/engine/ajax/controller.php?mod=lightsearch",
+                    body,
+                    KINOGO_BASE + "/"
+                );
+                if (rawJson == null || rawJson.isEmpty()) continue;
+                JSONObject obj = new JSONObject(rawJson);
+                String html = obj.optString("html", "");
+                List<SearchHit> hits = parseLightsearchHtml(html);
+                SearchHit best = pickBestHit(hits, title, year, isSeries);
+                if (best != null && !best.url.isEmpty()) {
+                    return best.url;
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return "";
+    }
+
+    private static void ensureSearchHash() throws Exception {
+        long now = System.currentTimeMillis();
+        if (!cachedLoginHash.isEmpty() && (now - cachedHashAtMs) < 20 * 60_000L) {
+            return;
+        }
+        String home = httpGet(KINOGO_BASE + "/", KINOGO_BASE + "/");
+        Matcher hm = LOGIN_HASH_PATTERN.matcher(home);
+        if (hm.find()) {
+            cachedLoginHash = hm.group(1);
+            cachedHashAtMs = now;
+        }
+        Matcher sm = SKIN_PATTERN.matcher(home);
+        if (sm.find()) {
+            cachedSkin = sm.group(1);
+        }
+    }
+
+    static List<SearchHit> parseLightsearchHtml(String html) {
+        List<SearchHit> out = new ArrayList<>();
+        if (html == null || html.isEmpty()) return out;
+        Matcher m = LIGHTSEARCH_ITEM_PATTERN.matcher(html);
+        while (m.find()) {
+            String href = m.group(1).trim();
+            String inner = m.group(2);
+            if (href.startsWith("/")) {
+                href = KINOGO_BASE + href;
+            }
+            String title = "";
+            Matcher tm = LIGHTSEARCH_TITLE_PATTERN.matcher(inner);
+            if (tm.find()) {
+                title = tm.group(1).replaceAll("<[^>]+>", "").trim();
+            }
+            int year = 0;
+            Matcher ym = YEAR_PATTERN.matcher(title);
+            if (ym.find()) {
+                try {
+                    year = Integer.parseInt(ym.group(1));
+                } catch (NumberFormatException ignored) {}
+            }
+            String lower = (title + " " + href).toLowerCase(Locale.ROOT);
+            boolean isSeries = lower.contains("сезон") || lower.contains("сериал") || lower.contains("-serial");
+            out.add(new SearchHit(href, title, year, isSeries));
+        }
+        return out;
+    }
+
+    static SearchHit pickBestHit(List<SearchHit> hits, String queryTitle, int year, boolean isSeries) {
+        if (hits == null || hits.isEmpty()) return null;
+        SearchHit best = null;
+        int bestScore = Integer.MIN_VALUE;
+        for (int i = 0; i < hits.size(); i++) {
+            SearchHit h = hits.get(i);
+            int score = Math.max(0, 20 - i * 3); // lightsearch already ranks best match first
+            if (year > 1900 && h.year > 1900) {
+                int diff = Math.abs(h.year - year);
+                if (diff == 0) score += 50;
+                else if (diff == 1) score += 20;
+                else score -= 35;
+            }
+            if (h.isSeries == isSeries) {
+                score += 25;
+            } else {
+                score -= 20;
+            }
+            if (score > bestScore) {
+                bestScore = score;
+                best = h;
+            }
+        }
+        return best;
+    }
+
+    static String extractDatavexEmbedUrl(String kinogoPageHtml) {
+        if (kinogoPageHtml == null || kinogoPageHtml.isEmpty()) return "";
+        Matcher m = DATAVEX_EMBED_PATTERN.matcher(kinogoPageHtml);
+        if (m.find()) {
+            return m.group(0).replace("&amp;", "&");
+        }
+        return "";
+    }
+
+    static JSONObject parseEmbedHtml(String html, String embedUrl) {
+        if (html == null || html.isEmpty()) return null;
+        int mpIdx = html.indexOf("makePlayer(");
+        if (mpIdx < 0) return null;
+        String block = html.substring(mpIdx);
+
+        // Series check: playlist: { ... seasons: [...] }
+        String seasonsArrStr = extractJsonContainerAfter(block, "seasons:", '[', ']');
+        if (seasonsArrStr != null && !seasonsArrStr.isEmpty()) {
+            try {
+                JSONArray rawSeasons = new JSONArray(seasonsArrStr);
+                JSONArray outSeasons = new JSONArray();
+                for (int i = 0; i < rawSeasons.length(); i++) {
+                    JSONObject s = rawSeasons.optJSONObject(i);
+                    if (s == null) continue;
+                    String sNum = String.valueOf(s.optInt("season", i + 1));
+                    JSONArray rawEps = s.optJSONArray("episodes");
+                    if (rawEps == null || rawEps.length() == 0) continue;
+                    JSONArray outEps = new JSONArray();
+                    for (int j = 0; j < rawEps.length(); j++) {
+                        JSONObject ep = rawEps.optJSONObject(j);
+                        if (ep == null) continue;
+                        String dash = ep.optString("dash", "").trim();
+                        String hls = ep.optString("hls", "").trim();
+                        if (dash.isEmpty() && hls.isEmpty()) continue;
+                        JSONObject outEp = new JSONObject();
+                        outEp.put("episode", String.valueOf(ep.optString("episode", String.valueOf(j + 1))));
+                        outEp.put("title", ep.optString("title", ""));
+                        outEp.put("dash", dash);
+                        outEp.put("hls", hls);
+                        JSONObject audioObj = ep.optJSONObject("audio");
+                        JSONArray audioNames = audioObj != null ? audioObj.optJSONArray("names") : null;
+                        outEp.put("audioNames", audioNames != null ? audioNames : new JSONArray());
+                        JSONArray ccArr = ep.optJSONArray("cc");
+                        outEp.put("cc", ccArr != null ? ccArr : new JSONArray());
+                        outEps.put(outEp);
+                    }
+                    if (outEps.length() > 0) {
+                        JSONObject outSeason = new JSONObject();
+                        outSeason.put("season", sNum);
+                        outSeason.put("episodes", outEps);
+                        outSeasons.put(outSeason);
+                    }
+                }
+                if (outSeasons.length() > 0) {
+                    JSONObject res = new JSONObject();
+                    res.put("found", true);
+                    res.put("provider", "kinogo");
+                    res.put("isSeries", true);
+                    res.put("pageUrl", embedUrl != null ? embedUrl : "");
+                    res.put("referer", STREAM_REFERER);
+                    res.put("seasons", outSeasons);
+                    return res;
+                }
+            } catch (Exception ignored) {
+            }
+        }
+
+        // Movie check: source: { dash: "...", hls: "...", audio: {...}, cc: [...] }
+        int srcIdx = block.indexOf("source:");
+        String srcBlock = srcIdx >= 0 ? block.substring(srcIdx) : block;
+        String dash = matchJsString(STRING_FIELD_DASH, srcBlock);
+        String hls = matchJsString(STRING_FIELD_HLS, srcBlock);
+        if (dash.isEmpty() && hls.isEmpty()) {
+            return null;
+        }
+        String title = matchJsString(STRING_FIELD_TITLE, block);
+        JSONArray audioNames = new JSONArray();
+        String audioObjStr = extractJsonContainerAfter(srcBlock, "audio:", '{', '}');
+        if (audioObjStr != null) {
+            try {
+                JSONObject audioObj = new JSONObject(audioObjStr);
+                JSONArray names = audioObj.optJSONArray("names");
+                if (names != null) audioNames = names;
+            } catch (Exception ignored) {}
+        }
+        JSONArray ccArr = new JSONArray();
+        String ccArrStr = extractJsonContainerAfter(srcBlock, "cc:", '[', ']');
+        if (ccArrStr != null) {
+            try {
+                ccArr = new JSONArray(ccArrStr);
+            } catch (Exception ignored) {}
+        }
+
+        try {
+            JSONObject res = new JSONObject();
+            res.put("found", true);
+            res.put("provider", "kinogo");
+            res.put("isSeries", false);
+            res.put("title", title);
+            res.put("pageUrl", embedUrl != null ? embedUrl : "");
+            res.put("referer", STREAM_REFERER);
+            res.put("dash", dash);
+            res.put("hls", hls);
+            res.put("audioNames", audioNames);
+            res.put("cc", ccArr);
+            return res;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private static String matchJsString(Pattern pattern, String input) {
+        if (input == null || input.isEmpty()) return "";
+        Matcher m = pattern.matcher(input);
+        if (!m.find()) return "";
+        String raw = m.group(1);
+        try {
+            return new JSONArray("[\"" + raw + "\"]").getString(0);
+        } catch (Exception e) {
+            return raw.replace("\\/", "/");
+        }
+    }
+
+    /**
+     * Finds a JSON object or array immediately following a key like "seasons:" or "audio:"
+     * using proper string-aware bracket balancing (handles escaped quotes cleanly).
+     */
+    static String extractJsonContainerAfter(String text, String marker, char openChar, char closeChar) {
+        if (text == null || marker == null) return null;
+        int idx = text.indexOf(marker);
+        if (idx < 0) return null;
+        int i = idx + marker.length();
+        int len = text.length();
+        while (i < len && Character.isWhitespace(text.charAt(i))) i++;
+        if (i >= len || text.charAt(i) != openChar) return null;
+
+        int depth = 0;
+        boolean inStr = false;
+        boolean escaped = false;
+        int start = i;
+        for (; i < len; i++) {
+            char c = text.charAt(i);
+            if (inStr) {
+                if (escaped) {
+                    escaped = false;
+                } else if (c == '\\') {
+                    escaped = true;
+                } else if (c == '"') {
+                    inStr = false;
+                }
+            } else {
+                if (c == '"') {
+                    inStr = true;
+                } else if (c == openChar) {
+                    depth++;
+                } else if (c == closeChar) {
+                    depth--;
+                    if (depth == 0) {
+                        return text.substring(start, i + 1);
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
+    private static String httpGet(String urlStr, String referer) throws Exception {
+        HttpURLConnection conn = null;
+        try {
+            conn = (HttpURLConnection) new URL(urlStr).openConnection();
+            conn.setRequestMethod("GET");
+            conn.setInstanceFollowRedirects(true);
+            conn.setConnectTimeout(12_000);
+            conn.setReadTimeout(15_000);
+            conn.setRequestProperty("User-Agent", USER_AGENT);
+            conn.setRequestProperty("Accept-Language", "ru-RU,ru;q=0.9,en-US;q=0.8,en;q=0.7");
+            if (referer != null && !referer.isEmpty()) {
+                conn.setRequestProperty("Referer", referer);
+            }
+            int code = conn.getResponseCode();
+            if (code < 200 || code >= 300) {
+                throw new Exception("HTTP " + code);
+            }
+            return readStream(conn.getInputStream());
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+    }
+
+    private static String httpPostForm(String urlStr, String formBody, String referer) throws Exception {
+        HttpURLConnection conn = null;
+        try {
+            conn = (HttpURLConnection) new URL(urlStr).openConnection();
+            conn.setRequestMethod("POST");
+            conn.setDoOutput(true);
+            conn.setInstanceFollowRedirects(true);
+            conn.setConnectTimeout(12_000);
+            conn.setReadTimeout(15_000);
+            conn.setRequestProperty("User-Agent", USER_AGENT);
+            conn.setRequestProperty("Accept-Language", "ru-RU,ru;q=0.9,en-US;q=0.8,en;q=0.7");
+            conn.setRequestProperty("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8");
+            conn.setRequestProperty("X-Requested-With", "XMLHttpRequest");
+            if (referer != null && !referer.isEmpty()) {
+                conn.setRequestProperty("Referer", referer);
+            }
+            byte[] bytes = formBody.getBytes(StandardCharsets.UTF_8);
+            try (OutputStream os = conn.getOutputStream()) {
+                os.write(bytes);
+            }
+            int code = conn.getResponseCode();
+            if (code < 200 || code >= 300) {
+                throw new Exception("HTTP " + code);
+            }
+            return readStream(conn.getInputStream());
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+    }
+
+    private static String readStream(InputStream in) throws Exception {
+        if (in == null) return "";
+        try (InputStream is = in) {
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = is.read(buf)) != -1) {
+                bos.write(buf, 0, n);
+            }
+            return bos.toString("UTF-8");
+        }
+    }
+}

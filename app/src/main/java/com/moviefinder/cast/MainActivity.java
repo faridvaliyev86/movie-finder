@@ -2886,6 +2886,18 @@ public final class MainActivity extends AppCompatActivity {
         }
 
         @JavascriptInterface
+        public void loadKinoGoMovie(String requestId, String imdbId, String title, int year, boolean isSeries) {
+            workers.execute(() -> {
+                try {
+                    String json = KinoGoClient.resolveAndLoad(imdbId, title, year, isSeries);
+                    replyToJs(requestId, true, json);
+                } catch (Exception e) {
+                    replyToJs(requestId, false, e.getMessage() != null ? e.getMessage() : "KinoGo failed");
+                }
+            });
+        }
+
+        @JavascriptInterface
         public void loadRezkaMovie(String requestId, String url) {
             runOnUiThread(() -> {
                 if (siteWebView == null || isDestroyed()) {

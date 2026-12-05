@@ -82,4 +82,18 @@ public class LocalStreamProxyTest {
         assertEquals(-1L, LocalStreamProxy.parseTotalFromContentRange(null));
         assertEquals(-1L, LocalStreamProxy.parseTotalFromContentRange("invalid"));
     }
+
+    @Test
+    public void filterHlsAudioTracksSelectsRequestedTrackForCast() {
+        String m3u8 = "#EXTM3U\n"
+            + "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"audio0\",NAME=\"rus0\",DEFAULT=YES,AUTOSELECT=YES,URI=\"a1.m3u8\"\n"
+            + "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"audio0\",NAME=\"eng1\",DEFAULT=NO,AUTOSELECT=NO,URI=\"a2.m3u8\"\n"
+            + "#EXT-X-STREAM-INF:BANDWIDTH=1000000,AUDIO=\"audio0\"\n"
+            + "v1.m3u8\n";
+        String filtered = LocalStreamProxy.filterHlsAudioTracks(m3u8, 1);
+        assertFalse(filtered.contains("NAME=\"rus0\""));
+        assertTrue(filtered.contains("NAME=\"eng1\",DEFAULT=YES,AUTOSELECT=YES"));
+        assertEquals(1, LocalStreamProxy.parseFragmentIntParam("https://cdn.test/m.m3u8#mf_audio=1&mf_height=720", "mf_audio", -1));
+        assertEquals("https://cdn.test/m.m3u8", LocalStreamProxy.stripUrlFragment("https://cdn.test/m.m3u8#mf_audio=1"));
+    }
 }

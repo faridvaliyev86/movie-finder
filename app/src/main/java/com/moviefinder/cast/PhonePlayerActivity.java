@@ -49,11 +49,15 @@ import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.media3.common.AudioAttributes;
 import androidx.media3.common.C;
+import androidx.media3.common.Format;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.MimeTypes;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.PlaybackParameters;
 import androidx.media3.common.Player;
+import androidx.media3.common.TrackSelectionOverride;
+import androidx.media3.common.TrackSelectionParameters;
+import androidx.media3.common.Tracks;
 import androidx.media3.common.VideoSize;
 import androidx.media3.common.util.UnstableApi;
 import androidx.media3.datasource.DefaultDataSource;
@@ -261,6 +265,9 @@ public final class PhonePlayerActivity extends AppCompatActivity {
     private int insetBottom = 0;
 
     private String streamUrl = "";
+    private String activeCleanStreamUrl = "";
+    private int desiredAudioIdx = -1;
+    private int desiredVideoHeight = 0;
     private String fallbackUrl = "";
     private boolean triedFallback = false;
     private String title = "Movie";
@@ -1399,9 +1406,29 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         if (player == null || url == null || url.isEmpty()) return;
         triedFallback = false;
         streamUrl = url;
-        MediaItem.Builder itemBuilder = new MediaItem.Builder().setUri(Uri.parse(url));
-        if (url.toLowerCase(Locale.ROOT).contains(".m3u8")) {
+        desiredAudioIdx = LocalStreamProxy.parseFragmentIntParam(url, "mf_audio", -1);
+        desiredVideoHeight = LocalStreamProxy.parseFragmentIntParam(url, "mf_height", 0);
+        String cleanUrl = LocalStreamProxy.stripUrlFragment(url);
+        int state = player.getPlaybackState();
+        if (!cleanUrl.isEmpty() && cleanUrl.equals(activeCleanStreamUrl)
+            && state != Player.STATE_IDLE && state != Player.STATE_ENDED) {
+            applyDesiredTrackSelections();
+            if (spinner != null) spinner.setVisibility(View.GONE);
+            return;
+        }
+        activeCleanStreamUrl = cleanUrl;
+        player.setTrackSelectionParameters(
+            player.getTrackSelectionParameters().buildUpon()
+                .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
+                .clearOverridesOfType(C.TRACK_TYPE_VIDEO)
+                .build()
+        );
+        MediaItem.Builder itemBuilder = new MediaItem.Builder().setUri(Uri.parse(cleanUrl));
+        String lower = cleanUrl.toLowerCase(Locale.ROOT);
+        if (lower.contains(".m3u8")) {
             itemBuilder.setMimeType(MimeTypes.APPLICATION_M3U8);
+        } else if (lower.contains(".mpd")) {
+            itemBuilder.setMimeType(MimeTypes.APPLICATION_MPD);
         }
         player.setMediaItem(itemBuilder.build());
         if (seekPosMs > 2500L) {
@@ -1410,6 +1437,95 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         player.setPlaybackParameters(new PlaybackParameters(currentSpeed));
         player.prepare();
         player.setPlayWhenReady(true);
+    }
+
+    private static int parseTrailingDigits(String s) {
+        if (s == null || s.isEmpty()) return -1;
+        int end = s.length();
+        int start = end;
+        while (start > 0 && Character.isDigit(s.charAt(start - 1))) {
+            start--;
+        }
+        if (start == end) return -1;
+        try {
+            return Integer.parseInt(s.substring(start, end));
+        } catch (NumberFormatException ignored) {
+            return -1;
+        }
+    }
+
+    private void applyDesiredTrackSelections() {
+        if (player == null) return;
+        if (desiredAudioIdx < 0 && desiredVideoHeight <= 0) return;
+        Tracks tracks = player.getCurrentTracks();
+        if (tracks == null) return;
+
+        TrackSelectionParameters curParams = player.getTrackSelectionParameters();
+        TrackSelectionParameters.Builder builder = curParams.buildUpon();
+        boolean changed = false;
+
+        if (desiredAudioIdx >= 0) {
+            List<Tracks.Group> audioGroups = new ArrayList<>();
+            Tracks.Group matchedAudio = null;
+            for (Tracks.Group g : tracks.getGroups()) {
+                if (g.getType() != C.TRACK_TYPE_AUDIO || g.length == 0) continue;
+                audioGroups.add(g);
+                if (matchedAudio == null) {
+                    Format f = g.getTrackFormat(0);
+                    if (String.valueOf(desiredAudioIdx).equals(f.id)
+                        || parseTrailingDigits(f.language) == desiredAudioIdx
+                        || parseTrailingDigits(f.label) == desiredAudioIdx) {
+                        matchedAudio = g;
+                    }
+                }
+            }
+            if (matchedAudio == null && desiredAudioIdx < audioGroups.size()) {
+                matchedAudio = audioGroups.get(desiredAudioIdx);
+            }
+            if (matchedAudio != null) {
+                builder.clearOverridesOfType(C.TRACK_TYPE_AUDIO);
+                builder.addOverride(new TrackSelectionOverride(matchedAudio.getMediaTrackGroup(), 0));
+                changed = true;
+            }
+        }
+
+        if (desiredVideoHeight > 0) {
+            Tracks.Group bestGroup = null;
+            int bestTrackIdx = -1;
+            int bestHeight = -1;
+            int minDist = Integer.MAX_VALUE;
+            for (Tracks.Group g : tracks.getGroups()) {
+                if (g.getType() != C.TRACK_TYPE_VIDEO) continue;
+                for (int i = 0; i < g.length; i++) {
+                    if (!g.isTrackSupported(i)) continue;
+                    int h = g.getTrackFormat(i).height;
+                    if (h <= 0) continue;
+                    int dist = Math.abs(h - desiredVideoHeight);
+                    boolean withinCap = h <= desiredVideoHeight + 36;
+                    boolean curWithinCap = bestHeight > 0 && bestHeight <= desiredVideoHeight + 36;
+                    if (bestTrackIdx < 0
+                        || (withinCap && !curWithinCap)
+                        || (withinCap == curWithinCap && dist < minDist)) {
+                        bestGroup = g;
+                        bestTrackIdx = i;
+                        bestHeight = h;
+                        minDist = dist;
+                    }
+                }
+            }
+            if (bestGroup != null && bestTrackIdx >= 0) {
+                builder.clearOverridesOfType(C.TRACK_TYPE_VIDEO);
+                builder.addOverride(new TrackSelectionOverride(bestGroup.getMediaTrackGroup(), bestTrackIdx));
+                changed = true;
+            }
+        }
+
+        if (changed) {
+            TrackSelectionParameters nextParams = builder.build();
+            if (!nextParams.equals(curParams)) {
+                player.setTrackSelectionParameters(nextParams);
+            }
+        }
     }
 
     private void initPlayer() {
@@ -1562,6 +1678,11 @@ public final class PhonePlayerActivity extends AppCompatActivity {
             }
 
             @Override
+            public void onTracksChanged(@NonNull Tracks tracks) {
+                applyDesiredTrackSelections();
+            }
+
+            @Override
             public void onVideoSizeChanged(@NonNull VideoSize size) {
                 if (size.width > 0 && size.height > 0) {
                     videoWidth = size.width;
@@ -1573,15 +1694,12 @@ public final class PhonePlayerActivity extends AppCompatActivity {
             @Override
             public void onPlayerError(@NonNull PlaybackException error) {
                 if (!triedFallback && !fallbackUrl.isEmpty() && !fallbackUrl.equals(streamUrl) && player != null) {
-                    triedFallback = true;
                     long pos = Math.max(0L, player.getCurrentPosition());
-                    streamUrl = fallbackUrl;
-                    showHud(tr("Switching to MP4 stream...", "Переход на MP4 поток..."));
+                    showHud(tr("Switching to fallback stream...", "Переход на запасной поток..."));
                     spinner.setVisibility(View.VISIBLE);
-                    player.setMediaItem(MediaItem.fromUri(Uri.parse(fallbackUrl)));
-                    if (pos > 2000) player.seekTo(pos);
-                    player.prepare();
-                    player.play();
+                    activeCleanStreamUrl = "";
+                    loadMediaIntoPlayer(fallbackUrl, pos);
+                    triedFallback = true;
                     return;
                 }
                 spinner.setVisibility(View.GONE);
@@ -2429,6 +2547,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
             player.release();
             player = null;
         }
+        activeCleanStreamUrl = "";
         setIntent(intent);
         readExtras();
         if (subtitleOffsetMs == 0 && !mediaKey.isEmpty()) {
@@ -2826,6 +2945,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
             player.release();
             player = null;
         }
+        activeCleanStreamUrl = "";
         super.onDestroy();
     }
 
