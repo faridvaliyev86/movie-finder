@@ -3636,16 +3636,15 @@
     els.detailTabEpisodes.hidden = !currentMovie.isSeries;
     selectDetailTab(currentMovie.isSeries ? 'episodes' : 'similar');
     els.detailCastBtn.classList.toggle('connected', Boolean(lastCastState.connected));
-    const tvNow = Boolean(document.body && document.body.classList.contains('is-tv'));
-    els.detailPlayBtn.disabled = !tvNow;
+    els.detailPlayBtn.disabled = false;
     els.detailDownloadBtn.disabled = true;
-    els.detailPlayLabel.textContent = tvNow ? t('play') : t('loadingStream');
+    els.detailPlayLabel.textContent = t('play');
     els.detailHdBadge.hidden = true;
     els.detailCcBadge.hidden = true;
     els.detailStreamBar.hidden = true;
     renderMovieHeader();
     els.detailDesc.classList.remove('expanded');
-    els.detailStatus.hidden = tvNow;
+    els.detailStatus.hidden = true;
     els.detailStatus.textContent = item.url
       ? t('loadingStreams')
       : t('findingStreams', { title: currentMovie.title });
@@ -4434,14 +4433,13 @@
     movieRef.streams = [];
     movieRef.isLoadingStreams = true;
 
-    const tvNow = document.body && document.body.classList.contains('is-tv');
-    els.detailStatus.hidden = tvNow;
+    els.detailStatus.hidden = true;
     els.detailStatus.textContent = tried.size > 0
       ? t('tryingTranslator', { name: tr.name })
       : t('loadingStreams');
-    els.detailPlayBtn.disabled = !tvNow;
+    els.detailPlayBtn.disabled = false;
     els.detailDownloadBtn.disabled = true;
-    els.detailPlayLabel.textContent = tvNow ? t('play') : t('loadingStream');
+    els.detailPlayLabel.textContent = t('play');
 
     try {
       const raw = await callNativeAsync(id => native.fetchRezkaStreams(
@@ -4764,11 +4762,10 @@
     els.detailStreamBar.hidden = visiblePills === 0;
 
     if (currentMovie.isLoadingStreams) {
-      const tvNow = Boolean(document.body && document.body.classList.contains('is-tv'));
-      els.detailPlayLabel.textContent = tvNow ? t('play') : t('loadingStream');
-      els.detailPlayBtn.disabled = !tvNow;
+      els.detailPlayLabel.textContent = t('play');
+      els.detailPlayBtn.disabled = false;
       els.detailDownloadBtn.disabled = true;
-      if (tvNow) els.detailStatus.hidden = true;
+      els.detailStatus.hidden = true;
     } else if (currentMovie.streams.length > 0) {
       const chosen = currentMovie.streams[currentMovie.selectedQualityIndex] || currentMovie.streams[0];
       const tvConnected = Boolean(lastCastState.connected);

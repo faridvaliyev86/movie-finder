@@ -291,6 +291,8 @@ public final class PhonePlayerActivity extends AppCompatActivity {
     private boolean screenLocked = false;
     private boolean completedSent = false;
     private boolean inPipMode = false;
+    private boolean wasLandscapeBeforePip = false;
+    private boolean pendingLandscapeRestoreAfterPip = false;
     private int videoWidth = 16;
     private int videoHeight = 9;
     private String lastAddedSubJson = "";
@@ -2384,6 +2386,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
     private void enterPipOrClose() {
         if (canEnterPipAutomatically()) {
             try {
+                wasLandscapeBeforePip = isCurrentlyLandscape();
                 enterPictureInPictureMode(buildPipParams(player.isPlaying()));
                 return;
             } catch (Exception ignored) {
@@ -2394,6 +2397,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
 
     private void enterPipNow() {
         try {
+            wasLandscapeBeforePip = isCurrentlyLandscape();
             enterPictureInPictureMode(buildPipParams(player != null && player.isPlaying()));
         } catch (Exception ignored) {
         }
@@ -2474,6 +2478,12 @@ public final class PhonePlayerActivity extends AppCompatActivity {
                 return;
             }
             if (subtitleView != null) subtitleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, subtitleSizeSp);
+            if (!isTvDevice && wasLandscapeBeforePip) {
+                pendingLandscapeRestoreAfterPip = true;
+                restoreLandscapeAfterPip();
+                handler.post(this::restoreLandscapeAfterPip);
+                handler.postDelayed(this::restoreLandscapeAfterPip, 180L);
+            }
             enterImmersiveMode();
             updateRotateButtonLabel();
         }
@@ -2533,8 +2543,32 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         return getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE;
     }
 
+    @SuppressLint("SourceLockedOrientationActivity")
+    private void restoreLandscapeAfterPip() {
+        if (isTvDevice || isFinishing() || isDestroyed()) return;
+        boolean pipActive = inPipMode || (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isInPictureInPictureMode());
+        if (pipActive || !pendingLandscapeRestoreAfterPip) return;
+        if (isCurrentlyLandscape()) {
+            pendingLandscapeRestoreAfterPip = false;
+            wasLandscapeBeforePip = true;
+            updateRotateButtonLabel();
+            return;
+        }
+        manualOrientationLock = true;
+        manualTargetBand = 1;
+        currentOrientationBand = 1;
+        if (getRequestedOrientation() == ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE) {
+            setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
+        }
+        setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+    }
+
     private void updateRotateButtonLabel() {
         boolean landscape = isCurrentlyLandscape();
+        boolean pipActive = inPipMode || (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isInPictureInPictureMode());
+        if (!pipActive && !pendingLandscapeRestoreAfterPip) {
+            wasLandscapeBeforePip = landscape;
+        }
         if (rotateBtn != null) {
             rotateBtn.setContentDescription(landscape ? "Portrait" : "Landscape");
         }
@@ -2606,6 +2640,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
 
     @SuppressLint("SourceLockedOrientationActivity")
     private void toggleOrientationManual() {
+        pendingLandscapeRestoreAfterPip = false;
         lastSensorRotateMs = System.currentTimeMillis();
         manualOrientationLock = true;
         if (isCurrentlyLandscape()) {
@@ -2626,7 +2661,12 @@ public final class PhonePlayerActivity extends AppCompatActivity {
     @Override
     public void onConfigurationChanged(@NonNull Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
-        if (!inPipMode) {
+        boolean pipActive = inPipMode || (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isInPictureInPictureMode());
+        if (!pipActive) {
+            if (pendingLandscapeRestoreAfterPip && newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE) {
+                pendingLandscapeRestoreAfterPip = false;
+                wasLandscapeBeforePip = true;
+            }
             enterImmersiveMode();
         }
         updateRotateButtonLabel();
