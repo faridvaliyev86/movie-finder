@@ -140,12 +140,14 @@ def run_retrain(full_refresh: bool = False) -> bool:
         venv_py = ML_DIR / ".venv" / "Scripts" / "python.exe"
         py_exec = str(venv_py) if venv_py.exists() else sys.executable
 
+        no_window = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         enrich_cmd = [py_exec, "-u", str(ML_DIR / "enrich.py")]
         if not full_refresh:
             enrich_cmd.append("--incremental")
         log.info("Running enrich.py (full_refresh=%s)...", full_refresh)
         r1 = subprocess.run(
-            enrich_cmd, cwd=str(REPO_DIR), env=env, capture_output=True, text=True, timeout=600
+            enrich_cmd, cwd=str(REPO_DIR), env=env, capture_output=True, text=True, timeout=600,
+            creationflags=no_window,
         )
         if r1.returncode != 0:
             log.error("enrich.py failed (rc=%d): %s", r1.returncode, (r1.stderr or r1.stdout)[-600:])
@@ -154,7 +156,8 @@ def run_retrain(full_refresh: bool = False) -> bool:
         train_cmd = [py_exec, "-u", str(ML_DIR / "train_and_rank.py")]
         log.info("Running train_and_rank.py...")
         r2 = subprocess.run(
-            train_cmd, cwd=str(REPO_DIR), env=env, capture_output=True, text=True, timeout=600
+            train_cmd, cwd=str(REPO_DIR), env=env, capture_output=True, text=True, timeout=600,
+            creationflags=no_window,
         )
         if r2.returncode != 0:
             log.error("train_and_rank.py failed (rc=%d): %s", r2.returncode, (r2.stderr or r2.stdout)[-600:])

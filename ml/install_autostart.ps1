@@ -3,17 +3,7 @@
 
 $ErrorActionPreference = "Stop"
 $RepoDir = Split-Path -Parent $PSScriptRoot
-# Prefer system Python if present (already allowed on Windows Firewall); retrain subprocesses always use ml\.venv
-$SysPy = "C:\Program Files\Python314\python.exe"
-if (Test-Path $SysPy) {
-    $PyExe = $SysPy
-} else {
-    $PyExe = Join-Path $PSScriptRoot ".venv\Scripts\pythonw.exe"
-    if (-not (Test-Path $PyExe)) {
-        $PyExe = Join-Path $PSScriptRoot ".venv\Scripts\python.exe"
-    }
-}
-$ScriptPath = Join-Path $PSScriptRoot "watch_and_serve.py"
+$VbsPath = Join-Path $PSScriptRoot "start_hidden.vbs"
 $TaskName = "MovieFinder-ML-Sync"
 
 # Stop any running instance of watch_and_serve.py first
@@ -21,7 +11,7 @@ Get-CimInstance Win32_Process -Filter "Name LIKE 'python%'" |
     Where-Object { $_.CommandLine -like "*watch_and_serve.py*" } |
     ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
 
-$action = New-ScheduledTaskAction -Execute $PyExe -Argument "`"$ScriptPath`"" -WorkingDirectory $RepoDir
+$action = New-ScheduledTaskAction -Execute "wscript.exe" -Argument "`"$VbsPath`"" -WorkingDirectory $RepoDir
 $trigger = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
 $settings = New-ScheduledTaskSettingsSet `
     -AllowStartIfOnBatteries `
@@ -32,7 +22,7 @@ $settings = New-ScheduledTaskSettingsSet `
     -RestartInterval (New-TimeSpan -Minutes 1)
 
 Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Settings $settings -Force | Out-Null
-Write-Output "Registered Windows Scheduled Task: $TaskName (AtLogOn -> $PyExe $ScriptPath)"
+Write-Output "Registered silent Windows Scheduled Task: $TaskName (AtLogOn -> wscript.exe $VbsPath)"
 
 # Best-effort Windows Firewall rule on Private LAN (requires admin; non-fatal if standard user)
 try {
