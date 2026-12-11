@@ -298,7 +298,11 @@ public final class PhonePlayerActivity extends AppCompatActivity {
     private boolean hasNext = false;
     private boolean isSeeking = false;
     private boolean controlsVisible = true;
+    private boolean pickerDialogOpen = false;
     private boolean screenLocked = false;
+    private boolean speedBoostActive = false;
+    private long lastSpeedBoostEndMs = 0L;
+    private View gestureTargetView;
     private boolean completedSent = false;
     private boolean inPipMode = false;
     private boolean wasLandscapeBeforePip = false;
@@ -347,6 +351,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
     private int maxVolume = 15;
 
     private final Runnable hideControlsTask = () -> setControlsVisible(false);
+    private final Runnable startSpeedBoostTask = this::startSpeedBoost;
     private final Runnable hideUnlockTask = () -> {
         if (unlockBtn != null) unlockBtn.setVisibility(View.GONE);
     };
@@ -561,13 +566,16 @@ public final class PhonePlayerActivity extends AppCompatActivity {
     private void showPickerMenu(String titleText, String[] items, int selectedIdx, PickerCallback onPick) {
         handler.removeCallbacks(hideControlsTask);
         if (!isTvDevice || tvDrawerBackdrop == null || tvDrawerList == null) {
+            pickerDialogOpen = true;
             new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
                 .setTitle(titleText)
                 .setItems(items, (d, which) -> {
                     onPick.onPick(which);
+                })
+                .setOnDismissListener(d -> {
+                    pickerDialogOpen = false;
                     scheduleHideControls();
                 })
-                .setOnDismissListener(d -> scheduleHideControls())
                 .show();
             return;
         }
@@ -628,6 +636,18 @@ public final class PhonePlayerActivity extends AppCompatActivity {
             return getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_LEANBACK);
         } catch (Exception ignored) {}
         return false;
+    }
+
+    @Override
+    public boolean dispatchTouchEvent(MotionEvent ev) {
+        boolean handled = super.dispatchTouchEvent(ev);
+        if (!isTvDevice && controlsVisible && !isSeeking && !pickerDialogOpen && !speedBoostActive) {
+            int act = ev.getActionMasked();
+            if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) {
+                scheduleHideControls();
+            }
+        }
+        return handled;
     }
 
     @Override
@@ -1197,6 +1217,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
     private void setScreenLocked(boolean locked) {
         screenLocked = locked;
         if (locked) {
+            stopSpeedBoost();
             setControlsVisible(false);
             if (nextUpBanner != null) nextUpBanner.setVisibility(View.GONE);
             revealUnlockButton();
@@ -1291,9 +1312,13 @@ public final class PhonePlayerActivity extends AppCompatActivity {
 
     @SuppressLint("ClickableViewAccessibility")
     private void setupGestures(View target) {
+        gestureTargetView = target;
         gestureDetector = new GestureDetector(this, new GestureDetector.SimpleOnGestureListener() {
             @Override
             public boolean onSingleTapConfirmed(@NonNull MotionEvent e) {
+                if (speedBoostActive || (System.currentTimeMillis() - lastSpeedBoostEndMs) < 300L) {
+                    return true;
+                }
                 if (screenLocked) {
                     revealUnlockButton();
                     return true;
@@ -1304,6 +1329,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
 
             @Override
             public boolean onDoubleTap(@NonNull MotionEvent e) {
+                handler.removeCallbacks(startSpeedBoostTask);
                 if (screenLocked) {
                     revealUnlockButton();
                     return true;
@@ -1356,6 +1382,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
             if (screenLocked) return true;
             if (event.getPointerCount() > 1) {
                 gestureMode = 0;
+                stopSpeedBoost();
                 return true;
             }
             switch (event.getActionMasked()) {
@@ -1363,6 +1390,13 @@ public final class PhonePlayerActivity extends AppCompatActivity {
                     touchStartX = event.getX();
                     touchStartY = event.getY();
                     gestureMode = 0;
+                    handler.removeCallbacks(startSpeedBoostTask);
+                    if (!isTvDevice && !inPipMode && player != null && player.isPlaying()) {
+                        int vw = v.getWidth();
+                        if (vw > 0 && (touchStartX < vw * 0.45f || touchStartX > vw * 0.55f)) {
+                            handler.postDelayed(startSpeedBoostTask, 350L);
+                        }
+                    }
                     WindowManager.LayoutParams lp = getWindow().getAttributes();
                     startBrightness = lp.screenBrightness < 0f ? 0.5f : lp.screenBrightness;
                     if (audioManager != null) {
@@ -1372,6 +1406,10 @@ public final class PhonePlayerActivity extends AppCompatActivity {
                 case MotionEvent.ACTION_MOVE:
                     float dx = event.getX() - touchStartX;
                     float dy = touchStartY - event.getY();
+                    if (!speedBoostActive && (Math.abs(dx) > dp(18) || Math.abs(dy) > dp(18))) {
+                        handler.removeCallbacks(startSpeedBoostTask);
+                    }
+                    if (speedBoostActive) break;
                     int h = Math.max(1, v.getHeight());
                     int w = Math.max(1, v.getWidth());
                     if (gestureMode == 0 && Math.abs(dy) > dp(22) && Math.abs(dy) > Math.abs(dx) * 1.4f) {
@@ -1396,10 +1434,44 @@ public final class PhonePlayerActivity extends AppCompatActivity {
                 case MotionEvent.ACTION_UP:
                 case MotionEvent.ACTION_CANCEL:
                     gestureMode = 0;
+                    stopSpeedBoost();
                     break;
             }
             return true;
         });
+    }
+
+    private void startSpeedBoost() {
+        if (isTvDevice || screenLocked || inPipMode || activityStopped || gestureMode != 0) return;
+        if (player == null || !player.isPlaying()) return;
+        speedBoostActive = true;
+        float boost = currentSpeed < 2.0f ? 2.0f : 2.5f;
+        player.setPlaybackParameters(new PlaybackParameters(boost));
+        if (gestureTargetView != null) {
+            gestureTargetView.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
+        }
+        if (gestureHud != null) {
+            handler.removeCallbacks(hideHudTask);
+            gestureHud.setText(String.format(Locale.US, "%.2gx »", boost));
+            gestureHud.setVisibility(View.VISIBLE);
+        }
+    }
+
+    private void stopSpeedBoost() {
+        handler.removeCallbacks(startSpeedBoostTask);
+        if (!speedBoostActive) return;
+        speedBoostActive = false;
+        lastSpeedBoostEndMs = System.currentTimeMillis();
+        if (player != null) {
+            player.setPlaybackParameters(new PlaybackParameters(currentSpeed));
+        }
+        handler.removeCallbacks(hideHudTask);
+        if (gestureHud != null) {
+            gestureHud.setVisibility(View.GONE);
+        }
+        if (controlsVisible) {
+            scheduleHideControls();
+        }
     }
 
     private void loadMediaIntoPlayer(String url, long seekPosMs) {
@@ -1675,6 +1747,9 @@ public final class PhonePlayerActivity extends AppCompatActivity {
                 updatePipParams(isPlaying);
                 updatePlayPauseLabel();
                 syncPlaybackNotification();
+                if (isPlaying && controlsVisible) {
+                    scheduleHideControls();
+                }
             }
 
             @Override
@@ -1943,8 +2018,8 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         sld.addState(new int[]{}, normal);
         tv.setBackground(sld);
         tv.setOnClickListener(v -> {
-            scheduleHideControls();
             listener.onClick(v);
+            scheduleHideControls();
         });
         return tv;
     }
@@ -1968,8 +2043,8 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         sld.addState(new int[]{}, normal);
         iv.setBackground(sld);
         iv.setOnClickListener(v -> {
-            scheduleHideControls();
             listener.onClick(v);
+            scheduleHideControls();
         });
         return iv;
     }
@@ -1996,8 +2071,8 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         iv.setBackground(sld);
         iv.setLayoutParams(new LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp)));
         iv.setOnClickListener(v -> {
-            scheduleHideControls();
             listener.onClick(v);
+            scheduleHideControls();
         });
         return iv;
     }
@@ -2015,6 +2090,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         if (player.isPlaying()) player.pause();
         else player.play();
         updatePlayPauseLabel();
+        if (controlsVisible) scheduleHideControls();
     }
 
     private void updatePlayPauseLabel() {
@@ -2044,8 +2120,10 @@ public final class PhonePlayerActivity extends AppCompatActivity {
 
     private void scheduleHideControls() {
         handler.removeCallbacks(hideControlsTask);
-        if (controlsVisible && player != null && player.isPlaying() && !isSeeking) {
-            handler.postDelayed(hideControlsTask, isTvDevice ? 5500L : 3500L);
+        boolean tvDrawerOpen = tvDrawerBackdrop != null && tvDrawerBackdrop.getVisibility() == View.VISIBLE;
+        boolean ended = player != null && player.getPlaybackState() == Player.STATE_ENDED;
+        if (controlsVisible && !inPipMode && !screenLocked && !isSeeking && !pickerDialogOpen && !tvDrawerOpen && !speedBoostActive && !ended) {
+            handler.postDelayed(hideControlsTask, isTvDevice ? 5500L : 5000L);
         }
     }
 
@@ -2596,6 +2674,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig);
         inPipMode = isInPictureInPictureMode;
         if (isInPictureInPictureMode) {
+            stopSpeedBoost();
             if (overlay != null) overlay.setVisibility(View.GONE);
             if (nextUpBanner != null) nextUpBanner.setVisibility(View.GONE);
             if (skipIntroBar != null) skipIntroBar.setVisibility(View.GONE);
@@ -2622,6 +2701,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
             }
             enterImmersiveMode();
             updateRotateButtonLabel();
+            if (controlsVisible) scheduleHideControls();
         }
     }
 
@@ -2912,6 +2992,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
     @Override
     protected void onPause() {
         super.onPause();
+        stopSpeedBoost();
         if (orientationListener != null) {
             orientationListener.disable();
         }
