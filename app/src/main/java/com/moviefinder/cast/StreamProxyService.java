@@ -397,8 +397,10 @@ public final class StreamProxyService extends Service {
                 mainHandler.removeCallbacks(pauseLockReleaseTask);
                 acquireWifiLock();
             } else {
+                // Keep Wi-Fi + CPU lock for up to 2 hours while paused (e.g. dinner break)
+                // so Android Doze doesn't sever Cast/DLNA heartbeats.
                 mainHandler.removeCallbacks(pauseLockReleaseTask);
-                mainHandler.postDelayed(pauseLockReleaseTask, 900_000L);
+                mainHandler.postDelayed(pauseLockReleaseTask, 7_200_000L);
             }
             currentPosMs = Math.max(0L, posMs);
             currentDurMs = Math.max(0L, durMs);

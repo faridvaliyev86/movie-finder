@@ -119,6 +119,14 @@ public final class CastController {
             this.hasNext = hasNext;
             this.durationSec = Math.max(0.0, durationSec);
         }
+
+        public PendingCastRequest withResumeSec(double nextResumeSec) {
+            return new PendingCastRequest(
+                url, mp4Url, title, subtitle, posterUrl, contentType, referer, userAgent, cookie,
+                subtitlesJson, activeSubtitleIndex, subtitleOffsetMs, Math.max(0.0, nextResumeSec),
+                useProxy, hasNext, durationSec
+            );
+        }
     }
 
     private final AppCompatActivity activity;
@@ -129,6 +137,9 @@ public final class CastController {
     private SessionManager sessionManager;
     private volatile CastSession currentSession;
     private PendingCastRequest pendingCast;
+    private PendingCastRequest lastCastRequest;
+    private volatile double lastKnownPosSec = 0.0;
+    private volatile String lastDeviceName = "";
     private volatile boolean connectedFlag = false;
     private volatile String cachedStateJson = "{\"connected\":false,\"playerState\":\"IDLE\"}";
     private String lastTitle = "";
@@ -146,6 +157,7 @@ public final class CastController {
     private String lastConnectedRouteId = "";
     private long lastActiveMediaMs = 0L;
     private long lastHeartbeatMs = 0L;
+    private long lastPauseKeepAliveMs = 0L;
     private int autoReconnectAttempts = 0;
     private static final long[] RECONNECT_DELAYS_MS = {2500L, 6000L, 12000L, 20000L};
     private MediaRouter.Callback passiveDiscoveryCallback;
@@ -201,9 +213,17 @@ public final class CastController {
             if (!polling) return;
             long now = System.currentTimeMillis();
             RemoteMediaClient client = getRemoteMediaClient();
-            if (client != null && now - lastHeartbeatMs >= 45_000L) {
-                lastHeartbeatMs = now;
-                try { client.requestStatus(); } catch (Exception ignored) {}
+            if (client != null) {
+                if (now - lastHeartbeatMs >= 45_000L) {
+                    lastHeartbeatMs = now;
+                    try { client.requestStatus(); } catch (Exception ignored) {}
+                }
+                // Gentle keep-alive every 4 minutes while paused to delay Chromecast's receiver idle timeout
+                if (client.getPlayerState() == MediaStatus.PLAYER_STATE_PAUSED
+                    && now - lastPauseKeepAliveMs >= 240_000L) {
+                    lastPauseKeepAliveMs = now;
+                    try { client.pause(); } catch (Exception ignored) {}
+                }
             }
             emitState();
             // Slow down (not stop) while the app is in the background: lock-screen card and resume
@@ -241,6 +261,7 @@ public final class CastController {
             handler.removeCallbacks(delayedProxyStopTask);
             attachSession(session);
             String name = getDeviceName(session);
+            lastDeviceName = name;
             saveLastCastDevice(name);
             listener.onCastEvent("connected", "Connected to " + name);
             if (pendingCast != null) {
@@ -274,16 +295,20 @@ public final class CastController {
             detachSession();
             handler.removeCallbacks(delayedProxyStopTask);
             handler.removeCallbacks(autoReconnectTask);
-            boolean recentlyPlaying = (System.currentTimeMillis() - lastActiveMediaMs) < 30_000L;
+            if (!userInitiatedDisconnect && lastCastRequest != null && lastKnownPosSec > 5.0) {
+                lastCastRequest = lastCastRequest.withResumeSec(lastKnownPosSec);
+            }
+            boolean recentlyActive = (System.currentTimeMillis() - lastActiveMediaMs) < 90_000L;
             boolean proxyActive = LocalStreamProxy.getInstance().isActivelyStreaming();
-            boolean unexpectedDrop = !userInitiatedDisconnect && (error != 0 || proxyActive || recentlyPlaying);
+            boolean hasPausedMovie = !userInitiatedDisconnect && lastCastRequest != null;
+            boolean unexpectedDrop = !userInitiatedDisconnect && (error != 0 || proxyActive || recentlyActive || hasPausedMovie);
             userInitiatedDisconnect = false;
             if (!unexpectedDrop) {
                 holdingProxyForReconnect = false;
                 StreamProxyService.stop(activity);
                 listener.onCastEvent("disconnected", "Disconnected from TV");
             } else {
-                // Keep local stream proxy alive during unexpected drops and silently rejoin the TV session
+                // Keep local stream proxy alive during unexpected or pause-idle drops and silently rejoin the TV
                 holdingProxyForReconnect = true;
                 Log.w(TAG, "Cast session ended unexpectedly (code " + error + "), holding proxy & auto-reconnecting");
                 handler.postDelayed(delayedProxyStopTask, 90_000L);
@@ -396,6 +421,13 @@ public final class CastController {
         activityVisible = visible;
         if (visible) {
             startPassiveDiscovery();
+            // If the TV dropped while paused in the background (e.g. Chromecast idle timeout during dinner),
+            // quietly re-establish the Cast link as soon as the user returns to the app so 1-tap Play resumes.
+            if (!isConnected() && !userInitiatedDisconnect && lastCastRequest != null && !lastConnectedRouteId.isEmpty()) {
+                autoReconnectAttempts = 0;
+                handler.removeCallbacks(autoReconnectTask);
+                handler.postDelayed(autoReconnectTask, 900L);
+            }
         } else {
             stopPassiveDiscovery();
         }
@@ -700,6 +732,9 @@ public final class CastController {
                         listener.onCastEvent("error", "Lost connection to TV.");
                         return;
                     }
+                    lastCastRequest = req;
+                    lastKnownPosSec = Math.max(0.0, req.resumeSec);
+                    lastPauseKeepAliveMs = System.currentTimeMillis();
                     lastTitle = nextTitle;
                     lastSubtitle = nextSubtitle;
                     lastPosterUrl = nextPoster;
@@ -732,13 +767,40 @@ public final class CastController {
         activity.runOnUiThread(() -> {
             RemoteMediaClient client = getRemoteMediaClient();
             if (client != null) {
-                client.togglePlayback();
+                int st = client.getPlayerState();
+                boolean hasMedia = client.getMediaInfo() != null
+                    && st != MediaStatus.PLAYER_STATE_IDLE
+                    && st != MediaStatus.PLAYER_STATE_UNKNOWN;
+                if (hasMedia) {
+                    lastPauseKeepAliveMs = System.currentTimeMillis();
+                    client.togglePlayback();
+                    return;
+                }
+                // Connected to TV, but Chromecast's receiver timed out to IDLE during a long pause:
+                // reload and resume at the exact paused timestamp!
+                if (lastCastRequest != null) {
+                    PendingCastRequest resumeReq = lastCastRequest.withResumeSec(lastKnownPosSec);
+                    listener.onCastEvent("info", "Resuming on " + getDeviceName(currentSession) + "...");
+                    startCastMediaOnWorker(resumeReq, false);
+                    return;
+                }
+            }
+            // TV disconnected during a long pause: reconnect to the same TV & resume right where we paused!
+            if (!userInitiatedDisconnect && lastCastRequest != null && !lastConnectedRouteId.isEmpty()) {
+                PendingCastRequest resumeReq = lastCastRequest.withResumeSec(lastKnownPosSec);
+                String targetName = lastDeviceName.isEmpty() ? "TV" : lastDeviceName;
+                listener.onCastEvent("connecting", "Reconnecting to " + targetName + "...");
+                if (!connectToRouteId(lastConnectedRouteId, resumeReq)) {
+                    castMedia(resumeReq);
+                }
             }
         });
     }
 
     public void stopPlayback() {
         activity.runOnUiThread(() -> {
+            lastCastRequest = null;
+            lastKnownPosSec = 0.0;
             RemoteMediaClient client = getRemoteMediaClient();
             if (client != null) {
                 client.stop();
@@ -830,6 +892,8 @@ public final class CastController {
             autoReconnectAttempts = 0;
             handler.removeCallbacks(autoReconnectTask);
             pendingCast = null;
+            lastCastRequest = null;
+            lastKnownPosSec = 0.0;
             boolean endedViaSessionManager = false;
             try {
                 RemoteMediaClient client = getRemoteMediaClient();
@@ -885,9 +949,13 @@ public final class CastController {
                 int state = client.getPlayerState();
                 MediaInfo info = client.getMediaInfo();
                 boolean hasMedia = info != null && state != MediaStatus.PLAYER_STATE_IDLE && state != MediaStatus.PLAYER_STATE_UNKNOWN;
-                if (hasMedia) lastActiveMediaMs = System.currentTimeMillis();
+                double livePosSec = hasMedia ? Math.max(0.0, client.getApproximateStreamPosition() / 1000.0) : 0.0;
+                if (hasMedia) {
+                    lastActiveMediaMs = System.currentTimeMillis();
+                    if (livePosSec > 1.0) lastKnownPosSec = livePosSec;
+                }
                 obj.put("playerState", hasMedia ? playerStateName(state) : "IDLE");
-                obj.put("positionSec", hasMedia ? Math.max(0.0, client.getApproximateStreamPosition() / 1000.0) : 0.0);
+                obj.put("positionSec", livePosSec);
                 long dur = hasMedia ? client.getStreamDuration() : 0L;
                 obj.put("durationSec", dur > 0 ? dur / 1000.0 : 0.0);
 
@@ -935,6 +1003,8 @@ public final class CastController {
                     }
                     if (state == MediaStatus.PLAYER_STATE_IDLE && status.getIdleReason() == MediaStatus.IDLE_REASON_FINISHED) {
                         idleReason = "FINISHED";
+                        lastCastRequest = null;
+                        lastKnownPosSec = 0.0;
                     }
                 }
                 obj.put("activeTrackId", activeTrack);

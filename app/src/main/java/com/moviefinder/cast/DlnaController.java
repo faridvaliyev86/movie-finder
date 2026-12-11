@@ -742,7 +742,8 @@ public final class DlnaController {
         } catch (Exception e) {
             if (activeDevice != dev) return;
             int fails = ++consecutivePollFailures;
-            if (fails >= 5) {
+            int maxFails = "PAUSED".equals(playerState) ? 20 : 5;
+            if (fails >= maxFails) {
                 Log.w(TAG, "DLNA TV unreachable after " + fails + " polls; auto-disconnecting " + dev.friendlyName);
                 activeDevice = null;
                 stopPolling();
