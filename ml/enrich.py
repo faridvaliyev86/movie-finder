@@ -278,6 +278,7 @@ def fetch_cinemeta_meta(
                 "type": meta.get("type") or t,
                 "name": meta.get("name", ""),
                 "year": parse_year(meta.get("year") or meta.get("releaseInfo")),
+                "released": str(meta.get("released") or "")[:10],
                 "imdb_rating": parse_float(meta.get("imdbRating")),
                 "runtime_min": parse_runtime_min(meta.get("runtime")),
                 "genres": [str(g).strip() for g in genres if g],
@@ -301,6 +302,20 @@ def is_russian_film(meta: dict[str, Any]) -> bool:
     if RUSSIAN_COUNTRY_RE.search(country):
         return True
     if CYRILLIC_RE.search(name):
+        return True
+    return False
+
+
+def is_unreleased_title(meta: dict[str, Any]) -> bool:
+    from datetime import date
+    today = date.today()
+    yr = parse_year(meta.get("year"))
+    if yr is not None and yr > today.year:
+        return True
+    rel = str(meta.get("released") or "")[:10]
+    if len(rel) == 10 and rel[4] == "-" and rel[7] == "-" and rel > today.isoformat():
+        return True
+    if parse_float(meta.get("imdb_rating")) is None:
         return True
     return False
 
@@ -420,7 +435,7 @@ def main() -> None:
         candidates_enriched = []
         for meta in prev_cands:
             iid = str(meta.get("imdb_id") or "")
-            if not iid or iid in watched_ids or is_russian_film(meta):
+            if not iid or iid in watched_ids or is_russian_film(meta) or is_unreleased_title(meta):
                 continue
             nt = norm_title(meta.get("name", ""))
             yr = meta.get("year")
@@ -520,6 +535,8 @@ def main() -> None:
             continue
         if is_russian_film(meta):
             skipped_russian += 1
+            continue
+        if is_unreleased_title(meta):
             continue
         # Double-check against watched titles after full metadata name/year is loaded
         nt = norm_title(meta.get("name", ""))

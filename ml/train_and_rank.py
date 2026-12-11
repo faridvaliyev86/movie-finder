@@ -605,7 +605,17 @@ def main() -> None:
 
     scored_movies = []
     scored_series = []
+    today = date.today()
+    today_iso = today.isoformat()
     for idx, (cand, score) in enumerate(zip(candidates, final_scores)):
+        yr = cand.get("year")
+        if yr is not None and int(yr) > today.year:
+            continue
+        rel = str(cand.get("released") or "")[:10]
+        if len(rel) == 10 and rel[4] == "-" and rel[7] == "-" and rel > today_iso:
+            continue
+        if not cand.get("imdb_rating"):
+            continue
         # Prefer same media type for nearest-neighbor explanation if similarity is close
         sims = sim_matrix[idx].copy()
         ctype = cand.get("type", "movie")
@@ -635,6 +645,48 @@ def main() -> None:
 
     scored_movies.sort(key=lambda x: x["mlScore"], reverse=True)
     scored_series.sort(key=lambda x: x["mlScore"], reverse=True)
+
+    def diversify_ranking(items: list[dict[str, Any]], media_type: str) -> list[dict[str, Any]]:
+        """
+        Keep true mlScore untouched, but prevent selection-biased niche genres
+        (Animation, Documentary, Music/Musical) from dominating the top slots of
+        Picked for You far above Farid's actual watch share (~9% Animation).
+        """
+        pool = list(items)
+        ordered: list[dict[str, Any]] = []
+        anim_gap = 9 if media_type == "movie" else 10
+        doc_gap = 12 if media_type == "movie" else 6
+        last_anim_pos = -999
+        last_doc_pos = -999
+        while pool:
+            pos = len(ordered)
+            picked_idx = None
+            for i, it in enumerate(pool):
+                gs = set(it.get("genres") or [])
+                is_anim = "Animation" in gs
+                is_doc = bool(gs & {"Documentary", "Music", "Musical"})
+                if is_anim:
+                    # Never put Animation at #1 hero slot; keep spacing ~1 per 9-10 slots (~10% share)
+                    if pos < 2 or (pos - last_anim_pos) < anim_gap:
+                        continue
+                if is_doc:
+                    if pos < 4 or (pos - last_doc_pos) < doc_gap:
+                        continue
+                picked_idx = i
+                break
+            if picked_idx is None:
+                picked_idx = 0
+            chosen = pool.pop(picked_idx)
+            gs = set(chosen.get("genres") or [])
+            if "Animation" in gs:
+                last_anim_pos = pos
+            if gs & {"Documentary", "Music", "Musical"}:
+                last_doc_pos = pos
+            ordered.append(chosen)
+        return ordered
+
+    scored_movies = diversify_ranking(scored_movies, "movie")
+    scored_series = diversify_ranking(scored_series, "series")
 
     print("\n=== Top 15 Unwatched Movie Predictions ===")
     for i, m in enumerate(scored_movies[:15], 1):
