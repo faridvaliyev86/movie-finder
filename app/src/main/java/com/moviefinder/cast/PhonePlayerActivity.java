@@ -298,6 +298,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
     private boolean hasNext = false;
     private boolean isSeeking = false;
     private boolean controlsVisible = true;
+    private boolean swallowNextCenterKeyUp = false;
     private boolean pickerDialogOpen = false;
     private boolean screenLocked = false;
     private boolean speedBoostActive = false;
@@ -655,6 +656,11 @@ public final class PhonePlayerActivity extends AppCompatActivity {
     public boolean dispatchKeyEvent(android.view.KeyEvent event) {
         int code = event.getKeyCode();
         int action = event.getAction();
+        if (action == android.view.KeyEvent.ACTION_UP && swallowNextCenterKeyUp
+            && (code == android.view.KeyEvent.KEYCODE_DPAD_CENTER || code == android.view.KeyEvent.KEYCODE_ENTER)) {
+            swallowNextCenterKeyUp = false;
+            return true;
+        }
         if (action == android.view.KeyEvent.ACTION_DOWN) {
             if (code == android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE) {
                 togglePlayPause();
@@ -698,9 +704,10 @@ public final class PhonePlayerActivity extends AppCompatActivity {
                             skipIntroBar.setVisibility(View.GONE);
                             seekByMs(SKIP_INTRO_JUMP_MS);
                             showHud(tr("Intro skipped", "Заставка пропущена"));
+                            swallowNextCenterKeyUp = true;
                             return true;
                         }
-                        togglePlayPause();
+                        swallowNextCenterKeyUp = true;
                         setControlsVisible(true);
                         if (playPauseBtn != null) playPauseBtn.requestFocus();
                         return true;
