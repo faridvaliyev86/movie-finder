@@ -5,18 +5,20 @@ for Farid using his enriched ratings from MOVIES.md (read-only).
 Models compared on identical out-of-fold splits (strictly zero leakage):
   1. Mean Baseline
   2. IMDb Rating Linear Baseline
-  3. Structured + Genres/Countries + OOF Person TE (RidgeCV)
-  4. TF-IDF + Structured (RidgeCV)
-  5. LightGBM (regularized for ~600 samples)
-  6. Pretrained Sentence-Transformer Embeddings (all-MiniLM-L6-v2) + Structured (RidgeCV)
-  7. Blended Ensemble (Embeddings+Ridge + TF-IDF+Ridge + LightGBM)
+  3. Structured + Genre Pairs + Countries + OOF Delta Person TE (RidgeCV on taste delta)
+  4. TF-IDF + Structured (RidgeCV on taste delta)
+  5. LightGBM (regularized for ~650 samples, trained on taste delta)
+  6. Pretrained Sentence-Transformer Embeddings (all-MiniLM-L6-v2) + Structured (RidgeCV on taste delta)
+  7. Embedding kNN Taste-Delta (cosine^2 top-15 semantic neighbor delta)
+  8. Blended Ensemble (Embeddings+Ridge + TF-IDF+Ridge + LightGBM + Embedding kNN)
 
-Exports compact ranked recommendations to app/src/main/assets/ml_recs.json.
+Exports compact ranked recommendations to ml/cache/ml_recs.json.
 """
 
 from __future__ import annotations
 
 import hashlib
+import itertools
 import json
 import os
 import re
@@ -30,7 +32,6 @@ from typing import Any
 import lightgbm as lgb
 import numpy as np
 import pandas as pd
-from scipy.optimize import minimize
 from scipy.sparse import csr_matrix, hstack
 from scipy.stats import spearmanr
 from sklearn.decomposition import TruncatedSVD
@@ -73,6 +74,33 @@ def split_countries(text: str) -> list[str]:
         c = part.strip()
         if c:
             out.append(c)
+    return out
+
+
+def extract_genre_pairs(item: dict[str, Any]) -> list[str]:
+    gs = sorted({str(g).strip() for g in (item.get("genres") or []) if str(g).strip()})
+    return [f"{a}__{b}" for a, b in itertools.combinations(gs, 2)]
+
+
+def knn_delta_predict(
+    train_emb: np.ndarray,
+    train_delta: np.ndarray,
+    eval_emb: np.ndarray,
+    k: int = 15,
+    power: float = 2.0,
+    prior: float = 0.5,
+) -> np.ndarray:
+    """Predict taste delta (user_rating - imdb_baseline) from top-k cosine neighbors."""
+    k_eff = min(k, len(train_emb))
+    sims = eval_emb @ train_emb.T
+    out = np.zeros(len(eval_emb), dtype=np.float32)
+    for i in range(len(eval_emb)):
+        s = sims[i]
+        idx = np.argpartition(-s, k_eff - 1)[:k_eff]
+        top_s = np.maximum(0.0, s[idx])
+        w = top_s ** power
+        denom = float(np.sum(w)) + prior
+        out[i] = float(np.sum(w * train_delta[idx])) / denom
     return out
 
 
@@ -119,26 +147,30 @@ def extract_numeric_df(items: list[dict[str, Any]]) -> pd.DataFrame:
 def compute_person_te_features(
     train_items: list[dict[str, Any]],
     train_y: np.ndarray,
+    train_delta: np.ndarray,
     eval_items: list[dict[str, Any]],
     prior_weight: float = 5.0,
 ) -> np.ndarray:
-    """Smoothed target encoding for directors, writers, and cast (fit on train only)."""
-    global_mean = float(np.mean(train_y))
+    """Smoothed taste-delta TE + high(>=8)/low(<=5) counts for directors, writers, cast (train only)."""
+    global_mean = float(np.mean(train_delta))
 
-    def build_stats(field: str) -> dict[str, tuple[float, int, int]]:
+    def build_stats(field: str) -> dict[str, tuple[float, int, int, int]]:
         sums: dict[str, float] = defaultdict(float)
         cnts: dict[str, int] = defaultdict(int)
         highs: dict[str, int] = defaultdict(int)
-        for it, y in zip(train_items, train_y):
+        lows: dict[str, int] = defaultdict(int)
+        for it, y, d in zip(train_items, train_y, train_delta):
             for p in it.get(field) or []:
                 p = str(p).strip().lower()
                 if not p:
                     continue
-                sums[p] += float(y)
+                sums[p] += float(d)
                 cnts[p] += 1
                 if y >= 8.0:
                     highs[p] += 1
-        return {k: (sums[k], cnts[k], highs[k]) for k in cnts}
+                elif y <= 5.0:
+                    lows[p] += 1
+        return {k: (sums[k], cnts[k], highs[k], lows[k]) for k in cnts}
 
     dir_stats = build_stats("director")
     wri_stats = build_stats("writer")
@@ -150,15 +182,18 @@ def compute_person_te_features(
         for field, stats in (("director", dir_stats), ("writer", wri_stats), ("cast", cast_stats)):
             vals = []
             high_cnt = 0
+            low_cnt = 0
             for p in it.get(field) or []:
                 p = str(p).strip().lower()
                 if p in stats:
-                    s, c, h = stats[p]
+                    s, c, h, l = stats[p]
                     smoothed = (s + prior_weight * global_mean) / (c + prior_weight)
                     vals.append(smoothed)
                     high_cnt += h
+                    low_cnt += l
             row_feats.append(float(np.mean(vals)) if vals else global_mean)
             row_feats.append(float(high_cnt))
+            row_feats.append(float(low_cnt))
         feats.append(row_feats)
     return np.asarray(feats, dtype=np.float32)
 
@@ -352,6 +387,7 @@ def main() -> None:
         "tfidf_structured_ridge": np.zeros(len(rated), dtype=np.float32),
         "lightgbm": np.zeros(len(rated), dtype=np.float32),
         "embeddings_structured_ridge": np.zeros(len(rated), dtype=np.float32),
+        "knn_delta": np.zeros(len(rated), dtype=np.float32),
     }
 
     alphas = np.logspace(-1, 4, 30)
@@ -364,12 +400,15 @@ def main() -> None:
         # 1. Mean baseline
         oof["mean_baseline"][va_idx] = float(np.mean(y_tr))
 
-        # 2. IMDb rating linear baseline
+        # 2. IMDb rating linear baseline (also serves as taste-delta anchor for models 3-7)
         imp_imdb = SimpleImputer(strategy="median")
         imdb_tr = imp_imdb.fit_transform(rated_num_df.iloc[tr_idx][["imdb_rating"]])
         imdb_va = imp_imdb.transform(rated_num_df.iloc[va_idx][["imdb_rating"]])
         m_imdb = Ridge(alpha=1.0).fit(imdb_tr, y_tr)
-        oof["imdb_linear"][va_idx] = m_imdb.predict(imdb_va)
+        base_tr = m_imdb.predict(imdb_tr).astype(np.float32)
+        base_va = m_imdb.predict(imdb_va).astype(np.float32)
+        oof["imdb_linear"][va_idx] = base_va
+        d_tr = y_tr - base_tr
 
         # Structured features (fit strictly inside fold)
         imp = SimpleImputer(strategy="median")
@@ -377,45 +416,52 @@ def main() -> None:
         num_tr = scaler.fit_transform(imp.fit_transform(rated_num_df.iloc[tr_idx]))
         num_va = scaler.transform(imp.transform(rated_num_df.iloc[va_idx]))
 
-        # Multi-hot genres & countries (keep tags with >= 3 train occurrences)
+        # Multi-hot genres (>=3), genre pairs (>=5), & countries (>=3)
         g_counts: dict[str, int] = defaultdict(int)
         c_counts: dict[str, int] = defaultdict(int)
+        p_counts: dict[str, int] = defaultdict(int)
         for it in tr_items:
             for g in it.get("genres") or []:
                 g_counts[g] += 1
             for c in split_countries(it.get("country") or ""):
                 c_counts[c] += 1
+            for gp in extract_genre_pairs(it):
+                p_counts[gp] += 1
         keep_g = sorted(g for g, cnt in g_counts.items() if cnt >= 3)
         keep_c = sorted(c for c, cnt in c_counts.items() if cnt >= 3)
+        keep_p = sorted(gp for gp, cnt in p_counts.items() if cnt >= 5)
 
         mlb_g = MultiLabelBinarizer(classes=keep_g)
         mlb_c = MultiLabelBinarizer(classes=keep_c)
-        g_tr = mlb_g.fit_transform([[g for g in (it.get("genres") or []) if g in g_counts and g_counts[g] >= 3] for it in tr_items])
-        g_va = mlb_g.transform([[g for g in (it.get("genres") or []) if g in g_counts and g_counts[g] >= 3] for it in va_items])
-        c_tr = mlb_c.fit_transform([[c for c in split_countries(it.get("country") or "") if c in c_counts and c_counts[c] >= 3] for it in tr_items])
-        c_va = mlb_c.transform([[c for c in split_countries(it.get("country") or "") if c in c_counts and c_counts[c] >= 3] for it in va_items])
+        mlb_p = MultiLabelBinarizer(classes=keep_p)
+        g_tr = mlb_g.fit_transform([[g for g in (it.get("genres") or []) if g_counts[g] >= 3] for it in tr_items])
+        g_va = mlb_g.transform([[g for g in (it.get("genres") or []) if g_counts[g] >= 3] for it in va_items])
+        c_tr = mlb_c.fit_transform([[c for c in split_countries(it.get("country") or "") if c_counts[c] >= 3] for it in tr_items])
+        c_va = mlb_c.transform([[c for c in split_countries(it.get("country") or "") if c_counts[c] >= 3] for it in va_items])
+        p_tr = mlb_p.fit_transform([[gp for gp in extract_genre_pairs(it) if p_counts[gp] >= 5] for it in tr_items]) * 0.7
+        p_va = mlb_p.transform([[gp for gp in extract_genre_pairs(it) if p_counts[gp] >= 5] for it in va_items]) * 0.7
 
-        # Nested OOF person TE for training rows (to avoid overfitting train_y)
+        # Nested OOF person taste-delta TE (director/writer/cast delta + >=8 and <=5 counts)
         inner_skf = StratifiedKFold(n_splits=4, shuffle=True, random_state=fold)
         tr_bins = y_bins[tr_idx]
-        te_tr = np.zeros((len(tr_items), 6), dtype=np.float32)
+        te_tr = np.zeros((len(tr_items), 9), dtype=np.float32)
         for itr, iva in inner_skf.split(tr_items, tr_bins):
             te_tr[iva] = compute_person_te_features(
-                [tr_items[i] for i in itr], y_tr[itr], [tr_items[i] for i in iva]
+                [tr_items[i] for i in itr], y_tr[itr], d_tr[itr], [tr_items[i] for i in iva]
             )
-        te_va = compute_person_te_features(tr_items, y_tr, va_items)
+        te_va = compute_person_te_features(tr_items, y_tr, d_tr, va_items)
         te_scaler = StandardScaler()
         te_tr_s = te_scaler.fit_transform(te_tr)
         te_va_s = te_scaler.transform(te_va)
 
-        X_struct_tr = np.hstack([num_tr, g_tr, c_tr, te_tr_s])
-        X_struct_va = np.hstack([num_va, g_va, c_va, te_va_s])
+        X_struct_tr = np.hstack([num_tr, g_tr, p_tr, c_tr, te_tr_s])
+        X_struct_va = np.hstack([num_va, g_va, p_va, c_va, te_va_s])
 
-        # 3. Structured + RidgeCV
-        m_struct = RidgeCV(alphas=alphas).fit(X_struct_tr, y_tr)
-        oof["structured_ridge"][va_idx] = m_struct.predict(X_struct_va)
+        # 3. Structured + Genre Pairs + RidgeCV (taste-delta target)
+        m_struct = RidgeCV(alphas=alphas).fit(X_struct_tr, d_tr)
+        oof["structured_ridge"][va_idx] = base_va + m_struct.predict(X_struct_va)
 
-        # 4. TF-IDF + Structured + RidgeCV
+        # 4. TF-IDF + Structured + RidgeCV (taste-delta target)
         tfidf = TfidfVectorizer(
             max_features=3000, ngram_range=(1, 2), min_df=2, stop_words="english", sublinear_tf=True
         )
@@ -423,10 +469,10 @@ def main() -> None:
         t_va = tfidf.transform([rated_texts[i] for i in va_idx])
         X_tf_tr = hstack([csr_matrix(X_struct_tr * 0.5), t_tr * 1.5])
         X_tf_va = hstack([csr_matrix(X_struct_va * 0.5), t_va * 1.5])
-        m_tf = RidgeCV(alphas=alphas).fit(X_tf_tr, y_tr)
-        oof["tfidf_structured_ridge"][va_idx] = m_tf.predict(X_tf_va)
+        m_tf = RidgeCV(alphas=alphas).fit(X_tf_tr, d_tr)
+        oof["tfidf_structured_ridge"][va_idx] = base_va + m_tf.predict(X_tf_va)
 
-        # 5. LightGBM (structured + 16-dim SVD of embeddings)
+        # 5. LightGBM (structured + genre pairs + 16-dim SVD of embeddings, taste-delta target)
         svd = TruncatedSVD(n_components=16, random_state=42)
         emb_svd_tr = svd.fit_transform(X_emb_rated[tr_idx])
         emb_svd_va = svd.transform(X_emb_rated[va_idx])
@@ -446,35 +492,47 @@ def main() -> None:
             random_state=42 + fold,
             verbose=-1,
         )
-        m_lgb.fit(X_lgb_tr, y_tr)
-        oof["lightgbm"][va_idx] = m_lgb.predict(X_lgb_va)
+        m_lgb.fit(X_lgb_tr, d_tr)
+        oof["lightgbm"][va_idx] = base_va + m_lgb.predict(X_lgb_va)
 
-        # 6. Pretrained Embeddings + Structured + RidgeCV
-        # Scale embeddings slightly so ridge balances dense 384-d semantic vectors with structured signals
+        # 6. Pretrained Embeddings + Structured + RidgeCV (taste-delta target)
         X_er_tr = np.hstack([X_struct_tr * 0.35, X_emb_rated[tr_idx] * 2.0])
         X_er_va = np.hstack([X_struct_va * 0.35, X_emb_rated[va_idx] * 2.0])
-        m_er = RidgeCV(alphas=alphas).fit(X_er_tr, y_tr)
-        oof["embeddings_structured_ridge"][va_idx] = m_er.predict(X_er_va)
+        m_er = RidgeCV(alphas=alphas).fit(X_er_tr, d_tr)
+        oof["embeddings_structured_ridge"][va_idx] = base_va + m_er.predict(X_er_va)
 
-    # 7. Out-of-fold nested Ensemble of top 3 diverse families
-    ens_keys = ["embeddings_structured_ridge", "tfidf_structured_ridge", "lightgbm"]
+        # 7. Embedding cosine^2 top-15 neighbor taste-delta predictor
+        oof["knn_delta"][va_idx] = base_va + knn_delta_predict(
+            X_emb_rated[tr_idx], d_tr, X_emb_rated[va_idx], k=15, power=2.0, prior=0.5
+        )
+
+    # 8. Out-of-fold nested Ensemble of 4 diverse families (simplex grid minimizing RMSE - 0.30 * NDCG@25)
+    ens_keys = ["embeddings_structured_ridge", "tfidf_structured_ridge", "lightgbm", "knn_delta"]
+    grid = [
+        (a / 20.0, b / 20.0, c / 20.0, (20 - a - b - c) / 20.0)
+        for a in range(21)
+        for b in range(21 - a)
+        for c in range(21 - a - b)
+    ]
+    G = np.array(grid, dtype=np.float32)
     oof_ens = np.zeros(len(rated), dtype=np.float32)
     learned_weights = []
     for _, (tr_idx, va_idx) in enumerate(skf.split(rated, y_bins)):
         P_tr = np.column_stack([oof[k][tr_idx] for k in ens_keys])
         P_va = np.column_stack([oof[k][va_idx] for k in ens_keys])
-
-        def loss(w: np.ndarray) -> float:
-            w = w / np.sum(w)
-            pred = P_tr @ w
-            return float(np.mean((y[tr_idx] - pred) ** 2))
-
-        res = minimize(
-            loss,
-            x0=np.array([0.5, 0.25, 0.25]),
-            bounds=[(0.0, 1.0)] * len(ens_keys),
-        )
-        w = res.x / np.sum(res.x)
+        y_fold = y[tr_idx]
+        preds_all = P_tr @ G.T
+        rmses = np.sqrt(np.mean((preds_all - y_fold[:, None]) ** 2, axis=0))
+        # Restrict NDCG selection to the 150 lowest-RMSE weight vectors to prevent overfitting
+        cand_idx = np.argsort(rmses)[:150]
+        best_i = int(cand_idx[0])
+        best_obj = 1e9
+        for gi in cand_idx:
+            obj = float(rmses[gi]) - 0.30 * ndcg_at_k(y_fold, preds_all[:, gi], k=25)
+            if obj < best_obj:
+                best_obj = obj
+                best_i = int(gi)
+        w = G[best_i]
         learned_weights.append(w)
         oof_ens[va_idx] = P_va @ w
 
@@ -485,27 +543,42 @@ def main() -> None:
     # Print CV benchmark table
     results: dict[str, dict[str, float]] = {}
     print("\n=== 5-Fold Stratified Cross-Validation Benchmark (N =", len(rated), ") ===")
-    print(f"{'Model':32s} | {'RMSE':>6s} | {'MAE':>6s} | {'Spearman':>8s} | {'P@25(8+)':>8s} | {'NDCG@25':>7s}")
-    print("-" * 82)
+    print(f"{'Model':32s} | {'RMSE':>6s} | {'MAE':>6s} | {'Spearman':>8s} | {'P@25(8+)':>8s} | {'Mean@25':>7s} | {'NDCG@25':>7s}")
+    print("-" * 92)
     for name, preds in oof.items():
         m = evaluate_predictions(y, preds)
         results[name] = m
         print(
             f"{name:32s} | {m['rmse']:6.4f} | {m['mae']:6.4f} | "
-            f"{m['spearman']:8.4f} | {m['precision_at_25_8plus']*100:7.1f}% | {m['ndcg_at_25']:7.4f}"
+            f"{m['spearman']:8.4f} | {m['precision_at_25_8plus']*100:7.1f}% | "
+            f"{m['top25_actual_mean']:7.2f} | {m['ndcg_at_25']:7.4f}"
         )
     print(
         f"Ensemble weights: Embeddings+Ridge={mean_w[0]:.2f}, "
-        f"TF-IDF+Ridge={mean_w[1]:.2f}, LightGBM={mean_w[2]:.2f}"
+        f"TF-IDF+Ridge={mean_w[1]:.2f}, LightGBM={mean_w[2]:.2f}, kNN-Delta={mean_w[3]:.2f}"
     )
 
-    # Pick winner by Spearman (primary ranking metric) + RMSE tiebreak
+    # Pick winner balancing top-K ranking quality (NDCG@25), global rank (Spearman), and calibration (-RMSE)
     best_model_name = max(
-        results.keys(), key=lambda k: (results[k]["spearman"], -results[k]["rmse"])
+        results.keys(),
+        key=lambda k: results[k]["ndcg_at_25"] + results[k]["spearman"] - 0.5 * results[k]["rmse"],
     )
-    print(f"\nWinning model: {best_model_name} (Spearman={results[best_model_name]['spearman']:.4f}, RMSE={results[best_model_name]['rmse']:.4f})")
+    bm = results[best_model_name]
+    print(
+        f"\nWinning model: {best_model_name} "
+        f"(NDCG@25={bm['ndcg_at_25']:.4f}, P@25={bm['precision_at_25_8plus']*100:.1f}%, "
+        f"Mean@25={bm['top25_actual_mean']:.2f}, Spearman={bm['spearman']:.4f}, RMSE={bm['rmse']:.4f})"
+    )
 
-    # Fit full models on 100% of rated data and score all candidates
+    # Fit full models on 100% of rated data and score all candidates (taste-delta target)
+    imp_imdb_all = SimpleImputer(strategy="median")
+    imdb_all = imp_imdb_all.fit_transform(rated_num_df[["imdb_rating"]])
+    imdb_cand = imp_imdb_all.transform(cand_num_df[["imdb_rating"]])
+    m_imdb_full = Ridge(alpha=1.0).fit(imdb_all, y)
+    base_all = m_imdb_full.predict(imdb_all).astype(np.float32)
+    base_cand = m_imdb_full.predict(imdb_cand).astype(np.float32)
+    d_all = y - base_all
+
     imp = SimpleImputer(strategy="median")
     scaler = StandardScaler()
     num_all = scaler.fit_transform(imp.fit_transform(rated_num_df))
@@ -513,53 +586,60 @@ def main() -> None:
 
     g_counts = defaultdict(int)
     c_counts = defaultdict(int)
+    p_counts = defaultdict(int)
     for it in rated:
         for g in it.get("genres") or []:
             g_counts[g] += 1
         for c in split_countries(it.get("country") or ""):
             c_counts[c] += 1
+        for gp in extract_genre_pairs(it):
+            p_counts[gp] += 1
     keep_g = sorted(g for g, cnt in g_counts.items() if cnt >= 3)
     keep_c = sorted(c for c, cnt in c_counts.items() if cnt >= 3)
+    keep_p = sorted(gp for gp, cnt in p_counts.items() if cnt >= 5)
 
     mlb_g = MultiLabelBinarizer(classes=keep_g)
     mlb_c = MultiLabelBinarizer(classes=keep_c)
+    mlb_p = MultiLabelBinarizer(classes=keep_p)
     g_all = mlb_g.fit_transform([[g for g in (it.get("genres") or []) if g_counts[g] >= 3] for it in rated])
     g_cand = mlb_g.transform([[g for g in (it.get("genres") or []) if g_counts[g] >= 3] for it in candidates])
     c_all = mlb_c.fit_transform([[c for c in split_countries(it.get("country") or "") if c_counts[c] >= 3] for it in rated])
     c_cand = mlb_c.transform([[c for c in split_countries(it.get("country") or "") if c_counts[c] >= 3] for it in candidates])
+    p_all = mlb_p.fit_transform([[gp for gp in extract_genre_pairs(it) if p_counts[gp] >= 5] for it in rated]) * 0.7
+    p_cand = mlb_p.transform([[gp for gp in extract_genre_pairs(it) if p_counts[gp] >= 5] for it in candidates]) * 0.7
 
-    # Out-of-fold TE on full rated set, full-train TE on candidates
-    te_all = np.zeros((len(rated), 6), dtype=np.float32)
+    # Out-of-fold taste-delta TE on full rated set, full-train TE on candidates
+    te_all = np.zeros((len(rated), 9), dtype=np.float32)
     for tr_i, va_i in skf.split(rated, y_bins):
         te_all[va_i] = compute_person_te_features(
-            [rated[i] for i in tr_i], y[tr_i], [rated[i] for i in va_i]
+            [rated[i] for i in tr_i], y[tr_i], d_all[tr_i], [rated[i] for i in va_i]
         )
-    te_cand = compute_person_te_features(rated, y, candidates)
+    te_cand = compute_person_te_features(rated, y, d_all, candidates)
     te_scaler = StandardScaler()
     te_all_s = te_scaler.fit_transform(te_all)
     te_cand_s = te_scaler.transform(te_cand)
 
-    X_struct_all = np.hstack([num_all, g_all, c_all, te_all_s])
-    X_struct_cand = np.hstack([num_cand, g_cand, c_cand, te_cand_s])
+    X_struct_all = np.hstack([num_all, g_all, p_all, c_all, te_all_s])
+    X_struct_cand = np.hstack([num_cand, g_cand, p_cand, c_cand, te_cand_s])
 
-    # Full Embeddings+Ridge
+    # Full Embeddings+Ridge (taste-delta)
     m_er_full = RidgeCV(alphas=alphas).fit(
-        np.hstack([X_struct_all * 0.35, X_emb_rated * 2.0]), y
+        np.hstack([X_struct_all * 0.35, X_emb_rated * 2.0]), d_all
     )
-    pred_er = m_er_full.predict(np.hstack([X_struct_cand * 0.35, X_emb_cand * 2.0]))
+    pred_er = base_cand + m_er_full.predict(np.hstack([X_struct_cand * 0.35, X_emb_cand * 2.0]))
 
-    # Full TF-IDF+Ridge
+    # Full TF-IDF+Ridge (taste-delta)
     tfidf_full = TfidfVectorizer(
         max_features=3000, ngram_range=(1, 2), min_df=2, stop_words="english", sublinear_tf=True
     )
     t_all = tfidf_full.fit_transform(rated_texts)
     t_cand = tfidf_full.transform(cand_texts)
     m_tf_full = RidgeCV(alphas=alphas).fit(
-        hstack([csr_matrix(X_struct_all * 0.5), t_all * 1.5]), y
+        hstack([csr_matrix(X_struct_all * 0.5), t_all * 1.5]), d_all
     )
-    pred_tf = m_tf_full.predict(hstack([csr_matrix(X_struct_cand * 0.5), t_cand * 1.5]))
+    pred_tf = base_cand + m_tf_full.predict(hstack([csr_matrix(X_struct_cand * 0.5), t_cand * 1.5]))
 
-    # Full LightGBM
+    # Full LightGBM (taste-delta)
     svd_full = TruncatedSVD(n_components=16, random_state=42)
     emb_svd_all = svd_full.fit_transform(X_emb_rated)
     emb_svd_cand = svd_full.transform(X_emb_cand)
@@ -576,20 +656,31 @@ def main() -> None:
         reg_lambda=5.0,
         random_state=42,
         verbose=-1,
-    ).fit(np.hstack([X_struct_all, emb_svd_all]), y)
-    pred_lgb = m_lgb_full.predict(np.hstack([X_struct_cand, emb_svd_cand]))
+    ).fit(np.hstack([X_struct_all, emb_svd_all]), d_all)
+    pred_lgb = base_cand + m_lgb_full.predict(np.hstack([X_struct_cand, emb_svd_cand]))
 
-    # Full Structured Ridge
-    m_struct_full = RidgeCV(alphas=alphas).fit(X_struct_all, y)
-    pred_struct = m_struct_full.predict(X_struct_cand)
+    # Full Structured Ridge (taste-delta)
+    m_struct_full = RidgeCV(alphas=alphas).fit(X_struct_all, d_all)
+    pred_struct = base_cand + m_struct_full.predict(X_struct_cand)
 
-    pred_ens = mean_w[0] * pred_er + mean_w[1] * pred_tf + mean_w[2] * pred_lgb
+    # Full Embedding kNN-Delta
+    pred_knn = base_cand + knn_delta_predict(
+        X_emb_rated, d_all, X_emb_cand, k=15, power=2.0, prior=0.5
+    )
+
+    pred_ens = (
+        mean_w[0] * pred_er
+        + mean_w[1] * pred_tf
+        + mean_w[2] * pred_lgb
+        + mean_w[3] * pred_knn
+    )
 
     cand_preds_map = {
         "embeddings_structured_ridge": pred_er,
         "tfidf_structured_ridge": pred_tf,
         "lightgbm": pred_lgb,
         "structured_ridge": pred_struct,
+        "knn_delta": pred_knn,
         "blended_ensemble": pred_ens,
     }
     final_scores = np.clip(cand_preds_map.get(best_model_name, pred_ens), 1.0, 10.0)
@@ -614,7 +705,7 @@ def main() -> None:
         rel = str(cand.get("released") or "")[:10]
         if len(rel) == 10 and rel[4] == "-" and rel[7] == "-" and rel > today_iso:
             continue
-        if not cand.get("imdb_rating"):
+        if not cand.get("imdb_rating") or not (cand.get("genres") or []):
             continue
         # Prefer same media type for nearest-neighbor explanation if similarity is close
         sims = sim_matrix[idx].copy()
@@ -739,6 +830,7 @@ def main() -> None:
             "embeddings_structured_ridge": round(float(mean_w[0]), 3),
             "tfidf_structured_ridge": round(float(mean_w[1]), 3),
             "lightgbm": round(float(mean_w[2]), 3),
+            "knn_delta": round(float(mean_w[3]), 3),
         },
         "tasteProfile": taste,
         "top20Movies": scored_movies[:20],
