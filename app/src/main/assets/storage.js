@@ -9,6 +9,7 @@
     SETTINGS: 'mf_settings_v1',
     SEARCH_HISTORY: 'mf_search_history_v1',
     CONTINUE: 'mf_continue_v1',
+    CONTINUE_DISMISSED: 'mf_continue_dismissed_v1',
     WATCH_HISTORY: 'mf_watch_history_v1',
     WATCHLIST: 'mf_watchlist_v1',
     CUSTOM_LISTS: 'mf_custom_lists_v1',
@@ -115,12 +116,193 @@
     return { continueChanged, historyChanged, completedKeys };
   }
 
+  function extractUrlPathKey(rawUrl) {
+    if (!rawUrl) return '';
+    try {
+      const clean = String(rawUrl).split('#')[0];
+      const u = new URL(clean);
+      const p = (u.pathname || '').replace(/\/+$/, '').toLowerCase();
+      if (p && p !== '/' && p.length > 3) return 'path:' + p;
+    } catch (_) {}
+    return '';
+  }
+
+  /**
+   * Canonical Continue Watching identity per movie or TV series (mirror-independent,
+   * one card per show so S1E1 on TV and S1E2 on Phone collapse to the newer episode).
+   */
+  function continueIdentityKey(item) {
+    if (!item || typeof item !== 'object') return '';
+    const iid = String(item.imdbId || '').trim().toLowerCase();
+    if (/^tt\d{6,10}$/.test(iid)) return iid;
+    const pathKey = extractUrlPathKey(item.pageUrl || item.mediaKey || '');
+    if (pathKey) return pathKey;
+    const baseTitle = String(item.title || '')
+      .replace(/\s*[·•-]\s*S\d+\s*:?\s*E\d+$/i, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9\u0400-\u04ff]+/g, ' ')
+      .trim();
+    if (baseTitle) return 'title:' + baseTitle;
+    return String(item.mediaKey || item.streamUrl || '').toLowerCase();
+  }
+
+  function itemTs(it) {
+    return Math.max(Number(it && it.updatedAt) || 0, Number(it && it.watchedAt) || 0);
+  }
+
+  function isFinishedPos(posSec, durSec) {
+    const d = Number(durSec) || 0;
+    return d > 60 && (Number(posSec) || 0) >= d * 0.90;
+  }
+
+  /**
+   * 100% commutative, deterministic merge of Continue Watching across TV and Phone.
+   * Ensures merge(Phone, TV) === merge(TV, Phone):
+   * - Respects removal/completion tombstones (dismissed map)
+   * - Collapses multiple episodes of the same show to the newest episode
+   * - Incorporates newer native SharedPreferences progress & completions
+   */
+  function mergeContinueWatchingLists(localList, incomingList, localDismissed, incomingDismissed, progressMap) {
+    const mergedDismissed = {};
+    const addDismissed = (src) => {
+      if (!src || typeof src !== 'object') return;
+      for (const [k, v] of Object.entries(src)) {
+        const ts = Math.max(0, Math.floor(Number(v) || 0));
+        if (k && ts > (mergedDismissed[k] || 0)) mergedDismissed[k] = ts;
+      }
+    };
+    addDismissed(localDismissed);
+    addDismissed(incomingDismissed);
+
+    const prog = (progressMap && typeof progressMap === 'object') ? progressMap : {};
+    const byKey = new Map();
+    const allMediaKeysByGroup = new Map();
+
+    const consider = (raw) => {
+      if (!raw || typeof raw !== 'object') return;
+      const k = continueIdentityKey(raw);
+      if (!k) return;
+      const item = Object.assign({}, raw);
+      let pos = Math.max(0, Math.floor(Number(item.positionSec) || 0));
+      let dur = Math.max(0, Math.floor(Number(item.durationSec) || 0));
+      let ts = itemTs(item);
+
+      const mKey = item.mediaKey || item.pageUrl || item.streamUrl || '';
+      const isSer = Boolean(item.isSeries || item.type === 'series' || /#s\d+e\d+$/i.test(mKey));
+      const pEntry = (mKey && prog[mKey]) || (!isSer && item.pageUrl && prog[item.pageUrl]) || null;
+      if (pEntry && typeof pEntry === 'object') {
+        const pPos = Math.max(0, Math.floor(Number(pEntry.pos) || 0));
+        const pDur = Math.max(0, Math.floor(Number(pEntry.dur) || 0));
+        const pTs = Math.max(0, Math.floor(Number(pEntry.ts) || 0));
+        if (pDur > dur) dur = pDur;
+        if (pTs > ts) {
+          if (pPos > 0) {
+            pos = pPos;
+            ts = pTs;
+            item.upNext = false;
+          } else if (!isSer && pDur > 60 && pos > 5) {
+            // Completed on the device that saved pos=0 with newer timestamp
+            mergedDismissed[k] = Math.max(mergedDismissed[k] || 0, pTs);
+            return;
+          }
+        } else if (pTs === ts && pPos > pos) {
+          pos = pPos;
+        }
+      }
+      item.positionSec = pos;
+      item.durationSec = dur;
+      item.updatedAt = ts;
+
+      if (mKey) {
+        if (!allMediaKeysByGroup.has(k)) allMediaKeysByGroup.set(k, new Set());
+        allMediaKeysByGroup.get(k).add(mKey);
+      }
+
+      const prev = byKey.get(k);
+      if (!prev) {
+        byKey.set(k, item);
+        return;
+      }
+      const prevTs = itemTs(prev);
+      const prevPos = Math.max(0, Math.floor(Number(prev.positionSec) || 0));
+      let itemWins = false;
+      if (ts !== prevTs) {
+        itemWins = ts > prevTs;
+      } else if (pos !== prevPos) {
+        itemWins = pos > prevPos;
+      } else {
+        const sA = Number(item.season) || 0;
+        const sB = Number(prev.season) || 0;
+        const eA = Number(item.episode) || 0;
+        const eB = Number(prev.episode) || 0;
+        if (sA !== sB) itemWins = sA > sB;
+        else if (eA !== eB) itemWins = eA > eB;
+        else itemWins = String(item.mediaKey || '') > String(prev.mediaKey || '');
+      }
+      const win = itemWins ? Object.assign({}, prev, item) : Object.assign({}, item, prev);
+      const lose = itemWins ? prev : item;
+      if (!win.imdbId && lose.imdbId) win.imdbId = lose.imdbId;
+      if (!win.posterUrl && lose.posterUrl) win.posterUrl = lose.posterUrl;
+      if (!win.durationSec && lose.durationSec) win.durationSec = lose.durationSec;
+      byKey.set(k, win);
+    };
+
+    if (Array.isArray(localList)) localList.forEach(consider);
+    if (Array.isArray(incomingList)) incomingList.forEach(consider);
+
+    const out = [];
+    const progressUpdates = [];
+    for (const [k, it] of byKey.entries()) {
+      const ts = itemTs(it);
+      const dismissTs = mergedDismissed[k] || 0;
+      if (dismissTs > 0 && dismissTs >= ts) continue;
+      if (!it.upNext && isFinishedPos(it.positionSec, it.durationSec)) {
+        mergedDismissed[k] = Math.max(dismissTs, ts || Date.now());
+        continue;
+      }
+      out.push(it);
+      if (it.positionSec > 0) {
+        const keys = allMediaKeysByGroup.get(k) || new Set();
+        if (it.mediaKey) keys.add(it.mediaKey);
+        for (const mk of keys) {
+          progressUpdates.push({
+            mediaKey: mk,
+            pos: it.positionSec,
+            dur: it.durationSec || 0,
+            ts: ts || Date.now()
+          });
+        }
+      }
+    }
+
+    out.sort((a, b) => {
+      const dt = itemTs(b) - itemTs(a);
+      if (dt !== 0) return dt;
+      return continueIdentityKey(a).localeCompare(continueIdentityKey(b));
+    });
+
+    // Prune dismissed map to newest 200 entries
+    const dismissedEntries = Object.entries(mergedDismissed)
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 200);
+    const prunedDismissed = {};
+    for (const [dk, dv] of dismissedEntries) prunedDismissed[dk] = dv;
+
+    return {
+      list: out.slice(0, 10),
+      dismissed: prunedDismissed,
+      progressUpdates
+    };
+  }
+
   return {
     KEYS,
     readJson,
     writeJson,
     getTitleKey,
     normalizeSavedItem,
-    syncNativeProgressIntoLists
+    syncNativeProgressIntoLists,
+    continueIdentityKey,
+    mergeContinueWatchingLists
   };
 });

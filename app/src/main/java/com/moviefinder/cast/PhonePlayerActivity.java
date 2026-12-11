@@ -307,6 +307,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
     private boolean inPipMode = false;
     private boolean wasLandscapeBeforePip = false;
     private boolean pendingLandscapeRestoreAfterPip = false;
+    private long pipExitGuardUntilMs = 0L;
     private int videoWidth = 16;
     private int videoHeight = 9;
     private String lastAddedSubJson = "";
@@ -2142,7 +2143,10 @@ public final class PhonePlayerActivity extends AppCompatActivity {
 
     private void setResizeMode(int idx) {
         resizeModeIndex = idx;
-        if (playerView != null) playerView.setResizeMode(RESIZE_MODES[idx]);
+        if (playerView != null) {
+            boolean forcePortraitFit = !isTvDevice && !isCurrentlyLandscape();
+            playerView.setResizeMode(forcePortraitFit ? AspectRatioFrameLayout.RESIZE_MODE_FIT : RESIZE_MODES[idx]);
+        }
         if (zoomBtn != null) zoomBtn.setText(getResizeLabel(idx));
         showHud(getResizeLabel(idx));
     }
@@ -2694,9 +2698,12 @@ public final class PhonePlayerActivity extends AppCompatActivity {
                     : wasLandscapeBeforePip;
                 if (shouldRestoreLandscape) {
                     pendingLandscapeRestoreAfterPip = true;
-                    restoreLandscapeAfterPip();
-                    handler.post(this::restoreLandscapeAfterPip);
-                    handler.postDelayed(this::restoreLandscapeAfterPip, 180L);
+                    pipExitGuardUntilMs = System.currentTimeMillis() + 1400L;
+                    restoreLandscapeAfterPip(true);
+                    handler.postDelayed(() -> restoreLandscapeAfterPip(false), 120L);
+                    handler.postDelayed(() -> restoreLandscapeAfterPip(false), 320L);
+                    handler.postDelayed(() -> restoreLandscapeAfterPip(false), 620L);
+                    handler.postDelayed(() -> restoreLandscapeAfterPip(false), 980L);
                 }
             }
             enterImmersiveMode();
@@ -2759,12 +2766,23 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         return getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE;
     }
 
+    private boolean isWindowFullscreenLandscape() {
+        boolean configLandscape = isCurrentlyLandscape();
+        if (rootLayout != null && rootLayout.getWidth() > 0 && rootLayout.getHeight() > 0) {
+            return configLandscape && rootLayout.getWidth() > rootLayout.getHeight();
+        }
+        return configLandscape;
+    }
+
     @SuppressLint("SourceLockedOrientationActivity")
-    private void restoreLandscapeAfterPip() {
+    private void restoreLandscapeAfterPip(boolean forceImmediate) {
         if (isTvDevice || isFinishing() || isDestroyed()) return;
         boolean pipActive = inPipMode || (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isInPictureInPictureMode());
         if (pipActive || !pendingLandscapeRestoreAfterPip) return;
-        if (isCurrentlyLandscape()) {
+        long now = System.currentTimeMillis();
+        // Do NOT early-clear on the synchronous callback right as PiP ends, because the 16:9 PiP
+        // window transiently reports ORIENTATION_LANDSCAPE before OneUI expands it to portrait!
+        if (!forceImmediate && now >= pipExitGuardUntilMs - 900L && isWindowFullscreenLandscape()) {
             pendingLandscapeRestoreAfterPip = false;
             wasLandscapeBeforePip = true;
             updateRotateButtonLabel();
@@ -2850,14 +2868,20 @@ public final class PhonePlayerActivity extends AppCompatActivity {
     private void updateRotateButtonLabel() {
         boolean landscape = isCurrentlyLandscape();
         boolean pipActive = inPipMode || (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isInPictureInPictureMode());
-        if (!pipActive && !pendingLandscapeRestoreAfterPip) {
+        if (!pipActive && !pendingLandscapeRestoreAfterPip && System.currentTimeMillis() >= pipExitGuardUntilMs) {
             wasLandscapeBeforePip = landscape;
         }
         if (rotateBtn != null) {
             rotateBtn.setContentDescription(landscape ? "Portrait" : "Landscape");
         }
-        if (zoomBtn != null && !isTvDevice) {
-            zoomBtn.setVisibility(landscape ? View.VISIBLE : View.GONE);
+        if (!isTvDevice) {
+            if (zoomBtn != null) {
+                zoomBtn.setVisibility(landscape ? View.VISIBLE : View.GONE);
+            }
+            if (playerView != null && !pipActive) {
+                // Never stretch/zoom a horizontal movie across a vertical portrait screen
+                playerView.setResizeMode(landscape ? RESIZE_MODES[resizeModeIndex] : AspectRatioFrameLayout.RESIZE_MODE_FIT);
+            }
         }
     }
 
@@ -2868,7 +2892,8 @@ public final class PhonePlayerActivity extends AppCompatActivity {
             @Override
             public void onOrientationChanged(int orientation) {
                 if (orientation == OrientationEventListener.ORIENTATION_UNKNOWN) return;
-                if (inPipMode || screenLocked || orientationLocked) return;
+                if (inPipMode || screenLocked || orientationLocked || pendingLandscapeRestoreAfterPip
+                    || System.currentTimeMillis() < pipExitGuardUntilMs) return;
 
                 int physicalBand = -1;
                 if (orientation >= 330 || orientation <= 30) {
@@ -2959,9 +2984,16 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         super.onConfigurationChanged(newConfig);
         boolean pipActive = inPipMode || (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isInPictureInPictureMode());
         if (!pipActive) {
-            if (pendingLandscapeRestoreAfterPip && newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE) {
-                pendingLandscapeRestoreAfterPip = false;
-                wasLandscapeBeforePip = true;
+            if (pendingLandscapeRestoreAfterPip) {
+                if (newConfig.orientation == Configuration.ORIENTATION_PORTRAIT) {
+                    // PiP expand landed in portrait on OneUI — immediately re-force landscape!
+                    handler.post(() -> restoreLandscapeAfterPip(true));
+                } else if (newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE
+                    && newConfig.screenWidthDp > newConfig.screenHeightDp
+                    && System.currentTimeMillis() >= pipExitGuardUntilMs - 1050L) {
+                    pendingLandscapeRestoreAfterPip = false;
+                    wasLandscapeBeforePip = true;
+                }
             }
             enterImmersiveMode();
         }

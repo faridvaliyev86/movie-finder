@@ -10,6 +10,7 @@
   const SETTINGS_KEY = store ? store.KEYS.SETTINGS : 'mf_settings_v1';
   const HISTORY_KEY = store ? store.KEYS.SEARCH_HISTORY : 'mf_search_history_v1';
   const CONTINUE_KEY = store ? store.KEYS.CONTINUE : 'mf_continue_v1';
+  const CONTINUE_DISMISSED_KEY = store ? store.KEYS.CONTINUE_DISMISSED : 'mf_continue_dismissed_v1';
   const WATCH_HISTORY_KEY = store ? store.KEYS.WATCH_HISTORY : 'mf_watch_history_v1';
   const WATCHLIST_KEY = store ? store.KEYS.WATCHLIST : 'mf_watchlist_v1';
   const CUSTOM_LISTS_KEY = store ? store.KEYS.CUSTOM_LISTS : 'mf_custom_lists_v1';
@@ -1162,10 +1163,58 @@
       watched: loadWatchedMap(),
       ratings: loadRatingsMap(),
       continueList: loadContinueList(),
+      continueDismissed: loadContinueDismissed(),
       watchHistory: loadWatchHistory(),
       playbackProgress: playbackProgress
     };
     return JSON.stringify(payload, null, 2);
+  }
+
+  function loadContinueDismissed() {
+    try {
+      const parsed = JSON.parse(localStorage.getItem(CONTINUE_DISMISSED_KEY) || '{}');
+      return (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) ? parsed : {};
+    } catch (_) {
+      return {};
+    }
+  }
+
+  function saveContinueDismissed(map) {
+    try {
+      const entries = Object.entries(map || {})
+        .filter(([, v]) => Number(v) > 0)
+        .sort((a, b) => Number(b[1]) - Number(a[1]))
+        .slice(0, 200);
+      const out = {};
+      for (const [k, v] of entries) out[k] = Number(v);
+      localStorage.setItem(CONTINUE_DISMISSED_KEY, JSON.stringify(out));
+    } catch (_) {}
+  }
+
+  function recordContinueDismissed(item, tsMs) {
+    if (!item || !store || !store.continueIdentityKey) return;
+    const k = store.continueIdentityKey(item);
+    if (!k) return;
+    const map = loadContinueDismissed();
+    const ts = Math.max(Date.now(), Number(tsMs) || 0);
+    if (ts > (Number(map[k]) || 0)) {
+      map[k] = ts;
+      saveContinueDismissed(map);
+    }
+  }
+
+  let silentTvSyncTimer = null;
+  function scheduleSilentTvSync() {
+    const tvNow = Boolean(document.body && document.body.classList.contains('is-tv'));
+    if (tvNow) {
+      pushTvSnapshotToNative();
+      return;
+    }
+    if (silentTvSyncTimer) clearTimeout(silentTvSyncTimer);
+    silentTvSyncTimer = setTimeout(() => {
+      silentTvSyncTimer = null;
+      syncLibraryToTvNow(true);
+    }, 1800);
   }
 
   function exportLibraryBackup() {
@@ -1209,7 +1258,7 @@
     }
   }
 
-  function mergePlaybackState(incomingContinue, incomingHistory, incomingProgress) {
+  function mergePlaybackState(incomingContinue, incomingHistory, incomingProgress, incomingDismissed) {
     let changed = false;
     // 1. Merge native playbackProgress map (keyed by mediaKey) using newest timestamp
     let localProgress = {};
@@ -1236,60 +1285,33 @@
       }
     }
 
-    // 2. Merge continueList by mirror-safe title/imdbId + episode identity, picking newest timestamp
-    if (Array.isArray(incomingContinue) && incomingContinue.length > 0) {
+    // 2. Commutative, tombstone-aware Continue Watching merge (1 card per movie/show, identical on TV & Phone)
+    if (store && store.mergeContinueWatchingLists
+      && (Array.isArray(incomingContinue) || (incomingDismissed && typeof incomingDismissed === 'object') || (incomingProgress && typeof incomingProgress === 'object'))) {
       const localList = loadContinueList();
-      const byKey = new Map();
-      const order = [];
-      const upsertItem = (it, isIncoming) => {
-        if (!it || typeof it !== 'object') return;
-        const idKey = playbackIdentityKey(it);
-        if (!idKey) return;
-        const prev = byKey.get(idKey);
-        if (!prev) {
-          byKey.set(idKey, Object.assign({}, it));
-          order.push(idKey);
-          if (isIncoming) changed = true;
-          return;
-        }
-        const prevTs = itemProgressTs(prev);
-        const curTs = itemProgressTs(it);
-        const prevPos = Math.floor(Number(prev.positionSec) || 0);
-        const curPos = Math.floor(Number(it.positionSec) || 0);
-        const curWins = (curTs > prevTs) || (curTs === prevTs && curPos > prevPos);
-        const winner = curWins ? Object.assign({}, prev, it) : Object.assign({}, it, prev);
-        if (curWins) {
-          winner.positionSec = curPos;
-          winner.durationSec = Math.max(Number(it.durationSec) || 0, Number(prev.durationSec) || 0);
-          winner.updatedAt = Math.max(curTs, prevTs);
-          changed = true;
-        }
-        byKey.set(idKey, winner);
-        // Sync winning position into native SharedPreferences for BOTH mediaKeys (mirror-safe!)
-        const winPos = Math.floor(Number(winner.positionSec) || 0);
-        const winDur = Math.floor(Number(winner.durationSec) || 0);
-        const winTs = itemProgressTs(winner) || Date.now();
-        if (winPos > 0) {
-          if (prev.mediaKey) saveNativeProgressMirrorSafe(prev.mediaKey, winPos, winDur, winTs);
-          if (it.mediaKey && it.mediaKey !== prev.mediaKey) saveNativeProgressMirrorSafe(it.mediaKey, winPos, winDur, winTs);
-        }
-      };
-      for (const it of localList) upsertItem(it, false);
-      for (const it of incomingContinue) upsertItem(it, true);
-      const mergedContinue = order
-        .map(k => byKey.get(k))
-        .filter(Boolean)
-        .sort((a, b) => itemProgressTs(b) - itemProgressTs(a))
-        .slice(0, 12);
-      // Also write any newly-added incoming continue items into native SharedPreferences
-      for (const it of mergedContinue) {
-        const p = Math.floor(Number(it.positionSec) || 0);
-        const d = Math.floor(Number(it.durationSec) || 0);
-        if (p > 0 && it.mediaKey) {
-          saveNativeProgressMirrorSafe(it.mediaKey, p, d, itemProgressTs(it) || Date.now());
-        }
+      const localDismissed = loadContinueDismissed();
+      const prevJson = JSON.stringify(localList);
+      const prevDismissedJson = JSON.stringify(localDismissed);
+      const merged = store.mergeContinueWatchingLists(
+        localList,
+        Array.isArray(incomingContinue) ? incomingContinue : [],
+        localDismissed,
+        incomingDismissed || {},
+        localProgress
+      );
+      for (const up of merged.progressUpdates) {
+        saveNativeProgressMirrorSafe(up.mediaKey, up.pos, up.dur, up.ts);
       }
-      localStorage.setItem(CONTINUE_KEY, JSON.stringify(mergedContinue));
+      const nextJson = JSON.stringify(merged.list);
+      const nextDismissedJson = JSON.stringify(merged.dismissed);
+      if (nextJson !== prevJson) {
+        localStorage.setItem(CONTINUE_KEY, nextJson);
+        changed = true;
+      }
+      if (nextDismissedJson !== prevDismissedJson) {
+        saveContinueDismissed(merged.dismissed);
+        changed = true;
+      }
     }
 
     // 3. Merge watchHistory by mirror-safe identity, picking newest timestamp
@@ -1386,9 +1408,10 @@
         }
         saveWatchlist(combined);
       }
-      // Merge TV's latest Continue Watching, Watch History & native playback progress (newest timestamp wins!)
-      mergePlaybackState(data.continueList, data.watchHistory, data.playbackProgress);
+      // Merge TV's latest Continue Watching, Watch History, tombstones & native playback progress (newest timestamp wins!)
+      mergePlaybackState(data.continueList, data.watchHistory, data.playbackProgress, data.continueDismissed);
       invalidateLibraryCaches();
+      renderContinueList();
       return newRatings;
     } catch (_) {
       return 0;
@@ -1502,8 +1525,8 @@
       }
       invalidateLibraryCaches();
       pruneWatchedFromWatchlist();
-      // Merge continueList, watchHistory & playbackProgress by newest timestamp (never overwrite newer TV progress!)
-      mergePlaybackState(data.continueList, data.watchHistory, data.playbackProgress);
+      // Merge continueList, watchHistory, tombstones & playbackProgress by newest timestamp (never overwrite newer TV progress!)
+      mergePlaybackState(data.continueList, data.watchHistory, data.playbackProgress, data.continueDismissed);
       pushTvSnapshotToNative();
       if (data.settings && typeof data.settings === 'object') {
         saveSettings(Object.assign({}, settings, data.settings));
@@ -2470,9 +2493,21 @@
       const cont = loadContinueList();
       const hist = loadWatchHistory();
       const res = store.syncNativeProgressIntoLists(cont, hist, progressMap);
-      if (res.continueChanged) {
+      let prunedFinished = false;
+      for (let i = cont.length - 1; i >= 0; i--) {
+        const it = cont[i];
+        if (it && !it.upNext && isFinishedPosition(it.positionSec, it.durationSec)) {
+          if (!advanceFinishedContinueItem(it)) {
+            recordContinueDismissed(it, Number(it.updatedAt) || Date.now());
+            cont.splice(i, 1);
+          }
+          prunedFinished = true;
+        }
+      }
+      if (res.continueChanged || prunedFinished) {
         localStorage.setItem(CONTINUE_KEY, JSON.stringify(cont));
         renderContinueList();
+        pushTvSnapshotToNative();
       }
       if (res.historyChanged) {
         saveWatchHistory(hist);
@@ -2777,17 +2812,27 @@
     const prev = loadContinueList();
     const mKey = record.mediaKey || record.pageUrl || record.streamUrl || '';
     const isSeriesRec = Boolean(record.isSeries || /#s\d+e\d+$/i.test(mKey));
+    const recBaseKey = (store && store.continueIdentityKey) ? store.continueIdentityKey(record) : '';
     const existingSameMedia = prev.find(item => item.mediaKey && item.mediaKey === mKey);
     const existingByPage = record.pageUrl ? prev.find(item => item.pageUrl === record.pageUrl) : null;
-    const progressSource = existingSameMedia || (!isSeriesRec ? existingByPage : null);
-    const list = prev.filter(item => !((item.mediaKey && item.mediaKey === mKey) || (record.pageUrl && item.pageUrl === record.pageUrl) || (record.streamUrl && item.streamUrl === record.streamUrl)));
-    list.unshift({
+    const existingByIdentity = recBaseKey && store && store.continueIdentityKey
+      ? prev.find(item => store.continueIdentityKey(item) === recBaseKey)
+      : null;
+    const progressSource = existingSameMedia || (!isSeriesRec ? (existingByPage || existingByIdentity) : null);
+    const list = prev.filter(item => !(
+      (item.mediaKey && item.mediaKey === mKey)
+      || (record.pageUrl && item.pageUrl === record.pageUrl)
+      || (record.streamUrl && item.streamUrl === record.streamUrl)
+      || (recBaseKey && store && store.continueIdentityKey && store.continueIdentityKey(item) === recBaseKey)
+    ));
+    const nowTs = Date.now();
+    const nextItem = {
       mediaKey: mKey,
-      imdbId: record.imdbId || (progressSource && progressSource.imdbId) || (existingByPage && existingByPage.imdbId) || '',
+      imdbId: record.imdbId || (progressSource && progressSource.imdbId) || (existingByPage && existingByPage.imdbId) || (existingByIdentity && existingByIdentity.imdbId) || '',
       title: record.title,
       pageUrl: record.pageUrl || '',
       streamUrl: record.streamUrl || '',
-      posterUrl: record.posterUrl || '',
+      posterUrl: record.posterUrl || (existingByIdentity && existingByIdentity.posterUrl) || '',
       quality: record.quality || '',
       referer: record.referer || '',
       mimeType: record.mimeType || 'application/x-mpegurl',
@@ -2797,11 +2842,20 @@
       translatorId: record.translatorId || '',
       positionSec: progressSource ? (progressSource.positionSec || 0) : 0,
       durationSec: progressSource ? (progressSource.durationSec || 0) : 0,
-      updatedAt: Date.now()
-    });
+      updatedAt: nowTs
+    };
+    list.unshift(nextItem);
     localStorage.setItem(CONTINUE_KEY, JSON.stringify(list.slice(0, 10)));
+    if (recBaseKey) {
+      const dm = loadContinueDismissed();
+      if (dm[recBaseKey] && dm[recBaseKey] < nowTs) {
+        delete dm[recBaseKey];
+        saveContinueDismissed(dm);
+      }
+    }
     recordWatchHistoryEntry(record, mKey, progressSource);
     renderContinueList();
+    scheduleSilentTvSync();
   };
 
   function loadContinueList() {
@@ -3236,7 +3290,10 @@
       const item = list[i];
       if ((mediaKey && item.mediaKey === mediaKey) || (streamUrl && item.streamUrl === streamUrl) || (mediaKey && item.pageUrl === mediaKey)) {
         if (isFinishedPosition(positionSec, durationSec)) {
-          if (!advanceFinishedContinueItem(item)) list.splice(i, 1);
+          if (!advanceFinishedContinueItem(item)) {
+            recordContinueDismissed(item, Date.now());
+            list.splice(i, 1);
+          }
         } else {
           item.positionSec = Math.floor(positionSec);
           if (durationSec > 0) item.durationSec = Math.floor(durationSec);
@@ -3250,6 +3307,7 @@
     if (changed) {
       localStorage.setItem(CONTINUE_KEY, JSON.stringify(list));
       renderContinueList();
+      pushTvSnapshotToNative();
     }
   }
 
@@ -3439,10 +3497,18 @@
               meta: ''
             });
           } else if (val === 'remove') {
-            const next = loadContinueList().filter(x => (x.mediaKey || x.pageUrl || x.streamUrl) !== mKey);
+            const nowTs = Date.now();
+            recordContinueDismissed(item, nowTs);
+            const dropKey = (store && store.continueIdentityKey) ? store.continueIdentityKey(item) : '';
+            const next = loadContinueList().filter(x => {
+              if ((x.mediaKey || x.pageUrl || x.streamUrl) === mKey) return false;
+              if (dropKey && store && store.continueIdentityKey && store.continueIdentityKey(x) === dropKey) return false;
+              return true;
+            });
             localStorage.setItem(CONTINUE_KEY, JSON.stringify(next));
-            if (native && native.saveProgress) native.saveProgress(mKey, 0, 0);
+            saveNativeProgressMirrorSafe(mKey, 0, 0, nowTs);
             renderContinueList();
+            scheduleSilentTvSync();
           }
         });
       });

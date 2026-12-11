@@ -678,3 +678,27 @@ test('v7.6.0 regressions: Comics vs Sci-Fi separation, IMDb suggest relevance, d
   assert.equal(imdb.matchesRuntimeFilter(120, 'mid'), false);
   assert.equal(imdb.matchesRuntimeFilter(120, 'long'), true);
 });
+
+test('v7.17.0 Continue Watching merge is commutative, respects tombstones, and keeps 1 card per series', () => {
+  const store = require('../app/src/main/assets/storage.js');
+  const phoneList = [
+    { imdbId: 'tt0903747', title: 'Breaking Bad · S1E2', isSeries: true, season: '1', episode: '2', mediaKey: 'https://m1/bb.html#S1E2', positionSec: 600, durationSec: 2800, updatedAt: 2000 },
+    { imdbId: 'tt0472043', title: 'Apocalypto', isSeries: false, mediaKey: 'https://api.datavex.ws/embed/imdb/tt0472043', positionSec: 1200, durationSec: 8000, updatedAt: 3000 }
+  ];
+  const tvList = [
+    { imdbId: 'tt0903747', title: 'Breaking Bad · S1E1', isSeries: true, season: '1', episode: '1', mediaKey: 'https://m2/bb.html#S1E1', positionSec: 2500, durationSec: 2800, updatedAt: 1000 },
+    { imdbId: 'tt1375666', title: 'Inception', isSeries: false, mediaKey: 'https://m2/inc.html', positionSec: 900, durationSec: 8800, updatedAt: 1500 }
+  ];
+  const phoneDismissed = { tt1375666: 2500 }; // Removed/finished Inception on phone AFTER TV's 1500
+  const tvDismissed = {};
+
+  const phoneMerged = store.mergeContinueWatchingLists(phoneList, tvList, phoneDismissed, tvDismissed, {});
+  const tvMerged = store.mergeContinueWatchingLists(tvList, phoneList, tvDismissed, phoneDismissed, {});
+
+  // Exact same ordered Continue Watching list on both Phone and TV
+  assert.deepEqual(phoneMerged.list.map(x => [x.imdbId, x.season || '', x.episode || '', x.positionSec]),
+    tvMerged.list.map(x => [x.imdbId, x.season || '', x.episode || '', x.positionSec]));
+  assert.deepEqual(phoneMerged.list.map(x => x.imdbId), ['tt0472043', 'tt0903747']);
+  assert.equal(phoneMerged.list[1].episode, '2'); // S1E2 won over S1E1, no duplicate Breaking Bad card
+  assert.equal(tvMerged.dismissed.tt1375666, 2500); // Inception stayed dismissed on TV too
+});
