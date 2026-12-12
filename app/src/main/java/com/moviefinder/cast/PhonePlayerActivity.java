@@ -267,6 +267,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
     private String streamUrl = "";
     private String activeCleanStreamUrl = "";
     private int desiredAudioIdx = -1;
+    private String desiredAudioName = "";
     private int desiredVideoHeight = 0;
     private String fallbackUrl = "";
     private boolean triedFallback = false;
@@ -1487,6 +1488,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         triedFallback = false;
         streamUrl = url;
         desiredAudioIdx = LocalStreamProxy.parseFragmentIntParam(url, "mf_audio", -1);
+        desiredAudioName = LocalStreamProxy.parseFragmentStringParam(url, "mf_audio_name");
         desiredVideoHeight = LocalStreamProxy.parseFragmentIntParam(url, "mf_height", 0);
         String cleanUrl = LocalStreamProxy.stripUrlFragment(url);
         int state = player.getPlaybackState();
@@ -1534,9 +1536,31 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         }
     }
 
+    private static boolean isFailoverAudioGroup(Tracks.Group group) {
+        if (group == null || group.length == 0) return false;
+        Format f = group.getTrackFormat(0);
+        if (f.id != null && f.id.toLowerCase(Locale.ROOT).contains("failover")) return true;
+        String gid = group.getMediaTrackGroup().id;
+        return gid != null && gid.toLowerCase(Locale.ROOT).contains("failover");
+    }
+
+    private static boolean matchesAudioName(Format f, String desiredName) {
+        if (f == null || desiredName == null || desiredName.isEmpty()) return false;
+        String target = desiredName.trim().toLowerCase(Locale.ROOT);
+        if (target.isEmpty()) return false;
+        if (f.label != null && f.label.trim().toLowerCase(Locale.ROOT).equals(target)) return true;
+        if (f.id != null) {
+            String fid = f.id.trim().toLowerCase(Locale.ROOT);
+            if (fid.equals(target)) return true;
+            int colon = fid.lastIndexOf(':');
+            if (colon >= 0 && fid.substring(colon + 1).trim().equals(target)) return true;
+        }
+        return false;
+    }
+
     private void applyDesiredTrackSelections() {
         if (player == null) return;
-        if (desiredAudioIdx < 0 && desiredVideoHeight <= 0) return;
+        if (desiredAudioIdx < 0 && desiredAudioName.isEmpty() && desiredVideoHeight <= 0) return;
         Tracks tracks = player.getCurrentTracks();
         if (tracks == null) return;
 
@@ -1544,27 +1568,56 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         TrackSelectionParameters.Builder builder = curParams.buildUpon();
         boolean changed = false;
 
-        if (desiredAudioIdx >= 0) {
-            List<Tracks.Group> audioGroups = new ArrayList<>();
-            Tracks.Group matchedAudio = null;
+        if (desiredAudioIdx >= 0 || !desiredAudioName.isEmpty()) {
+            List<Tracks.Group> primaryGroups = new ArrayList<>();
+            List<Tracks.Group> allAudioGroups = new ArrayList<>();
+            Tracks.Group matchedGroup = null;
+            int matchedTrackIdx = -1;
+            int bestPriority = 0;
+
             for (Tracks.Group g : tracks.getGroups()) {
                 if (g.getType() != C.TRACK_TYPE_AUDIO || g.length == 0) continue;
-                audioGroups.add(g);
-                if (matchedAudio == null) {
-                    Format f = g.getTrackFormat(0);
-                    if (String.valueOf(desiredAudioIdx).equals(f.id)
+                allAudioGroups.add(g);
+                boolean isFailover = isFailoverAudioGroup(g);
+                if (!isFailover) {
+                    primaryGroups.add(g);
+                }
+                for (int i = 0; i < g.length; i++) {
+                    if (!g.isTrackSupported(i)) continue;
+                    Format f = g.getTrackFormat(i);
+                    int prio = 0;
+                    if (!desiredAudioName.isEmpty() && matchesAudioName(f, desiredAudioName)) {
+                        prio = isFailover ? 5 : 6;
+                    } else if (desiredAudioIdx >= 0 && (
+                        String.valueOf(desiredAudioIdx).equals(f.id)
                         || parseTrailingDigits(f.language) == desiredAudioIdx
-                        || parseTrailingDigits(f.label) == desiredAudioIdx) {
-                        matchedAudio = g;
+                        || parseTrailingDigits(f.label) == desiredAudioIdx
+                    )) {
+                        prio = isFailover ? 3 : 4;
+                    }
+                    if (prio > bestPriority) {
+                        bestPriority = prio;
+                        matchedGroup = g;
+                        matchedTrackIdx = i;
                     }
                 }
             }
-            if (matchedAudio == null && desiredAudioIdx < audioGroups.size()) {
-                matchedAudio = audioGroups.get(desiredAudioIdx);
+            if (matchedGroup == null && desiredAudioIdx >= 0) {
+                List<Tracks.Group> pool = !primaryGroups.isEmpty() ? primaryGroups : allAudioGroups;
+                if (pool.size() == 1 && desiredAudioIdx < pool.get(0).length) {
+                    matchedGroup = pool.get(0);
+                    matchedTrackIdx = desiredAudioIdx;
+                } else if (desiredAudioIdx < pool.size()) {
+                    matchedGroup = pool.get(desiredAudioIdx);
+                    matchedTrackIdx = 0;
+                } else if (!pool.isEmpty() && desiredAudioIdx < pool.get(0).length) {
+                    matchedGroup = pool.get(0);
+                    matchedTrackIdx = desiredAudioIdx;
+                }
             }
-            if (matchedAudio != null) {
+            if (matchedGroup != null && matchedTrackIdx >= 0 && matchedTrackIdx < matchedGroup.length) {
                 builder.clearOverridesOfType(C.TRACK_TYPE_AUDIO);
-                builder.addOverride(new TrackSelectionOverride(matchedAudio.getMediaTrackGroup(), 0));
+                builder.addOverride(new TrackSelectionOverride(matchedGroup.getMediaTrackGroup(), matchedTrackIdx));
                 changed = true;
             }
         }

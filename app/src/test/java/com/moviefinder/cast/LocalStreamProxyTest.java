@@ -96,4 +96,20 @@ public class LocalStreamProxyTest {
         assertEquals(1, LocalStreamProxy.parseFragmentIntParam("https://cdn.test/m.m3u8#mf_audio=1&mf_height=720", "mf_audio", -1));
         assertEquals("https://cdn.test/m.m3u8", LocalStreamProxy.stripUrlFragment("https://cdn.test/m.m3u8#mf_audio=1"));
     }
+
+    @Test
+    public void filterHlsAudioTracksMatchesNamedTrackAcrossPrimaryAndFailoverGroups() {
+        String m3u8 = "#EXTM3U\n"
+            + "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"audio0\",NAME=\"Ozz\",DEFAULT=YES,AUTOSELECT=YES,LANGUAGE=\"ru\",URI=\"a1.m3u8\"\n"
+            + "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"audio0\",NAME=\"Eng.Original\",DEFAULT=NO,AUTOSELECT=NO,LANGUAGE=\"en\",URI=\"a2.m3u8\"\n"
+            + "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"failover-audio-0\",NAME=\"Ozz\",DEFAULT=YES,AUTOSELECT=YES,LANGUAGE=\"ru\",URI=\"b1.m3u8\"\n"
+            + "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"failover-audio-0\",NAME=\"Eng.Original\",DEFAULT=NO,AUTOSELECT=NO,LANGUAGE=\"en\",URI=\"b2.m3u8\"\n"
+            + "#EXT-X-STREAM-INF:BANDWIDTH=1223503,AUDIO=\"audio0\"\n"
+            + "v1.m3u8\n";
+        String filtered = LocalStreamProxy.filterHlsAudioTracks(m3u8, 1, "Eng.Original");
+        assertFalse(filtered.contains("NAME=\"Ozz\""));
+        assertTrue(filtered.contains("GROUP-ID=\"audio0\",NAME=\"Eng.Original\",DEFAULT=YES,AUTOSELECT=YES"));
+        assertTrue(filtered.contains("GROUP-ID=\"failover-audio-0\",NAME=\"Eng.Original\",DEFAULT=YES,AUTOSELECT=YES"));
+        assertEquals("Eng.Original", LocalStreamProxy.parseFragmentStringParam("https://cdn.test/m.m3u8#mf_audio=1&mf_audio_name=Eng.Original", "mf_audio_name"));
+    }
 }

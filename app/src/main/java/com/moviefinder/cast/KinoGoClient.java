@@ -231,11 +231,12 @@ public final class KinoGoClient {
         if (seasonsArrStr != null && !seasonsArrStr.isEmpty()) {
             try {
                 JSONArray rawSeasons = new JSONArray(seasonsArrStr);
-                JSONArray outSeasons = new JSONArray();
+                List<JSONObject> seasonList = new ArrayList<>();
                 for (int i = 0; i < rawSeasons.length(); i++) {
                     JSONObject s = rawSeasons.optJSONObject(i);
                     if (s == null) continue;
-                    String sNum = String.valueOf(s.optInt("season", i + 1));
+                    int sInt = s.optInt("season", i + 1);
+                    String sNum = String.valueOf(sInt);
                     JSONArray rawEps = s.optJSONArray("episodes");
                     if (rawEps == null || rawEps.length() == 0) continue;
                     JSONArray outEps = new JSONArray();
@@ -260,9 +261,16 @@ public final class KinoGoClient {
                     if (outEps.length() > 0) {
                         JSONObject outSeason = new JSONObject();
                         outSeason.put("season", sNum);
+                        outSeason.put("_sNum", sInt);
                         outSeason.put("episodes", outEps);
-                        outSeasons.put(outSeason);
+                        seasonList.add(outSeason);
                     }
+                }
+                seasonList.sort((a, b) -> Integer.compare(a.optInt("_sNum", 0), b.optInt("_sNum", 0)));
+                JSONArray outSeasons = new JSONArray();
+                for (JSONObject outSeason : seasonList) {
+                    outSeason.remove("_sNum");
+                    outSeasons.put(outSeason);
                 }
                 if (outSeasons.length() > 0) {
                     JSONObject res = new JSONObject();

@@ -52,6 +52,7 @@ public final class LocalStreamProxy {
     public static final class StreamConfig {
         public final String targetUrl;
         public final int preferredAudioIndex;
+        public final String preferredAudioName;
         public final String referer;
         public final String origin;
         public final String userAgent;
@@ -75,6 +76,7 @@ public final class LocalStreamProxy {
             String contentType, int subtitleOffsetMs, String captionUrl, boolean serveSubtitleAsSrt
         ) {
             this.preferredAudioIndex = parseFragmentIntParam(targetUrl, "mf_audio", -1);
+            this.preferredAudioName = parseFragmentStringParam(targetUrl, "mf_audio_name");
             this.targetUrl = stripUrlFragment(targetUrl);
             this.referer = referer == null ? "" : referer;
             this.origin = extractOrigin(this.referer);
@@ -782,8 +784,8 @@ public final class LocalStreamProxy {
                 if (isHls) {
                     String text = new String(bodyBytes, StandardCharsets.UTF_8);
                     if (text.trim().startsWith("#EXTM3U")) {
-                        String filtered = !isSegmentEndpoint && cfg.preferredAudioIndex >= 0
-                            ? filterHlsAudioTracks(text, cfg.preferredAudioIndex)
+                        String filtered = !isSegmentEndpoint && (cfg.preferredAudioIndex >= 0 || !cfg.preferredAudioName.isEmpty())
+                            ? filterHlsAudioTracks(text, cfg.preferredAudioIndex, cfg.preferredAudioName)
                             : text;
                         String rewritten = rewriteHlsPlaylist(filtered, conn.getURL().toString(), token);
                         outBytes = rewritten.getBytes(StandardCharsets.UTF_8);
@@ -985,14 +987,38 @@ public final class LocalStreamProxy {
         return defaultValue;
     }
 
+    static String parseFragmentStringParam(String url, String key) {
+        if (url == null || key == null) return "";
+        int hash = url.indexOf('#');
+        if (hash < 0 || hash + 1 >= url.length()) return "";
+        String frag = url.substring(hash + 1);
+        for (String pair : frag.split("&")) {
+            int eq = pair.indexOf('=');
+            if (eq > 0 && key.equals(pair.substring(0, eq))) {
+                try {
+                    return URLDecoder.decode(pair.substring(eq + 1).trim(), "UTF-8");
+                } catch (Exception ignored) {
+                    return pair.substring(eq + 1).trim();
+                }
+            }
+        }
+        return "";
+    }
+
     /**
      * When a multi-audio master HLS playlist (e.g. KinoGo/Collaps) is requested with an
-     * explicit preferred audio index (#mf_audio=N), keep only the matching audio rendition
-     * per GROUP-ID and mark it DEFAULT=YES,AUTOSELECT=YES so Cast/DLNA receivers always play
-     * the chosen dub or original track.
+     * explicit preferred audio index (#mf_audio=N) and/or name (#mf_audio_name=...), keep only
+     * the matching audio rendition per GROUP-ID and mark it DEFAULT=YES,AUTOSELECT=YES so
+     * Cast/DLNA receivers always play the chosen dub or original track.
      */
     static String filterHlsAudioTracks(String playlist, int preferredAudioIndex) {
-        if (playlist == null || preferredAudioIndex < 0 || !playlist.contains("#EXT-X-MEDIA:TYPE=AUDIO")) {
+        return filterHlsAudioTracks(playlist, preferredAudioIndex, "");
+    }
+
+    static String filterHlsAudioTracks(String playlist, int preferredAudioIndex, String preferredAudioName) {
+        String targetName = preferredAudioName == null ? "" : preferredAudioName.trim();
+        if (playlist == null || (preferredAudioIndex < 0 && targetName.isEmpty())
+            || !playlist.contains("#EXT-X-MEDIA:TYPE=AUDIO")) {
             return playlist;
         }
         String[] lines = playlist.split("\\r?\\n");
@@ -1002,6 +1028,7 @@ public final class LocalStreamProxy {
 
         Map<String, Integer> groupCounts = new HashMap<>();
         Map<String, Integer> groupMatchedLine = new HashMap<>();
+        Map<String, Integer> groupMatchedPriority = new HashMap<>();
         for (int i = 0; i < lines.length; i++) {
             String trimmed = lines[i].trim();
             if (!trimmed.startsWith("#EXT-X-MEDIA:") || !trimmed.contains("TYPE=AUDIO")) continue;
@@ -1010,20 +1037,27 @@ public final class LocalStreamProxy {
             int seqIdx = groupCounts.containsKey(gid) ? groupCounts.get(gid) : 0;
             groupCounts.put(gid, seqIdx + 1);
 
-            boolean matched = false;
+            int priority = 0;
             Matcher nm = namePat.matcher(trimmed);
-            if (nm.find()) {
-                Matcher dm = trailingDigits.matcher(nm.group(1));
+            String trackName = nm.find() ? nm.group(1).trim() : "";
+            if (!targetName.isEmpty() && !trackName.isEmpty() && trackName.equalsIgnoreCase(targetName)) {
+                priority = 3;
+            } else if (preferredAudioIndex >= 0 && !trackName.isEmpty()) {
+                Matcher dm = trailingDigits.matcher(trackName);
                 if (dm.find()) {
                     try {
-                        matched = Integer.parseInt(dm.group(1)) == preferredAudioIndex;
+                        if (Integer.parseInt(dm.group(1)) == preferredAudioIndex) {
+                            priority = 2;
+                        }
                     } catch (NumberFormatException ignored) {}
                 }
             }
-            if (!matched && seqIdx == preferredAudioIndex && !groupMatchedLine.containsKey(gid)) {
-                matched = true;
+            if (priority == 0 && preferredAudioIndex >= 0 && seqIdx == preferredAudioIndex) {
+                priority = 1;
             }
-            if (matched) {
+            int prevPrio = groupMatchedPriority.containsKey(gid) ? groupMatchedPriority.get(gid) : 0;
+            if (priority > prevPrio) {
+                groupMatchedPriority.put(gid, priority);
                 groupMatchedLine.put(gid, i);
             }
         }

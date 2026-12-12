@@ -3830,6 +3830,16 @@
       const prefTrans = !item.savedTranslatorId
         ? (showTrans || imdb.matchPreferredAudio(currentMovie.translators, settings.prefAudio))
         : null;
+
+      // If the user explicitly wants Original (or Russian) audio and HDRezka lacks it,
+      // check KinoGo before settling on the wrong language on HDRezka.
+      if (settings.prefAudio && settings.prefAudio !== 'default'
+        && !item.savedTranslatorId && !showTrans && !prefTrans
+        && !movieRef._kinogoTried && native && native.loadKinoGoMovie) {
+        const kgHasPref = await tryLoadFromKinoGo(movieRef, item, { requirePreferredAudio: settings.prefAudio });
+        if (kgHasPref) return;
+        if (currentMovie !== movieRef) return;
+      }
       const activeTrans = (item.savedTranslatorId && currentMovie.translators.find(t => String(t.id) === String(item.savedTranslatorId)))
         || prefTrans
         || currentMovie.translators.find(t => t.active) || currentMovie.translators[0];
@@ -4412,6 +4422,11 @@
       src = epObj;
     }
 
+    const prevAudioObj = (options.keepTranslator && Array.isArray(movieRef.translators))
+      ? movieRef.translators.find(tr => String(tr.id) === String(movieRef.selectedTranslatorId || ''))
+      : null;
+    const prevAudioName = prevAudioObj ? String(prevAudioObj.name || '') : '';
+
     const rawAudio = Array.isArray(src.audioNames) && src.audioNames.length > 0
       ? src.audioNames
       : ['Default'];
@@ -4434,22 +4449,27 @@
     const prefTrans = !wantTransId
       ? (showTrans || imdb.matchPreferredAudio(movieRef.translators, settings.prefAudio))
       : null;
-    const activeTrans = (wantTransId && movieRef.translators.find(tr => String(tr.id) === wantTransId))
+    const keepByName = (options.keepTranslator && prevAudioName)
+      ? movieRef.translators.find(tr => tr.name === prevAudioName)
+      : null;
+    const activeTrans = keepByName
+      || (wantTransId && movieRef.translators.find(tr => String(tr.id) === wantTransId))
       || prefTrans
       || movieRef.translators[0];
     const audioIdx = activeTrans ? Math.max(0, parseInt(activeTrans.id, 10) || 0) : 0;
+    const audioNameEnc = activeTrans && activeTrans.name ? ('&mf_audio_name=' + encodeURIComponent(activeTrans.name)) : '';
     movieRef.selectedTranslatorId = String(audioIdx);
 
     const prevQuality = options.prevQuality || '';
     const dash = String(src.dash || '').trim();
     const hls = String(src.hls || '').trim();
-    const hlsFrag = hls ? (hls + '#mf_audio=' + audioIdx) : '';
+    const hlsFrag = hls ? (hls + '#mf_audio=' + audioIdx + audioNameEnc) : '';
     const streams = [];
     if (dash) {
       for (const q of [1080, 720, 480]) {
         streams.push({
           quality: q + 'p',
-          url: dash + '#mf_audio=' + audioIdx + '&mf_height=' + q,
+          url: dash + '#mf_audio=' + audioIdx + audioNameEnc + '&mf_height=' + q,
           hlsUrl: hlsFrag,
           mp4Url: hlsFrag,
           mimeType: 'application/dash+xml',
@@ -4497,8 +4517,22 @@
     return streams.length > 0;
   }
 
-  async function tryLoadFromKinoGo(movieRef, item) {
+  function getKinoGoCandidateAudioNames(kg, item) {
+    if (!kg) return [];
+    if (kg.isSeries && Array.isArray(kg.seasons) && kg.seasons.length > 0) {
+      const targetS = String((item && item.savedSeason) || kg.seasons[0].season);
+      const seasonObj = kg.seasons.find(s => String(s.season) === targetS) || kg.seasons[0];
+      const eps = (seasonObj && seasonObj.episodes) || [];
+      const targetE = String((item && item.savedEpisode) || (eps[0] ? eps[0].episode : '1'));
+      const epObj = eps.find(e => String(e.episode) === targetE) || eps[0];
+      return (epObj && Array.isArray(epObj.audioNames)) ? epObj.audioNames : [];
+    }
+    return Array.isArray(kg.audioNames) ? kg.audioNames : [];
+  }
+
+  async function tryLoadFromKinoGo(movieRef, item, opts) {
     if (!movieRef || !native || !native.loadKinoGoMovie) return false;
+    const options = opts || {};
     movieRef._kinogoTried = true;
     const mySeq = ++streamReqSeq;
     movieRef.isLoadingStreams = true;
@@ -4513,6 +4547,14 @@
       if (currentMovie !== movieRef || mySeq !== streamReqSeq) return true;
       const data = JSON.parse(raw || '{}');
       if (!data || !data.found) return false;
+
+      if (options.requirePreferredAudio) {
+        const audioNames = getKinoGoCandidateAudioNames(data, item);
+        const tempTranslators = audioNames.map((name, idx) => ({ id: String(idx), name: String(name || '') }));
+        if (!imdb.matchPreferredAudio(tempTranslators, options.requirePreferredAudio)) {
+          return false;
+        }
+      }
 
       movieRef.provider = 'kinogo';
       movieRef.streamReferer = data.referer || 'https://api.datavex.ws/';
