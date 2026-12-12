@@ -2742,7 +2742,7 @@
   window.__phonePlayerAction = (action, payloadJson) => {
     try {
       const payload = JSON.parse(payloadJson || '{}');
-      if (payload.positionSec > 3 && payload.mediaKey) {
+      if (payload.positionSec >= 1 && payload.mediaKey) {
         updateContinuePosition('', payload.mediaKey, payload.positionSec, payload.durationSec || 0);
         pushTvSnapshotToNative();
       }
@@ -2895,7 +2895,15 @@
         return seeded;
       }
       const parsed = JSON.parse(raw || '[]');
-      return Array.isArray(parsed) ? parsed : [];
+      if (!Array.isArray(parsed)) return [];
+      if (store && store.dedupeWatchHistory) {
+        const deduped = store.dedupeWatchHistory(parsed);
+        if (deduped.length !== parsed.length) {
+          saveWatchHistory(deduped);
+        }
+        return deduped;
+      }
+      return parsed;
     } catch (_) {
       return [];
     }
@@ -2909,7 +2917,14 @@
     const now = Date.now();
     const list = loadWatchHistory();
     const isSeriesRec = Boolean(record.isSeries || /#s\d+e\d+$/i.test(mKey));
-    const existingIdx = list.findIndex(item => (item.mediaKey && item.mediaKey === mKey) || (!isSeriesRec && record.pageUrl && item.pageUrl === record.pageUrl));
+    const recHistKey = (store && store.watchHistoryIdentityKey)
+      ? store.watchHistoryIdentityKey(Object.assign({}, record, { mediaKey: mKey, isSeries: isSeriesRec }))
+      : '';
+    const existingIdx = list.findIndex(item => (
+      (item.mediaKey && item.mediaKey === mKey)
+      || (!isSeriesRec && record.pageUrl && item.pageUrl === record.pageUrl)
+      || (recHistKey && store && store.watchHistoryIdentityKey && store.watchHistoryIdentityKey(item) === recHistKey)
+    ));
     const prev = existingIdx >= 0 ? list[existingIdx] : null;
     if (existingIdx >= 0) list.splice(existingIdx, 1);
 
@@ -3364,11 +3379,13 @@
 
   function renderContinueList() {
     // Older builds left finished movies here at 100%; hide them.
+    // On the main Home view, show BOTH Movies & TV Shows so recently watched series (e.g. Louie)
+    // appear immediately; on TV Shows tab, filter to TV Shows only.
     const onMovies = isDefaultHomeView();
     const onSeries = isDefaultSeriesView();
     const list = loadContinueList()
       .filter(x => x && (x.upNext || !isFinishedPosition(x.positionSec, x.durationSec)))
-      .filter(x => onSeries ? isSeriesItem(x) : (onMovies ? !isSeriesItem(x) : false))
+      .filter(x => onSeries ? isSeriesItem(x) : onMovies)
       .slice(0, 10);
     els.continueList.textContent = '';
     els.continueSection.hidden = (!onMovies && !onSeries) || list.length === 0;
@@ -4606,9 +4623,10 @@
 
   function getUnifiedAudioOptions(movieRef) {
     if (!movieRef) return [];
+    const fmt = (raw) => imdb.formatAudioTrackName(raw, settings.lang);
     const base = (movieRef.translators || []).map(tr => ({
       value: String(tr.id),
-      label: tr.name
+      label: fmt(tr.name)
     }));
     const seenLower = new Set(base.map(o => String(o.label || '').trim().toLowerCase()));
 
@@ -4623,16 +4641,16 @@
       kgNames.forEach((rawName, idx) => {
         const name = String(rawName || '').trim();
         if (!name || name.toLowerCase() === 'default') return;
-        const lower = name.toLowerCase();
+        const formatted = fmt(name);
+        const lower = formatted.toLowerCase();
         const isOrig = /оригинал|original|eng|субтитр/i.test(name);
-        if ((isOrig && !rezkaHasOrig) || !seenLower.has(lower)) {
+        if ((isOrig && !rezkaHasOrig && !seenLower.has(lower)) || !seenLower.has(lower)) {
           seenLower.add(lower);
-          const entry = { value: 'kinogo:' + idx, label: name + ' (KinoGo)' };
+          const entry = { value: 'kinogo:' + idx, label: formatted };
           if (isOrig) kgOrig.push(entry);
           else kgOther.push(entry);
         }
       });
-      // Surface Original/English KinoGo tracks prominently right below current tracks
       return base.concat(kgOrig, kgOther);
     }
 
@@ -4640,9 +4658,12 @@
       const extras = [];
       for (const tr of movieRef._rezkaSnapshot.translators) {
         const name = String(tr && tr.name || '').trim();
-        if (!name || seenLower.has(name.toLowerCase())) continue;
-        seenLower.add(name.toLowerCase());
-        extras.push({ value: 'rezka:' + tr.id, label: name + ' (HDRezka)' });
+        if (!name) continue;
+        const formatted = fmt(name);
+        const lower = formatted.toLowerCase();
+        if (seenLower.has(lower)) continue;
+        seenLower.add(lower);
+        extras.push({ value: 'rezka:' + tr.id, label: formatted });
       }
       return base.concat(extras);
     }
@@ -5281,12 +5302,12 @@
       els.detailHdBadge.hidden = true;
     }
 
-    // Audio picker pill (includes cross-source KinoGo/HDRezka tracks when available)
+    // Audio picker pill (standardized Language (Studio), merged across HDRezka & KinoGo)
     const unifiedAudio = getUnifiedAudioOptions(currentMovie);
     if (unifiedAudio.length > 1) {
       const tr = getSelectedTranslator();
       els.audioPickerBtn.hidden = false;
-      els.audioPickerBtn.textContent = (tr ? tr.name : t('audioLbl')) + ' ▾';
+      els.audioPickerBtn.textContent = (tr ? imdb.formatAudioTrackName(tr.name, settings.lang) : t('audioLbl')) + ' ▾';
       visiblePills++;
     } else {
       els.audioPickerBtn.hidden = true;
@@ -5329,17 +5350,9 @@
       els.episodePickerBtn.hidden = true;
     }
 
-    // 1-tap Source / Mirror switcher pill (HDRezka mirrors + KinoGo)
-    const mirrorList = catalog.parseMirrorList(settings.mirror, settings.backupMirrors);
+    // Source switcher removed from Details: auto-failover and unified Audio handle sources invisibly.
     if (els.mirrorSwitchBtn) {
-      const showMirror = mirrorList.length > 1 || Boolean(native && native.loadKinoGoMovie);
-      els.mirrorSwitchBtn.hidden = !showMirror;
-      if (showMirror) {
-        els.mirrorSwitchBtn.textContent = currentMovie.provider === 'kinogo'
-          ? 'KinoGo ▾'
-          : t('switchMirrorBtn');
-        visiblePills++;
-      }
+      els.mirrorSwitchBtn.hidden = true;
     }
 
     els.detailStreamBar.hidden = visiblePills === 0;
@@ -5647,7 +5660,7 @@
     if (hasMovie && getUnifiedAudioOptions(rm).length > 1) {
       const tr = getSelectedTranslatorFor(rm);
       els.remoteAudioBtn.hidden = false;
-      els.remoteAudioVal.textContent = tr ? tr.name : t('audioDefaultShort');
+      els.remoteAudioVal.textContent = tr ? imdb.formatAudioTrackName(tr.name, settings.lang) : t('audioDefaultShort');
       anyOpt = true;
     } else {
       els.remoteAudioBtn.hidden = true;

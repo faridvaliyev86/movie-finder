@@ -146,6 +146,66 @@
     return String(item.mediaKey || item.streamUrl || '').toLowerCase();
   }
 
+  /**
+   * Canonical Watch History identity (mirror/provider-independent):
+   * - Movies collapse by imdbId / path / title
+   * - Series episodes collapse by show identity + season + episode (so playing S1E1 on
+   *   HDRezka and KinoGo never produces duplicate back-to-back history entries)
+   */
+  function watchHistoryIdentityKey(item) {
+    if (!item || typeof item !== 'object') return '';
+    const base = continueIdentityKey(item);
+    if (!base) return '';
+    const mKey = String(item.mediaKey || '');
+    const epFromKey = mKey.match(/#s(\d+)e(\d+)$/i);
+    const epFromTitle = String(item.title || '').match(/[·•\-]\s*s(\d+)\s*:?\s*e(\d+)$/i);
+    const season = String(item.season || (epFromKey ? epFromKey[1] : (epFromTitle ? epFromTitle[1] : ''))).trim();
+    const episode = String(item.episode || (epFromKey ? epFromKey[2] : (epFromTitle ? epFromTitle[2] : ''))).trim();
+    const isSer = Boolean(item.isSeries || item.type === 'series' || season || episode);
+    if (isSer && season && episode) {
+      return base + '#s' + Number(season) + 'e' + Number(episode);
+    }
+    return base;
+  }
+
+  function dedupeWatchHistory(list) {
+    if (!Array.isArray(list) || list.length <= 1) return Array.isArray(list) ? list : [];
+    const byKey = new Map();
+    const order = [];
+    for (const raw of list) {
+      if (!raw || typeof raw !== 'object') continue;
+      const k = watchHistoryIdentityKey(raw);
+      if (!k) {
+        order.push(raw);
+        continue;
+      }
+      const prev = byKey.get(k);
+      if (!prev) {
+        const copy = Object.assign({}, raw);
+        byKey.set(k, copy);
+        order.push(copy);
+      } else {
+        const prevTs = itemTs(prev);
+        const curTs = itemTs(raw);
+        const keepNew = curTs > prevTs;
+        const merged = keepNew ? Object.assign({}, prev, raw) : Object.assign({}, raw, prev);
+        merged.positionSec = Math.max(Number(prev.positionSec) || 0, Number(raw.positionSec) || 0);
+        merged.durationSec = Math.max(Number(prev.durationSec) || 0, Number(raw.durationSec) || 0);
+        merged.watchedAt = Math.max(prevTs, curTs);
+        merged.firstWatchedAt = Math.min(
+          Number(prev.firstWatchedAt) || prevTs || Date.now(),
+          Number(raw.firstWatchedAt) || curTs || Date.now()
+        );
+        merged.watchCount = Math.max(Number(prev.watchCount) || 1, Number(raw.watchCount) || 1);
+        if (!merged.imdbId) merged.imdbId = prev.imdbId || raw.imdbId || '';
+        if (!merged.posterUrl) merged.posterUrl = prev.posterUrl || raw.posterUrl || '';
+        Object.assign(prev, merged);
+      }
+    }
+    order.sort((a, b) => itemTs(b) - itemTs(a));
+    return order;
+  }
+
   function itemTs(it) {
     return Math.max(Number(it && it.updatedAt) || 0, Number(it && it.watchedAt) || 0);
   }
@@ -303,6 +363,8 @@
     normalizeSavedItem,
     syncNativeProgressIntoLists,
     continueIdentityKey,
+    watchHistoryIdentityKey,
+    dedupeWatchHistory,
     mergeContinueWatchingLists
   };
 });

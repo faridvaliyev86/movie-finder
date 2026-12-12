@@ -731,3 +731,40 @@ test('v7.18.0 smart preferred audio defaults follow app language and match KinoG
   const rus = imdb.matchPreferredAudio(kgTracks, imdb.defaultPrefAudioForLang('ru'));
   assert.ok(rus && rus.id === '0' && rus.name === 'Ozz');
 });
+
+test('v7.18.1 audio track standardization and Watch History cross-source deduplication', () => {
+  const store = require('../app/src/main/assets/storage.js');
+
+  // 1. Standardized Language (Studio) formatting
+  assert.equal(imdb.formatAudioTrackName('Eng.Original', 'en'), 'English (Original)');
+  assert.equal(imdb.formatAudioTrackName('Ozz', 'en'), 'Russian (Ozz)');
+  assert.equal(imdb.formatAudioTrackName('HDrezka Studio', 'en'), 'Russian (HDrezka Studio)');
+  assert.equal(imdb.formatAudioTrackName('Дубляж', 'en'), 'Russian (Dub)');
+  assert.equal(imdb.formatAudioTrackName('Дубляж (Пифагор)', 'en'), 'Russian (Пифагор)');
+  assert.equal(imdb.formatAudioTrackName('Оригинал (+субтитры)', 'en'), 'Original (Subtitles)');
+  assert.equal(imdb.formatAudioTrackName('Укр. Дубляж', 'en'), 'Ukrainian (Dub)');
+  assert.equal(imdb.formatAudioTrackName('Eng.Original (KinoGo)', 'en'), 'English (Original)');
+  assert.equal(imdb.formatAudioTrackName('Eng.Original', 'ru'), 'Английский (Оригинал)');
+  assert.equal(imdb.formatAudioTrackName('Ozz', 'ru'), 'Русский (Ozz)');
+
+  // 2. Watch History deduplicates same episode played across HDRezka and KinoGo
+  const hist = [
+    {
+      imdbId: 'tt1492966', title: 'Louie · S1E1', isSeries: true, season: '1', episode: '1',
+      mediaKey: 'https://api.datavex.ws/embed/imdb/tt1492966#S1E1', positionSec: 12, durationSec: 1258, watchedAt: 2000
+    },
+    {
+      imdbId: 'tt1492966', title: 'Louie · S1E1', isSeries: true, season: '1', episode: '1',
+      mediaKey: 'https://rezka.ag/series/comedy/2319-lui-2010.html#S1E1', positionSec: 5, durationSec: 1258, watchedAt: 1500
+    },
+    {
+      imdbId: 'tt1492966', title: 'Louie · S1E2', isSeries: true, season: '1', episode: '2',
+      mediaKey: 'https://api.datavex.ws/embed/imdb/tt1492966#S1E2', positionSec: 30, durationSec: 1260, watchedAt: 1000
+    }
+  ];
+  const deduped = store.dedupeWatchHistory(hist);
+  assert.equal(deduped.length, 2);
+  assert.equal(deduped[0].episode, '1');
+  assert.equal(deduped[0].positionSec, 12);
+  assert.equal(deduped[1].episode, '2');
+});

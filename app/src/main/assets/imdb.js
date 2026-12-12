@@ -807,6 +807,86 @@
     return String(lang || '').toLowerCase() === 'ru' ? 'russian' : 'original';
   }
 
+  function formatAudioTrackName(rawName, uiLang) {
+    const ru = String(uiLang || '').toLowerCase() === 'ru';
+    let s = String(rawName || '').replace(/\s+/g, ' ').trim();
+    if (!s) return ru ? 'По умолчанию' : 'Default';
+    s = s.replace(/\s*\((?:kinogo|hdrezka)\)\s*$/i, '').trim();
+    if (/^default$/i.test(s)) return ru ? 'По умолчанию' : 'Default';
+
+    const L = (enLabel, ruLabel) => (ru ? ruLabel : enLabel);
+    const fmt = (langLabel, studio) => {
+      const st = String(studio || '').trim();
+      return st ? (langLabel + ' (' + st + ')') : langLabel;
+    };
+
+    // Original / English tracks
+    if (/^(?:eng(?:\.|lish)?[\s._-]*)?orig(?:inal)?(?:\s*\(\+?субтитр[ыа]?\))?$/i.test(s) || /^english$/i.test(s)) {
+      const isEng = /^eng/i.test(s);
+      const hasSub = /субтитр|sub/i.test(s);
+      if (isEng) return fmt(L('English', 'Английский'), L('Original', 'Оригинал'));
+      return hasSub ? fmt(L('Original', 'Оригинал'), L('Subtitles', 'Субтитры')) : L('Original', 'Оригинал');
+    }
+    if (/^оригинал(?:\s*\(\+?субтитр[ыа]?\))?$/i.test(s)) {
+      const hasSub = /субтитр/i.test(s);
+      return hasSub ? fmt(L('Original', 'Оригинал'), L('Subtitles', 'Субтитры')) : L('Original', 'Оригинал');
+    }
+    if (/^субтитр[ыа]?$/i.test(s)) {
+      return fmt(L('Original', 'Оригинал'), L('Subtitles', 'Субтитры'));
+    }
+
+    // Explicit non-Russian language prefixes / markers
+    const langRules = [
+      { re: /^(?:eng(?:\.|lish)?|английск(?:ий|ая)?|англ\.?)[\s._:-]+(.*)$/i, en: 'English', ru: 'Английский' },
+      { re: /^(?:ukr(?:\.|ainian)?|украинск(?:ий|ая)?|укр\.?)[\s._:-]*(.*)$/i, en: 'Ukrainian', ru: 'Украинский' },
+      { re: /^(?:fr(?:\.|ench)?|французск(?:ий|ая)?|фр\.?)[\s._:-]+(.*)$/i, en: 'French', ru: 'Французский' },
+      { re: /^(?:de(?:\.|utsch)?|ger(?:\.|man)?|немецк(?:ий|ая)?|нем\.?)[\s._:-]+(.*)$/i, en: 'German', ru: 'Немецкий' },
+      { re: /^(?:es(?:\.|panol)?|spa(?:\.|nish)?|испанск(?:ий|ая)?|исп\.?)[\s._:-]+(.*)$/i, en: 'Spanish', ru: 'Испанский' },
+      { re: /^(?:it(?:\.|alian)?|итальянск(?:ий|ая)?|ит\.?)[\s._:-]+(.*)$/i, en: 'Italian', ru: 'Итальянский' },
+      { re: /^(?:ja(?:\.|p)?|jp(?:\.|n)?|japanese|японск(?:ий|ая)?|яп\.?)[\s._:-]+(.*)$/i, en: 'Japanese', ru: 'Японский' },
+      { re: /^(?:ko(?:\.|r)?|korean|корейск(?:ий|ая)?|кор\.?)[\s._:-]+(.*)$/i, en: 'Korean', ru: 'Корейский' },
+      { re: /^(?:tr(?:\.|k)?|turkish|турецк(?:ий|ая)?|тур\.?)[\s._:-]+(.*)$/i, en: 'Turkish', ru: 'Турецкий' },
+      { re: /^(?:az(?:\.|e)?|azerbaijani|азербайджанск(?:ий|ая)?|азерб\.?)[\s._:-]+(.*)$/i, en: 'Azerbaijani', ru: 'Азербайджанский' },
+      { re: /^(?:kz|kaz(?:\.|akh)?|казахск(?:ий|ая)?|каз\.?)[\s._:-]+(.*)$/i, en: 'Kazakh', ru: 'Казахский' }
+    ];
+    for (const rule of langRules) {
+      const m = s.match(rule.re);
+      if (m) {
+        let rest = String(m[1] || '').replace(/^[\s\-–—.:/]+/, '').trim();
+        if (/^orig(?:inal)?$/i.test(rest) || /^оригинал$/i.test(rest)) rest = L('Original', 'Оригинал');
+        else if (/^дубляж$|^дублированный$|^dub$/i.test(rest)) rest = L('Dub', 'Дубляж');
+        return fmt(L(rule.en, rule.ru), rest);
+      }
+    }
+
+    // Russian tracks (default language for HDRezka / KinoGo dubs & voiceovers)
+    const ruLang = L('Russian', 'Русский');
+    let body = s.replace(/^(?:rus(?:\.|sian)?|русск(?:ий|ая)?|рус\.?)[\s._:-]+/i, '').trim() || s;
+
+    // "Дубляж (Пифагор)" or "Дубляж [Мосфильм]" -> Russian (Пифагор)
+    const dubParen = body.match(/^(?:полный\s+)?дубляж\s*[\(\[]\s*([^)\]]+?)\s*[\)\]]$/i);
+    if (dubParen && dubParen[1]) {
+      return fmt(ruLang, dubParen[1].trim());
+    }
+    if (/^(?:полный\s+)?дубляж$|^дублированный$|^dub$/i.test(body)) {
+      return fmt(ruLang, L('Dub', 'Дубляж'));
+    }
+    const authParen = body.match(/^авторский\s*[\(\[]\s*([^)\]]+?)\s*[\)\]]$/i);
+    if (authParen && authParen[1]) {
+      return fmt(ruLang, authParen[1].trim());
+    }
+    if (/^(?:профессиональный\s+)?многоголосый(?:\s+закадровый)?$|^mvo$/i.test(body)) {
+      return fmt(ruLang, L('Multi-voice', 'Многоголосый'));
+    }
+    if (/^(?:профессиональный\s+)?двухголосый(?:\s+закадровый)?$|^dvo$/i.test(body)) {
+      return fmt(ruLang, L('2-voice', 'Двухголосый'));
+    }
+    if (/^(?:профессиональный\s+|любительский\s+)?одноголосый(?:\s+закадровый)?$|^avo$/i.test(body)) {
+      return fmt(ruLang, L('1-voice', 'Одноголосый'));
+    }
+    return fmt(ruLang, body);
+  }
+
   function matchPreferredAudio(translators, pref) {
     if (!Array.isArray(translators) || translators.length === 0 || !pref || pref === 'default') return null;
     const freePool = translators.filter(t => !t.premium);
@@ -1290,6 +1370,7 @@
     parseSeriesEpisodes,
     getRecentEpisodes,
     defaultPrefAudioForLang,
+    formatAudioTrackName,
     matchPreferredAudio,
     matchPreferredQuality,
     matchPreferredSubtitle,
