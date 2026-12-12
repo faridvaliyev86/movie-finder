@@ -359,7 +359,9 @@
         hideWatched: Boolean(saved.hideWatched),
         mdSyncEnabled: Boolean(saved.mdSyncEnabled),
         mlSyncEnabled: Boolean(saved.mlSyncEnabled),
-        prefAudio: saved.prefAudio || imdb.defaultPrefAudioForLang(lang),
+        prefAudio: (saved.prefAudio === 'original' || saved.prefAudio === 'russian')
+          ? saved.prefAudio
+          : imdb.defaultPrefAudioForLang(lang),
         prefQuality: saved.prefQuality || 'best',
         prefSub: saved.prefSub || 'off',
         theme: (saved.theme === 'light' || saved.theme === 'dark') ? saved.theme : 'auto',
@@ -489,7 +491,9 @@
       hideWatched: Boolean(next.hideWatched),
       mdSyncEnabled: Boolean(next.mdSyncEnabled),
       mlSyncEnabled: Boolean(next.mlSyncEnabled),
-      prefAudio: next.prefAudio || imdb.defaultPrefAudioForLang(lang),
+      prefAudio: (next.prefAudio === 'original' || next.prefAudio === 'russian')
+        ? next.prefAudio
+        : imdb.defaultPrefAudioForLang(lang),
       prefQuality: next.prefQuality || 'best',
       prefSub: next.prefSub || 'off',
       theme: (next.theme === 'light' || next.theme === 'dark') ? next.theme : 'auto',
@@ -4012,6 +4016,7 @@
         }
         if (m.country) movieRef.country = String(m.country);
         if (m.runtime) movieRef.runtime = String(m.runtime);
+        if (m.releaseInfo) movieRef.releaseInfo = String(m.releaseInfo);
         if (!movieRef.year) {
           const yNum = extractYearFromText(m.releaseInfo || m.year || '');
           if (yNum) {
@@ -4028,7 +4033,11 @@
         if (Array.isArray(m.videos) && m.videos.length) {
           movieRef.episodeMetaMap = imdb.parseSeriesEpisodes(m);
         }
-        const metaParts = [m.releaseInfo || m.year, m.runtime, Array.isArray(m.genres) ? m.genres.slice(0, 3).join(', ') : ''].filter(Boolean);
+        const metaParts = [
+          m.releaseInfo || m.year,
+          movieRef.isSeries ? '' : m.runtime,
+          Array.isArray(m.genres) ? m.genres.slice(0, 3).join(', ') : ''
+        ].filter(Boolean);
         if (metaParts.length) movieRef.meta = metaParts.join(' · ');
         renderMovieHeader();
         renderRichEpisodesList();
@@ -5150,6 +5159,39 @@
     }
   }
 
+  function getMovieSeasonCount(movie) {
+    if (!movie || !movie.isSeries) return 0;
+    const nums = new Set();
+    if (Array.isArray(movie.seasons)) {
+      for (const s of movie.seasons) {
+        const n = parseInt(String((s && s.id) || ''), 10);
+        if (n > 0) nums.add(n);
+      }
+    }
+    if (movie.episodeMetaMap && typeof movie.episodeMetaMap === 'object') {
+      for (const k of Object.keys(movie.episodeMetaMap)) {
+        const m = String(k).match(/^(\d+):/);
+        if (m && Number(m[1]) > 0) nums.add(Number(m[1]));
+      }
+    }
+    return nums.size || (Array.isArray(movie.seasons) ? movie.seasons.length : 0);
+  }
+
+  function formatDetailMetaLine(movie) {
+    if (!movie) return '';
+    if (movie.isSeries) {
+      const yr = movie.releaseInfo || movie.yearText || (movie.year ? String(movie.year) : '');
+      const sCount = getMovieSeasonCount(movie);
+      const seasonLbl = sCount > 0 && i18n && i18n.formatCount ? i18n.formatCount(sCount, 'season') : '';
+      const genresStr = Array.isArray(movie.genres) && movie.genres.length
+        ? movie.genres.slice(0, 3).map(g => (i18n ? i18n.translateGenre(g, g) : g)).join(', ')
+        : '';
+      const parts = [yr, seasonLbl, genresStr].filter(Boolean);
+      if (parts.length > 0) return parts.join(' · ');
+    }
+    return movie.meta || '';
+  }
+
   function renderMovieHeader() {
     if (!currentMovie) return;
     const isRu = settings.lang === 'ru';
@@ -5165,7 +5207,7 @@
     els.detailOrigTitle.hidden = !secondaryTitle;
     els.detailRating.textContent = currentMovie.rating || '';
     els.detailRating.hidden = !currentMovie.rating;
-    els.detailMeta.textContent = currentMovie.meta || '';
+    els.detailMeta.textContent = formatDetailMetaLine(currentMovie);
     els.detailDesc.textContent = currentMovie.description || '';
     els.detailDesc.hidden = !currentMovie.description;
 

@@ -222,8 +222,8 @@
       settingsSmartDefaults: 'Smart defaults',
       settingsPrefAudio: 'Preferred audio track',
       audioDefault: 'Site default',
-      audioOriginal: 'Original (English)',
-      audioRussian: 'Russian dub',
+      audioOriginal: 'Original',
+      audioRussian: 'Russian',
       settingsPrefQuality: 'Preferred resolution',
       qualityBest: 'Best available (1080p)',
       settingsPrefSub: 'Auto-subtitles',
@@ -274,6 +274,8 @@
       emptyFilterHint: 'No titles matched those filters. Try lowering Min Rating or clearing Genre/Year.',
       filmographyPrefix: 'Filmography · {name}',
       seasonN: 'Season {n}',
+      seasonSingular: '{n} Season',
+      seasonPlural: '{n} Seasons',
       epShort: 'Ep {n}',
       // Collections / Curated lists
       col_imdbTop: 'IMDb Top Rated',
@@ -693,8 +695,8 @@
       settingsSmartDefaults: 'Умный выбор по умолчанию',
       settingsPrefAudio: 'Предпочитаемая озвучка',
       audioDefault: 'По умолчанию на сайте',
-      audioOriginal: 'Оригинал (Английский)',
-      audioRussian: 'Русская озвучка',
+      audioOriginal: 'Оригинал',
+      audioRussian: 'Русский',
       settingsPrefQuality: 'Предпочитаемое качество',
       qualityBest: 'Лучшее доступное (1080p)',
       settingsPrefSub: 'Авто-субтитры',
@@ -745,6 +747,8 @@
       emptyFilterHint: 'По этим фильтрам ничего не найдено. Попробуйте сбросить жанр, год или рейтинг.',
       filmographyPrefix: 'Фильмография · {name}',
       seasonN: 'Сезон {n}',
+      seasonSingular: '{n} сезон',
+      seasonPlural: '{n} сезонов',
       epShort: 'Серия {n}',
       col_imdbTop: 'Топ IMDb',
       imdbTop250Movies: 'IMDb Топ-250 фильмов',
@@ -1019,6 +1023,11 @@
     if (currentLang === 'ru') {
       const mod10 = num % 10;
       const mod100 = num % 100;
+      if (kind === 'season') {
+        if (mod10 === 1 && mod100 !== 11) return num + ' сезон';
+        if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return num + ' сезона';
+        return num + ' сезонов';
+      }
       if (kind === 'episode') {
         if (mod10 === 1 && mod100 !== 11) return num + ' серия';
         if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return num + ' серии';
@@ -1028,6 +1037,7 @@
       if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return num + ' тайтла';
       return num + ' тайтлов';
     }
+    if (kind === 'season') return t(num === 1 ? 'seasonSingular' : 'seasonPlural', { n: num });
     if (kind === 'episode') return t(num === 1 ? 'episodeSingular' : 'episodePlural', { n: num });
     return t(num === 1 ? 'titleSingular' : 'titlePlural', { n: num });
   }

@@ -767,4 +767,17 @@ test('v7.18.1 audio track standardization and Watch History cross-source dedupli
   assert.equal(deduped[0].episode, '1');
   assert.equal(deduped[0].positionSec, 12);
   assert.equal(deduped[1].episode, '2');
+
+  // 3. Season count pluralization (EN & RU) and clean audio setting labels
+  const i18n = require('../app/src/main/assets/i18n.js');
+  i18n.setLang('en');
+  assert.equal(i18n.t('audioOriginal'), 'Original');
+  assert.equal(i18n.t('audioRussian'), 'Russian');
+  assert.equal(i18n.formatCount(1, 'season'), '1 Season');
+  assert.equal(i18n.formatCount(5, 'season'), '5 Seasons');
+  i18n.setLang('ru');
+  assert.equal(i18n.formatCount(1, 'season'), '1 сезон');
+  assert.equal(i18n.formatCount(2, 'season'), '2 сезона');
+  assert.equal(i18n.formatCount(5, 'season'), '5 сезонов');
+  i18n.setLang('en');
 });
