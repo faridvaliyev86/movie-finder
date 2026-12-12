@@ -1832,6 +1832,48 @@ dialog::backdrop {
   font-weight: 600;
 }
 
+.settings-group {
+  display: grid;
+  gap: 11px;
+}
+
+.settings-advanced-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  margin-top: 8px;
+  padding: 11px 12px;
+  border-radius: var(--r-xs);
+  border: 1px solid var(--nf-divider);
+  background: var(--nf-surface);
+  color: var(--nf-text-2);
+  font-size: var(--fs-meta);
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  cursor: pointer;
+}
+
+.settings-advanced-chevron {
+  transition: transform 0.18s ease;
+  font-size: 14px;
+}
+
+.settings-advanced-toggle[aria-expanded="true"] .settings-advanced-chevron {
+  transform: rotate(180deg);
+}
+
+.settings-advanced-body {
+  display: grid;
+  gap: 11px;
+  padding: 6px 2px 4px;
+}
+
+.settings-advanced-body[hidden] {
+  display: none;
+}
+
 .version-label {
   font-size: 11px;
   color: var(--nf-text-3);

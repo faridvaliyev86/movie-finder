@@ -550,13 +550,13 @@
         </button>
       </div>
 
-      <h3 data-i18n="settingsBrowsing">Browsing</h3>
-      <label class="nf-switch-row">
-        <input id="hideWatchedCheck" type="checkbox">
-        <span data-i18n="settingsHideWatched">Hide watched movies &amp; shows</span>
-      </label>
+      <h3 data-i18n="settingsGeneral">General</h3>
+      <label for="appLangSelect" data-i18n="settingsLang">App language</label>
+      <select id="appLangSelect" class="settings-select">
+        <option value="en">English</option>
+        <option value="ru">Русский</option>
+      </select>
 
-      <h3 data-i18n="settingsAppearance">Appearance & language</h3>
       <label for="themeModeSelect" class="phone-only-setting" data-i18n="settingsTheme">Theme</label>
       <select id="themeModeSelect" class="settings-select phone-only-setting">
         <option value="auto" data-i18n="themeAuto">Auto (Follow device)</option>
@@ -564,13 +564,7 @@
         <option value="light" data-i18n="themeLight">Light (Day)</option>
       </select>
 
-      <label for="appLangSelect" data-i18n="settingsLang">App language</label>
-      <select id="appLangSelect" class="settings-select">
-        <option value="en">English</option>
-        <option value="ru">Русский</option>
-      </select>
-
-      <h3 data-i18n="settingsSmartDefaults">Smart defaults</h3>
+      <h3 data-i18n="settingsPlayback">Playback</h3>
       <label for="prefAudioSelect" data-i18n="settingsPrefAudio">Preferred audio track</label>
       <select id="prefAudioSelect" class="settings-select">
         <option value="original" data-i18n="audioOriginal">Original</option>
@@ -594,51 +588,35 @@
         <option value="az">Azərbaycanca</option>
       </select>
 
-      <h3 data-i18n="settingsMirrorSection">Rezka mirror & failover</h3>
-      <label for="mirrorInput" data-i18n="settingsPrimaryMirror">Primary rezka.ag mirror URL</label>
-      <input id="mirrorInput" type="url" placeholder="https://rezka.ag" spellcheck="false">
-      <label for="backupMirrorsInput" data-i18n="settingsBackupMirrors">Backup mirrors (comma-separated)</label>
-      <input id="backupMirrorsInput" type="text" placeholder="https://hdrezka.ag, https://hdrezka.me" spellcheck="false">
-      <p class="hint" data-i18n="settingsMirrorHint">Tried automatically if the primary mirror is unreachable.</p>
-
-      <h3 data-i18n="settingsPlayback">Playback</h3>
       <label class="nf-switch-row">
         <input id="autoNextCheck" type="checkbox">
         <span data-i18n="settingsAutoNext">Auto-play next episode (series)</span>
       </label>
       <label class="nf-switch-row phone-only-setting">
-        <input id="autoCleanDlCheck" type="checkbox">
-        <span data-i18n="settingsAutoCleanDl">Auto-delete watched offline downloads</span>
-      </label>
-      <label class="nf-switch-row phone-only-setting">
-        <input id="smartOfflineCheck" type="checkbox">
-        <span data-i18n="settingsSmartOffline">Play the downloaded copy when there is one</span>
-      </label>
-      <label class="nf-switch-row phone-only-setting">
-        <input id="wifiOnlyDlCheck" type="checkbox">
-        <span data-i18n="settingsWifiOnlyDl">Download only on Wi-Fi</span>
-      </label>
-      <label class="nf-switch-row">
-        <input id="ratePromptCheck" type="checkbox">
-        <span data-i18n="settingsRatePrompt">Ask me to rate a movie when it ends</span>
+        <input id="autoPauseCallCheck" type="checkbox">
+        <span data-i18n="settingsAutoPauseCall">Pause the TV when a call comes in</span>
       </label>
 
-      <h3 data-i18n="settingsLibrarySection">My ratings</h3>
+      <div class="phone-only-setting settings-group">
+        <h3 data-i18n="settingsDownloadsSection">Downloads</h3>
+        <label class="nf-switch-row">
+          <input id="wifiOnlyDlCheck" type="checkbox">
+          <span data-i18n="settingsWifiOnlyDl">Download only on Wi-Fi</span>
+        </label>
+        <label class="nf-switch-row">
+          <input id="autoCleanDlCheck" type="checkbox">
+          <span data-i18n="settingsAutoCleanDl">Auto-delete watched offline downloads</span>
+        </label>
+      </div>
+
+      <h3 data-i18n="settingsLibraryTvSection">Library &amp; TV</h3>
       <button id="openRatingsBrowserBtn" type="button" class="nf-btn nf-btn--sm nf-btn--dark nf-btn--block" data-i18n="ratingsBrowserOpen">My Ratings &amp; Stats</button>
 
-      <h3 data-i18n="settingsBackupSection">Library backup & restore</h3>
-      <div class="inline-row">
-        <button id="exportBackupBtn" type="button" class="nf-btn nf-btn--sm nf-btn--dark" style="flex:1" data-i18n="exportJson">Export JSON</button>
-        <button id="importBackupBtn" type="button" class="nf-btn nf-btn--sm nf-btn--dark" style="flex:1" data-i18n="importJson">Import JSON</button>
-      </div>
-      <p class="hint" data-i18n="settingsBackupHint">Saves My List, Watched history, Ratings, Continue Watching, and Settings.</p>
-
-      <h3 data-i18n="settingsTvSyncSection">Google TV Wi-Fi sync</h3>
-      <div class="phone-only-setting">
+      <div class="phone-only-setting settings-group">
         <button id="syncToTvBtn" type="button" class="nf-btn nf-btn--sm nf-btn--white nf-btn--block" data-i18n="syncToTvBtn">Sync library to Google TV</button>
         <p class="hint" data-i18n="tvSyncHintPhone">Sends your ratings, watched list, and My List straight to Movie Finder on your Google TV over Wi-Fi.</p>
       </div>
-      <div class="tv-only-setting">
+      <div class="tv-only-setting settings-group">
         <div class="tv-sync-box">
           <span class="hint" data-i18n="tvSyncListening">Ready to receive sync from your phone on Wi-Fi:</span>
           <span id="tvSyncAddress" class="tv-sync-addr">--</span>
@@ -646,51 +624,55 @@
         <p class="hint" data-i18n="tvSyncHintTv">Open Movie Finder on your phone -> Settings -> Sync library to Google TV.</p>
       </div>
 
-      <h3 data-i18n="settingsMlSyncSection">Personal ML recommendations</h3>
-      <label class="nf-switch-row">
-        <input id="mlSyncEnabledCheck" type="checkbox">
-        <span data-i18n="settingsMlSyncEnable">Sync personalized ML picks from my PC on Wi-Fi</span>
-      </label>
-      <div id="mlSyncControls" class="md-sync-box" hidden>
-        <p id="mlSyncStatusText" class="hint md-sync-status"></p>
-        <div class="inline-row">
-          <button id="mlSyncNowBtn" type="button" class="nf-btn nf-btn--sm nf-btn--dark" style="flex:1" data-i18n="mlSyncNow">Sync now</button>
-          <button id="mlSyncHostBtn" type="button" class="nf-btn nf-btn--sm nf-btn--outline" style="flex:1" data-i18n="mlSyncSetHost">Set PC IP</button>
-        </div>
-        <p class="hint" data-i18n="settingsMlSyncHint">Optional. Connects to your PC on home Wi-Fi when available and caches recommendations on this device.</p>
-      </div>
+      <button id="settingsAdvancedToggle" type="button" class="settings-advanced-toggle" aria-expanded="false">
+        <span data-i18n="settingsAdvanced">Advanced</span>
+        <span class="settings-advanced-chevron" aria-hidden="true">▾</span>
+      </button>
+      <div id="settingsAdvancedBody" class="settings-advanced-body" hidden>
+        <h3 data-i18n="settingsMirrorSection">Rezka mirror & failover</h3>
+        <label for="mirrorInput" data-i18n="settingsPrimaryMirror">Primary rezka.ag mirror URL</label>
+        <input id="mirrorInput" type="url" placeholder="https://rezka.ag" spellcheck="false">
+        <label for="backupMirrorsInput" data-i18n="settingsBackupMirrors">Backup mirrors (comma-separated)</label>
+        <input id="backupMirrorsInput" type="text" placeholder="https://hdrezka.ag, https://hdrezka.me" spellcheck="false">
+        <p class="hint" data-i18n="settingsMirrorHint">Tried automatically if the primary mirror is unreachable.</p>
 
-      <div class="phone-only-setting">
-        <h3 data-i18n="settingsMdSyncSection">Markdown ratings sync</h3>
+        <h3 data-i18n="settingsMlSyncSection">Personal ML recommendations</h3>
         <label class="nf-switch-row">
-          <input id="mdSyncEnabledCheck" type="checkbox">
-          <span data-i18n="settingsMdSyncEnable">Auto-sync ratings to a Markdown (.md) file</span>
+          <input id="mlSyncEnabledCheck" type="checkbox">
+          <span data-i18n="settingsMlSyncEnable">Sync personalized ML picks from my PC on Wi-Fi</span>
         </label>
-        <div id="mdSyncControls" class="md-sync-box" hidden>
-          <p id="mdSyncStatusText" class="hint md-sync-status"></p>
+        <div id="mlSyncControls" class="md-sync-box" hidden>
+          <p id="mlSyncStatusText" class="hint md-sync-status"></p>
           <div class="inline-row">
-            <button id="mdSyncPickBtn" type="button" class="nf-btn nf-btn--sm nf-btn--dark" style="flex:1" data-i18n="mdSyncChooseFile">Choose .md file</button>
-            <button id="mdSyncImportBtn" type="button" class="nf-btn nf-btn--sm nf-btn--dark" hidden data-i18n="mdSyncImportNow">Import</button>
-            <button id="mdSyncUnlinkBtn" type="button" class="nf-btn nf-btn--sm nf-btn--outline" hidden data-i18n="disconnect">Disconnect</button>
+            <button id="mlSyncNowBtn" type="button" class="nf-btn nf-btn--sm nf-btn--dark" style="flex:1" data-i18n="mlSyncNow">Sync now</button>
+            <button id="mlSyncHostBtn" type="button" class="nf-btn nf-btn--sm nf-btn--outline" style="flex:1" data-i18n="mlSyncSetHost">Set PC IP</button>
           </div>
-          <p class="hint" data-i18n="settingsMdSyncHint">Pick your .md file from Google Drive or device storage. Ratings made in the app will update the file automatically.</p>
+          <p class="hint" data-i18n="settingsMlSyncHint">Optional. Connects to your PC on home Wi-Fi when available and caches recommendations on this device.</p>
         </div>
 
-        <h3 data-i18n="settingsCastSection">Chromecast streaming</h3>
-        <label class="nf-switch-row">
-          <input id="useProxyCheck" type="checkbox">
-          <span data-i18n="settingsUseProxy">Route streams through local phone proxy</span>
-        </label>
-        <label class="nf-switch-row">
-          <input id="autoPauseCallCheck" type="checkbox">
-          <span data-i18n="settingsAutoPauseCall">Pause the TV when a call comes in</span>
-        </label>
+        <div class="phone-only-setting settings-group">
+          <h3 data-i18n="settingsMdSyncSection">Markdown ratings sync</h3>
+          <label class="nf-switch-row">
+            <input id="mdSyncEnabledCheck" type="checkbox">
+            <span data-i18n="settingsMdSyncEnable">Auto-sync ratings to a Markdown (.md) file</span>
+          </label>
+          <div id="mdSyncControls" class="md-sync-box" hidden>
+            <p id="mdSyncStatusText" class="hint md-sync-status"></p>
+            <div class="inline-row">
+              <button id="mdSyncPickBtn" type="button" class="nf-btn nf-btn--sm nf-btn--dark" style="flex:1" data-i18n="mdSyncChooseFile">Choose .md file</button>
+              <button id="mdSyncImportBtn" type="button" class="nf-btn nf-btn--sm nf-btn--dark" hidden data-i18n="mdSyncImportNow">Import</button>
+              <button id="mdSyncUnlinkBtn" type="button" class="nf-btn nf-btn--sm nf-btn--outline" hidden data-i18n="disconnect">Disconnect</button>
+            </div>
+            <p class="hint" data-i18n="settingsMdSyncHint">Pick your .md file from Google Drive or device storage. Ratings made in the app will update the file automatically.</p>
+          </div>
+        </div>
 
-        <h3 data-i18n="settingsCustomSite">Open custom site</h3>
+        <h3 data-i18n="settingsBackupSection">Library backup & restore</h3>
         <div class="inline-row">
-          <input id="customSiteInput" type="url" placeholder="https://..." spellcheck="false">
-          <button id="openCustomSiteBtn" type="button" class="nf-btn nf-btn--sm nf-btn--dark" data-i18n="openBtn">Open</button>
+          <button id="exportBackupBtn" type="button" class="nf-btn nf-btn--sm nf-btn--dark" style="flex:1" data-i18n="exportJson">Export JSON</button>
+          <button id="importBackupBtn" type="button" class="nf-btn nf-btn--sm nf-btn--dark" style="flex:1" data-i18n="importJson">Import JSON</button>
         </div>
+        <p class="hint" data-i18n="settingsBackupHint">Saves My List, Watched history, Ratings, Continue Watching, and Settings.</p>
       </div>
 
       <p id="appVersion" class="version-label"></p>

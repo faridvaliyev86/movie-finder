@@ -145,10 +145,10 @@
     pillSeries: document.getElementById('pillSeries'),
     watchlistPresetBtn: document.getElementById('watchlistPresetBtn'),
     filtersRow: document.getElementById('filtersRow'),
-    smartOfflineCheck: document.getElementById('smartOfflineCheck'),
-    ratePromptCheck: document.getElementById('ratePromptCheck'),
     wifiOnlyDlCheck: document.getElementById('wifiOnlyDlCheck'),
     autoPauseCallCheck: document.getElementById('autoPauseCallCheck'),
+    settingsAdvancedToggle: document.getElementById('settingsAdvancedToggle'),
+    settingsAdvancedBody: document.getElementById('settingsAdvancedBody'),
     openRatingsBrowserBtn: document.getElementById('openRatingsBrowserBtn'),
     remoteReconnectBtn: document.getElementById('remoteReconnectBtn'),
     btnRemoteMore: document.getElementById('btnRemoteMore'),
@@ -315,8 +315,6 @@
     backupMirrorsInput: document.getElementById('backupMirrorsInput'),
     autoNextCheck: document.getElementById('autoNextCheck'),
     autoCleanDlCheck: document.getElementById('autoCleanDlCheck'),
-    hideWatchedCheck: document.getElementById('hideWatchedCheck'),
-    useProxyCheck: document.getElementById('useProxyCheck'),
     exportBackupBtn: document.getElementById('exportBackupBtn'),
     importBackupBtn: document.getElementById('importBackupBtn'),
     mdSyncEnabledCheck: document.getElementById('mdSyncEnabledCheck'),
@@ -330,8 +328,6 @@
     mlSyncStatusText: document.getElementById('mlSyncStatusText'),
     mlSyncNowBtn: document.getElementById('mlSyncNowBtn'),
     mlSyncHostBtn: document.getElementById('mlSyncHostBtn'),
-    customSiteInput: document.getElementById('customSiteInput'),
-    openCustomSiteBtn: document.getElementById('openCustomSiteBtn'),
     inputDialog: document.getElementById('inputDialog'),
     inputDialogForm: document.getElementById('inputDialogForm'),
     inputDialogTitle: document.getElementById('inputDialogTitle'),
@@ -351,11 +347,11 @@
         backupMirrors: typeof saved.backupMirrors === 'string'
           ? saved.backupMirrors
           : 'https://hdrezka.ag, https://hdrezka.me',
-        useProxy: saved.useProxy !== false,
+        useProxy: true,
         autoNext: saved.autoNext !== false,
         autoCleanDownloads: Boolean(saved.autoCleanDownloads),
-        smartOffline: saved.smartOffline !== false,
-        ratePrompt: saved.ratePrompt !== false,
+        smartOffline: true,
+        ratePrompt: true,
         hideWatched: Boolean(saved.hideWatched),
         mdSyncEnabled: Boolean(saved.mdSyncEnabled),
         mlSyncEnabled: Boolean(saved.mlSyncEnabled),
@@ -8404,7 +8400,6 @@
 
   // Settings (instant auto-save on every change — no Save button needed)
   function persistSettingsFromDialog() {
-    const prevHide = Boolean(settings.hideWatched);
     const prevLang = settings.lang;
     const prevPrefAudio = settings.prefAudio;
     const prevMl = Boolean(settings.mlSyncEnabled);
@@ -8418,12 +8413,12 @@
       backupMirrors: els.backupMirrorsInput.value,
       autoNext: els.autoNextCheck.checked,
       autoCleanDownloads: Boolean(els.autoCleanDlCheck && els.autoCleanDlCheck.checked),
-      smartOffline: Boolean(els.smartOfflineCheck && els.smartOfflineCheck.checked),
-      ratePrompt: Boolean(els.ratePromptCheck && els.ratePromptCheck.checked),
-      hideWatched: Boolean(els.hideWatchedCheck && els.hideWatchedCheck.checked),
+      smartOffline: true,
+      ratePrompt: true,
+      hideWatched: Boolean(settings.hideWatched),
       mdSyncEnabled: Boolean(els.mdSyncEnabledCheck && els.mdSyncEnabledCheck.checked),
       mlSyncEnabled: Boolean(els.mlSyncEnabledCheck && els.mlSyncEnabledCheck.checked),
-      useProxy: els.useProxyCheck.checked
+      useProxy: true
     };
     // These two live in native preferences (the background service and downloader read them).
     if (els.wifiOnlyDlCheck && native && native.setDownloadsWifiOnly) native.setDownloadsWifiOnly(els.wifiOnlyDlCheck.checked);
@@ -8440,7 +8435,7 @@
         syncMlRecommendationsFromPc(true);
       }
     }
-    if (prevHide !== Boolean(settings.hideWatched) || prevLang !== settings.lang) {
+    if (prevLang !== settings.lang) {
       if (displayedItems.length > 0 && queryState.scope !== 'watchlist') renderMovieCards(displayedItems);
       renderHomeRails();
       renderForYouRail();
@@ -8462,8 +8457,6 @@
     els.backupMirrorsInput.value = settings.backupMirrors;
     els.autoNextCheck.checked = settings.autoNext;
     if (els.autoCleanDlCheck) els.autoCleanDlCheck.checked = Boolean(settings.autoCleanDownloads);
-    if (els.smartOfflineCheck) els.smartOfflineCheck.checked = Boolean(settings.smartOffline);
-    if (els.ratePromptCheck) els.ratePromptCheck.checked = Boolean(settings.ratePrompt);
     if (els.wifiOnlyDlCheck) {
       els.wifiOnlyDlCheck.checked = Boolean(native && native.isDownloadsWifiOnly && native.isDownloadsWifiOnly());
       els.wifiOnlyDlCheck.closest('label').hidden = !(native && native.setDownloadsWifiOnly);
@@ -8472,14 +8465,23 @@
       els.autoPauseCallCheck.checked = Boolean(native && native.getAutoPauseOnCall && native.getAutoPauseOnCall());
       els.autoPauseCallCheck.closest('label').hidden = !(native && native.setAutoPauseOnCall);
     }
-    if (els.hideWatchedCheck) els.hideWatchedCheck.checked = Boolean(settings.hideWatched);
     if (els.mdSyncEnabledCheck) els.mdSyncEnabledCheck.checked = Boolean(settings.mdSyncEnabled);
     if (els.mlSyncEnabledCheck) els.mlSyncEnabledCheck.checked = Boolean(settings.mlSyncEnabled);
-    els.useProxyCheck.checked = settings.useProxy;
+    if (els.settingsAdvancedToggle && els.settingsAdvancedBody) {
+      els.settingsAdvancedToggle.setAttribute('aria-expanded', 'false');
+      els.settingsAdvancedBody.hidden = true;
+    }
     refreshMdSyncUi();
     refreshMlSyncUi();
     els.settingsDialog.showModal();
   });
+  if (els.settingsAdvancedToggle && els.settingsAdvancedBody) {
+    els.settingsAdvancedToggle.addEventListener('click', () => {
+      const nextOpen = els.settingsAdvancedBody.hidden;
+      els.settingsAdvancedBody.hidden = !nextOpen;
+      els.settingsAdvancedToggle.setAttribute('aria-expanded', String(nextOpen));
+    });
+  }
   [
     els.themeModeSelect,
     els.appLangSelect,
@@ -8488,14 +8490,10 @@
     els.prefSubSelect,
     els.autoNextCheck,
     els.autoCleanDlCheck,
-    els.hideWatchedCheck,
     els.mdSyncEnabledCheck,
     els.mlSyncEnabledCheck,
-    els.useProxyCheck,
     els.mirrorInput,
     els.backupMirrorsInput,
-    els.smartOfflineCheck,
-    els.ratePromptCheck,
     els.wifiOnlyDlCheck,
     els.autoPauseCallCheck
   ].forEach((ctrl) => {
@@ -8533,13 +8531,6 @@
       showToast(t('toastMdUnlinked'));
     });
   }
-  els.openCustomSiteBtn.addEventListener('click', () => {
-    const raw = els.customSiteInput.value.trim();
-    if (!raw) return;
-    const url = /^https?:\/\//i.test(raw) ? raw : ('https://' + raw);
-    els.settingsDialog.close();
-    openInWebOverlay(url, '', '');
-  });
 
   // ==== v6.0.0 FEATURES ====
 
