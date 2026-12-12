@@ -3827,16 +3827,19 @@
       const showTrans = (!item.savedTranslatorId && showPref && showPref.audio)
         ? currentMovie.translators.find(tr => tr.name === showPref.audio)
         : null;
+      const prefAudioMatch = imdb.matchPreferredAudio(currentMovie.translators, settings.prefAudio);
       const prefTrans = !item.savedTranslatorId
-        ? (showTrans || imdb.matchPreferredAudio(currentMovie.translators, settings.prefAudio))
+        ? (showTrans || prefAudioMatch)
         : null;
 
-      // If the user explicitly wants Original (or Russian) audio and HDRezka lacks it,
-      // check KinoGo before settling on the wrong language on HDRezka.
+      // If the user explicitly wants Original (or Russian) audio and HDRezka lacks it completely,
+      // check KinoGo before settling on the wrong language on HDRezka (even when reopening from
+      // Continue Watching / History where the only previously available HDRezka dub was saved).
       if (settings.prefAudio && settings.prefAudio !== 'default'
-        && !item.savedTranslatorId && !showTrans && !prefTrans
+        && !prefAudioMatch
         && !movieRef._kinogoTried && native && native.loadKinoGoMovie) {
-        const kgHasPref = await tryLoadFromKinoGo(movieRef, item, { requirePreferredAudio: settings.prefAudio });
+        const kgItem = Object.assign({}, item, { savedTranslatorId: '' });
+        const kgHasPref = await tryLoadFromKinoGo(movieRef, kgItem, { requirePreferredAudio: settings.prefAudio });
         if (kgHasPref) return;
         if (currentMovie !== movieRef) return;
       }
@@ -4653,6 +4656,7 @@
       movieRef.url = resolved;
       movieRef.stubNotice = '';
       movieRef._autoMirrorTried = true;
+      movieRef._kinogoTried = true;
       await loadAndProbeCurrentMovieUrl(movieRef, {
         savedSeason: movieRef.selectedSeason,
         savedEpisode: movieRef.selectedEpisode
@@ -4856,6 +4860,21 @@
       const probeOutcome = await verifyStreamsNotStubs(movieRef, tried, mySeq);
       if (currentMovie !== movieRef || mySeq !== streamReqSeq) return;
       if (probeOutcome === 'retryTranslator') {
+        if (settings.prefAudio && settings.prefAudio !== 'default'
+          && !movieRef._kinogoTried && native && native.loadKinoGoMovie) {
+          const nextTrObj = movieRef.translators.find(t => String(t.id) === String(movieRef.selectedTranslatorId));
+          const nextMatchesPref = nextTrObj && Boolean(imdb.matchPreferredAudio([nextTrObj], settings.prefAudio));
+          if (!nextMatchesPref) {
+            const kgOk = await tryLoadFromKinoGo(movieRef, {
+              savedSeason: movieRef.selectedSeason,
+              savedEpisode: movieRef.selectedEpisode,
+              autoPlay: Boolean(afterMode),
+              resumeSec: resumeAtSec
+            }, { requirePreferredAudio: settings.prefAudio });
+            if (kgOk) return;
+            if (currentMovie !== movieRef || mySeq !== streamReqSeq) return;
+          }
+        }
         tried.add(String(tr.id));
         return await refreshStreamsForSelection(afterMode, resumeAtSec, tried);
       }
@@ -8062,10 +8081,76 @@
     }
   });
 
+  function clearSavedAudioLocksForPrefChange() {
+    try {
+      const map = loadShowPrefsMap();
+      let touched = false;
+      for (const k of Object.keys(map)) {
+        if (map[k] && map[k].audio) {
+          delete map[k].audio;
+          touched = true;
+        }
+      }
+      if (touched) localStorage.setItem(SHOW_PREFS_KEY, JSON.stringify(map));
+    } catch (_) {}
+    try {
+      const cont = loadContinueList();
+      let touched = false;
+      for (const item of cont) {
+        if (item && item.translatorId) {
+          item.translatorId = '';
+          touched = true;
+        }
+      }
+      if (touched) localStorage.setItem(CONTINUE_KEY, JSON.stringify(cont));
+    } catch (_) {}
+    try {
+      const hist = loadWatchHistory();
+      let touched = false;
+      for (const item of hist) {
+        if (item && item.translatorId) {
+          item.translatorId = '';
+          touched = true;
+        }
+      }
+      if (touched) saveWatchHistory(hist);
+    } catch (_) {}
+  }
+
+  async function reapplyPreferredAudioToCurrentMovie() {
+    if (!currentMovie || currentMovie.isLoadingStreams) return;
+    if (!settings.prefAudio || settings.prefAudio === 'default') return;
+    const movieRef = currentMovie;
+    const matched = imdb.matchPreferredAudio(movieRef.translators, settings.prefAudio);
+    if (matched) {
+      if (String(matched.id) !== String(movieRef.selectedTranslatorId)) {
+        movieRef.selectedTranslatorId = String(matched.id);
+        await refreshStreamsForSelection();
+      }
+      return;
+    }
+    if (movieRef.provider !== 'kinogo' && native && native.loadKinoGoMovie) {
+      movieRef._kinogoTried = false;
+      els.detailStatus.hidden = false;
+      els.detailStatus.textContent = t('tryingKinoGo');
+      const ok = await tryLoadFromKinoGo(movieRef, {
+        savedSeason: movieRef.selectedSeason,
+        savedEpisode: movieRef.selectedEpisode
+      }, { requirePreferredAudio: settings.prefAudio });
+      if (currentMovie !== movieRef) return;
+      if (!ok) {
+        movieRef.isLoadingStreams = false;
+        els.detailStatus.hidden = true;
+        renderMovieControls();
+      }
+    }
+  }
+
   // Settings (instant auto-save on every change — no Save button needed)
   function persistSettingsFromDialog() {
     const prevHide = Boolean(settings.hideWatched);
     const prevLang = settings.lang;
+    const prevPrefAudio = settings.prefAudio;
     const prevMl = Boolean(settings.mlSyncEnabled);
     const nextVals = {
       theme: els.themeModeSelect.value,
@@ -8104,6 +8189,10 @@
       renderHomeRails();
       renderForYouRail();
       if (lastSearchItems.length > 0) renderSearchGrid(lastSearchItems);
+    }
+    if (prevPrefAudio !== settings.prefAudio) {
+      clearSavedAudioLocksForPrefChange();
+      reapplyPreferredAudioToCurrentMovie();
     }
   }
 

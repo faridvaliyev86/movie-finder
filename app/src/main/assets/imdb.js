@@ -810,14 +810,14 @@
     const cleanPool = basePool.filter(t => String(t.ads || '0') !== '1' && String(t.camrip || '0') !== '1');
     const pool = cleanPool.length > 0 ? cleanPool : basePool;
     if (pref === 'original') {
-      return pool.find(t => /оригинал|original|eng|субтитр/i.test(t.name || ''))
-        || basePool.find(t => /оригинал|original|eng|субтитр/i.test(t.name || ''))
+      return pool.find(t => /оригинал|original|\beng|англ|субтитр/i.test(t.name || ''))
+        || basePool.find(t => /оригинал|original|\beng|англ|субтитр/i.test(t.name || ''))
         || null;
     }
     if (pref === 'russian') {
       return pool.find(t => /дубляж|hdrezka|lostfilm|кубик|пифагор|newstudio|rhs/i.test(t.name || ''))
-        || pool.find(t => !/оригинал|original|eng/i.test(t.name || ''))
-        || basePool.find(t => !/оригинал|original|eng/i.test(t.name || ''))
+        || pool.find(t => !/оригинал|original|\beng|англ/i.test(t.name || ''))
+        || basePool.find(t => !/оригинал|original|\beng|англ/i.test(t.name || ''))
         || null;
     }
     const lower = String(pref).toLowerCase();

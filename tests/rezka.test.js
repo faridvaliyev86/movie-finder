@@ -268,6 +268,20 @@ test('ImdbEngine smart default matchers select preferred audio, quality, and sub
   ];
   assert.equal(imdb.matchPreferredAudio(trs, 'original').id, '2');
   assert.equal(imdb.matchPreferredAudio(trs, 'russian').id, '1');
+  assert.equal(
+    imdb.matchPreferredAudio([
+      { id: '1', name: 'Revenge Dub', ads: '0', camrip: '0' },
+      { id: '2', name: 'Английский', ads: '0', camrip: '0' }
+    ], 'original').id,
+    '2'
+  );
+  assert.equal(
+    imdb.matchPreferredAudio([
+      { id: '1', name: 'Ozz', ads: '0', camrip: '0' },
+      { id: '2', name: 'Eng.Original', ads: '0', camrip: '0' }
+    ], 'original').id,
+    '2'
+  );
 
   const streams = [{ quality: '1080p Ultra' }, { quality: '1080p' }, { quality: '720p' }];
   assert.equal(imdb.matchPreferredQuality(streams, 'best'), 0);
