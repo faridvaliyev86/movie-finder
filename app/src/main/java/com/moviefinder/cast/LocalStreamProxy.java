@@ -41,6 +41,8 @@ import java.util.regex.Pattern;
  */
 public final class LocalStreamProxy {
     private static final String TAG = "LocalStreamProxy";
+    static final String DEFAULT_USER_AGENT =
+        "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
     private static final Pattern HLS_URI_ATTR = Pattern.compile("URI=\"([^\"]+)\"");
     private static final Pattern SRT_TIME = Pattern.compile("(\\d{1,2}):(\\d{2}):(\\d{2}),(\\d{1,3})");
     private static final Pattern VTT_CUE_TIME = Pattern.compile(
@@ -81,7 +83,7 @@ public final class LocalStreamProxy {
             this.referer = referer == null ? "" : referer;
             this.origin = extractOrigin(this.referer);
             this.userAgent = (userAgent == null || userAgent.isEmpty())
-                ? "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+                ? DEFAULT_USER_AGENT
                 : userAgent;
             this.cookie = cookie == null ? "" : cookie;
             this.contentType = contentType == null ? "" : contentType;

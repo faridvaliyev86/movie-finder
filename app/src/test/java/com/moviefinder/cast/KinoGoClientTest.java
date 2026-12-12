@@ -85,4 +85,9 @@ public class KinoGoClientTest {
             + "<li data-src=\"https://api.datavex.ws/embed/movie/168\">Плеер 1</li></ul>";
         assertEquals("https://api.datavex.ws/embed/movie/168", KinoGoClient.extractDatavexEmbedUrl(page));
     }
+
+    @Test
+    public void userAgent_matchesSharedPlaybackUserAgent() {
+        assertEquals(LocalStreamProxy.DEFAULT_USER_AGENT, KinoGoClient.USER_AGENT);
+    }
 }

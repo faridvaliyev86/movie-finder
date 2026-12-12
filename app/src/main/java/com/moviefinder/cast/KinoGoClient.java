@@ -28,8 +28,8 @@ public final class KinoGoClient {
     static final String KINOGO_BASE = "https://lv.kinogo.ec";
     static final String DATAVEX_BASE = "https://api.datavex.ws";
     static final String STREAM_REFERER = "https://api.datavex.ws/";
-    private static final String USER_AGENT =
-        "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Mobile Safari/537.36";
+    // Must match the playback/proxy/download User-Agent because datavex signs segment URLs with a UA hash (hu=).
+    static final String USER_AGENT = LocalStreamProxy.DEFAULT_USER_AGENT;
 
     private static final Pattern IMDB_ID_PATTERN = Pattern.compile("^tt\\d{6,10}$", Pattern.CASE_INSENSITIVE);
     private static final Pattern LOGIN_HASH_PATTERN = Pattern.compile("dle_login_hash\\s*=\\s*'([^']+)'");

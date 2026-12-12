@@ -80,8 +80,7 @@ public final class MainActivity extends AppCompatActivity {
     public static final String EXTRA_OPEN_REMOTE = "openRemote";
     public static final String EXTRA_ENABLE_ML_SYNC = "enableMlSync";
     public static final String EXTRA_ML_HOST = "mlHost";
-    private static final String DEFAULT_UA =
-        "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
+    private static final String DEFAULT_UA = LocalStreamProxy.DEFAULT_USER_AGENT;
 
     private static final String STREAM_SNIFFER_JS =
         "(function(){"

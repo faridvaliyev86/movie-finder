@@ -62,6 +62,7 @@ import androidx.media3.common.VideoSize;
 import androidx.media3.common.util.UnstableApi;
 import androidx.media3.datasource.DefaultDataSource;
 import androidx.media3.datasource.DefaultHttpDataSource;
+import androidx.media3.datasource.HttpDataSource;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
 import androidx.media3.ui.AspectRatioFrameLayout;
@@ -1839,7 +1840,8 @@ public final class PhonePlayerActivity extends AppCompatActivity {
                     return;
                 }
                 spinner.setVisibility(View.GONE);
-                String msg = error.getMessage() != null ? error.getMessage() : "Stream error";
+                String msg = formatPlaybackError(error);
+                android.util.Log.w("PhonePlayer", "Playback error: " + msg, error);
                 Toast.makeText(PhonePlayerActivity.this, tr("Playback failed: ", "Ошибка воспроизведения: ") + msg, Toast.LENGTH_LONG).show();
                 setControlsVisible(true);
                 updateKeepScreenOn();
@@ -1853,6 +1855,29 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         }
         syncPlaybackNotification();
         handler.post(tickTask);
+    }
+
+    private static String formatPlaybackError(PlaybackException error) {
+        if (error == null) return "Stream error";
+        String base = error.getMessage() != null && !error.getMessage().isEmpty()
+            ? error.getMessage()
+            : error.getErrorCodeName();
+        Throwable cause = error.getCause();
+        while (cause != null) {
+            if (cause instanceof HttpDataSource.InvalidResponseCodeException) {
+                int code = ((HttpDataSource.InvalidResponseCodeException) cause).responseCode;
+                return base + " (HTTP " + code + ")";
+            }
+            if (cause.getCause() == null) break;
+            cause = cause.getCause();
+        }
+        if (cause != null && cause.getMessage() != null && !cause.getMessage().isEmpty()
+            && !cause.getMessage().equals(base)) {
+            String detail = cause.getMessage();
+            if (detail.length() > 80) detail = detail.substring(0, 80) + "…";
+            return base + " (" + detail + ")";
+        }
+        return base;
     }
 
     /** Keep the screen awake only while playing or buffering-to-play; off when paused, ended or errored. */
