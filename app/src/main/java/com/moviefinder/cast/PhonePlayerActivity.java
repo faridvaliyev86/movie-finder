@@ -267,6 +267,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
 
     private String streamUrl = "";
     private String activeCleanStreamUrl = "";
+    private DefaultHttpDataSource.Factory httpDataSourceFactory;
     private int desiredAudioIdx = -1;
     private String desiredAudioName = "";
     private int desiredVideoHeight = 0;
@@ -1662,6 +1663,22 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         }
     }
 
+    private void updateHttpDataSourceHeaders(String targetUrl) {
+        if (httpDataSourceFactory == null) return;
+        Map<String, String> headers = new HashMap<>();
+        if (!referer.isEmpty()) headers.put("Referer", referer);
+        if (!cookie.isEmpty() && !referer.isEmpty() && targetUrl != null && !targetUrl.isEmpty()) {
+            try {
+                String streamHost = new URL(LocalStreamProxy.stripUrlFragment(targetUrl)).getHost();
+                String refHost = new URL(referer).getHost();
+                if (sameDomainHost(streamHost, refHost)) {
+                    headers.put("Cookie", cookie);
+                }
+            } catch (Exception ignored) {}
+        }
+        httpDataSourceFactory.setDefaultRequestProperties(headers);
+    }
+
     private void initPlayer() {
         if (streamUrl.isEmpty()) {
             Toast.makeText(this, tr("No stream URL", "Нет ссылки на видео"), Toast.LENGTH_SHORT).show();
@@ -1669,28 +1686,16 @@ public final class PhonePlayerActivity extends AppCompatActivity {
             return;
         }
 
-        Map<String, String> headers = new HashMap<>();
-        if (!referer.isEmpty()) headers.put("Referer", referer);
-        if (!cookie.isEmpty() && !referer.isEmpty()) {
-            try {
-                String streamHost = new URL(streamUrl).getHost();
-                String refHost = new URL(referer).getHost();
-                if (sameDomainHost(streamHost, refHost)) {
-                    headers.put("Cookie", cookie);
-                }
-            } catch (Exception ignored) {}
-        }
-
-        DefaultHttpDataSource.Factory httpFactory = new DefaultHttpDataSource.Factory()
+        httpDataSourceFactory = new DefaultHttpDataSource.Factory()
             .setAllowCrossProtocolRedirects(true)
             .setConnectTimeoutMs(15_000)
-            .setReadTimeoutMs(20_000)
-            .setDefaultRequestProperties(headers);
+            .setReadTimeoutMs(20_000);
+        updateHttpDataSourceHeaders(streamUrl);
         if (!userAgent.isEmpty()) {
-            httpFactory.setUserAgent(userAgent);
+            httpDataSourceFactory.setUserAgent(userAgent);
         }
 
-        DefaultDataSource.Factory dataSourceFactory = new DefaultDataSource.Factory(this, httpFactory);
+        DefaultDataSource.Factory dataSourceFactory = new DefaultDataSource.Factory(this, httpDataSourceFactory);
         AudioAttributes audioAttrs = new AudioAttributes.Builder()
             .setUsage(C.USAGE_MEDIA)
             .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
@@ -1998,6 +2003,13 @@ public final class PhonePlayerActivity extends AppCompatActivity {
                 return;
             }
             fallbackUrl = p.optString("fallbackUrl", "");
+            if (p.has("referer")) {
+                String nextRef = p.optString("referer", "");
+                if (!nextRef.isEmpty()) {
+                    referer = nextRef;
+                }
+                updateHttpDataSourceHeaders(nextUrl);
+            }
             String nextTitle = p.optString("title", "");
             if (!nextTitle.isEmpty()) {
                 title = nextTitle;
@@ -2007,6 +2019,12 @@ public final class PhonePlayerActivity extends AppCompatActivity {
                 parseStreamsArray(p.optString("streamsJson", "[]"), "[]");
             }
             currentQualityIndex = p.optInt("qualityIndex", 0);
+            if (p.has("translatorsJson")) {
+                parseTranslatorsArray(p.optString("translatorsJson", "[]"));
+                if (audioBtn != null) {
+                    audioBtn.setVisibility(translators.size() > 1 ? View.VISIBLE : View.GONE);
+                }
+            }
             if (p.has("translatorId")) currentTranslatorId = p.optString("translatorId", currentTranslatorId);
             if (p.has("subtitlesJson")) {
                 parseSubtitlesArray(p.optString("subtitlesJson", "[]"));

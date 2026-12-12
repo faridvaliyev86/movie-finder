@@ -716,3 +716,18 @@ test('v7.17.0 Continue Watching merge is commutative, respects tombstones, and k
   assert.equal(phoneMerged.list[1].episode, '2'); // S1E2 won over S1E1, no duplicate Breaking Bad card
   assert.equal(tvMerged.dismissed.tt1375666, 2500); // Inception stayed dismissed on TV too
 });
+
+test('v7.18.0 smart preferred audio defaults follow app language and match KinoGo Eng.Original', () => {
+  assert.equal(imdb.defaultPrefAudioForLang('en'), 'original');
+  assert.equal(imdb.defaultPrefAudioForLang('ru'), 'russian');
+  assert.equal(imdb.defaultPrefAudioForLang(''), 'original');
+
+  const kgTracks = [
+    { id: '0', name: 'Ozz' },
+    { id: '1', name: 'Eng.Original' }
+  ];
+  const orig = imdb.matchPreferredAudio(kgTracks, imdb.defaultPrefAudioForLang('en'));
+  assert.ok(orig && orig.id === '1' && orig.name === 'Eng.Original');
+  const rus = imdb.matchPreferredAudio(kgTracks, imdb.defaultPrefAudioForLang('ru'));
+  assert.ok(rus && rus.id === '0' && rus.name === 'Ozz');
+});

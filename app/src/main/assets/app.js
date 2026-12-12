@@ -345,6 +345,7 @@
   function loadSettings() {
     try {
       const saved = JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}');
+      const lang = saved.lang === 'ru' ? 'ru' : 'en';
       return {
         mirror: catalog.normalizeMirror(saved.mirror || catalog.DEFAULT_MIRROR),
         backupMirrors: typeof saved.backupMirrors === 'string'
@@ -358,11 +359,11 @@
         hideWatched: Boolean(saved.hideWatched),
         mdSyncEnabled: Boolean(saved.mdSyncEnabled),
         mlSyncEnabled: Boolean(saved.mlSyncEnabled),
-        prefAudio: saved.prefAudio || 'default',
+        prefAudio: saved.prefAudio || imdb.defaultPrefAudioForLang(lang),
         prefQuality: saved.prefQuality || 'best',
         prefSub: saved.prefSub || 'off',
         theme: (saved.theme === 'light' || saved.theme === 'dark') ? saved.theme : 'auto',
-        lang: saved.lang === 'ru' ? 'ru' : 'en'
+        lang: lang
       };
     } catch (_) {
       return {
@@ -376,7 +377,7 @@
         hideWatched: false,
         mdSyncEnabled: false,
         mlSyncEnabled: false,
-        prefAudio: 'default',
+        prefAudio: imdb.defaultPrefAudioForLang('en'),
         prefQuality: 'best',
         prefSub: 'off',
         theme: 'auto',
@@ -476,6 +477,7 @@
 
   function saveSettings(next) {
     const prevLang = settings.lang;
+    const lang = next.lang === 'ru' ? 'ru' : 'en';
     settings = {
       mirror: catalog.normalizeMirror(next.mirror),
       backupMirrors: String(next.backupMirrors || '').trim(),
@@ -487,11 +489,11 @@
       hideWatched: Boolean(next.hideWatched),
       mdSyncEnabled: Boolean(next.mdSyncEnabled),
       mlSyncEnabled: Boolean(next.mlSyncEnabled),
-      prefAudio: next.prefAudio || 'default',
+      prefAudio: next.prefAudio || imdb.defaultPrefAudioForLang(lang),
       prefQuality: next.prefQuality || 'best',
       prefSub: next.prefSub || 'off',
       theme: (next.theme === 'light' || next.theme === 'dark') ? next.theme : 'auto',
-      lang: next.lang === 'ru' ? 'ru' : 'en'
+      lang: lang
     };
     localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
     if (native && native.setUseProxy) native.setUseProxy(settings.useProxy);
@@ -2665,9 +2667,16 @@
         return;
       }
       let resumeSec = Number(payload.positionSec) || 0;
+      let switchedViaUnified = false;
       if (action === 'switchAudio' && payload.translatorId) {
-        currentMovie.selectedTranslatorId = String(payload.translatorId);
-        rememberShowAudio(currentMovie);
+        const val = String(payload.translatorId);
+        if (val.startsWith('kinogo:') || val.startsWith('rezka:')) {
+          await selectUnifiedAudioOption(currentMovie, val, { seamless: true });
+          switchedViaUnified = true;
+        } else {
+          currentMovie.selectedTranslatorId = val;
+          rememberShowAudio(currentMovie);
+        }
       } else if ((action === 'prevEpisode' || action === 'nextEpisode') && currentMovie.isSeries) {
         const adj = getAdjacentEpisode(currentMovie, action === 'nextEpisode' ? 1 : -1);
         if (!adj) {
@@ -2679,7 +2688,9 @@
         if (adj.crossSeason) renderRichEpisodesList();
         resumeSec = 0;
       }
-      await refreshStreamsForSelection(null, 0);
+      if (!switchedViaUnified) {
+        await refreshStreamsForSelection(null, 0);
+      }
       if (!currentMovie || !currentMovie.streams.length) {
         deliver({ error: t('noDirectStream') });
         return;
@@ -2687,6 +2698,7 @@
       const chosen = currentMovie.streams[currentMovie.selectedQualityIndex] || currentMovie.streams[0];
       const mKey = getCurrentMediaKey();
       const displayTitle = buildDisplayTitle();
+      const streamRef = currentMovie.streamReferer || currentMovie.url;
       window.__recordWatch({
         mediaKey: mKey,
         imdbId: currentMovie.imdbId || '',
@@ -2695,19 +2707,22 @@
         streamUrl: chosen.url,
         posterUrl: currentMovie.posterUrl,
         quality: chosen.quality,
-        referer: currentMovie.url,
+        referer: streamRef,
         mimeType: chosen.mimeType,
         isSeries: Boolean(currentMovie.isSeries),
         season: currentMovie.selectedSeason || '',
         episode: currentMovie.selectedEpisode || '',
         translatorId: currentMovie.selectedTranslatorId || ''
       });
+      const unifiedAudio = getUnifiedAudioOptions(currentMovie);
       deliver({
         streamUrl: chosen.url,
         fallbackUrl: chosen.mp4Url || '',
+        referer: streamRef,
         title: displayTitle,
         streamsJson: JSON.stringify(currentMovie.streams.map(s => ({ quality: s.quality, url: s.url, mp4Url: s.mp4Url || '' }))),
         qualityIndex: currentMovie.selectedQualityIndex,
+        translatorsJson: JSON.stringify(unifiedAudio.map(o => ({ id: o.value, name: o.label }))),
         translatorId: String(currentMovie.selectedTranslatorId || ''),
         subtitlesJson: JSON.stringify(currentMovie.subtitles || []),
         subtitleIndex: currentMovie.selectedSubtitleIndex,
@@ -3703,6 +3718,10 @@
       streamReferer: '',
       _kinogoData: null,
       _kinogoTried: false,
+      _kinogoAltData: null,
+      _kinogoAltTried: false,
+      _kinogoAltPromise: null,
+      _rezkaSnapshot: null,
       allStubsWarning: false
     };
 
@@ -3878,6 +3897,14 @@
       renderRichEpisodesList();
       renderMovieControls();
       syncRemoteMovieControls();
+      // Quietly check KinoGo in the background if HDRezka lacks Original/English audio,
+      // so the Audio menu can surface Eng.Original (KinoGo) in one tap without touching Source.
+      if (currentMovie.provider === 'rezka'
+        && !imdb.matchPreferredAudio(currentMovie.translators, 'original')
+        && !currentMovie._kinogoAltData && !currentMovie._kinogoAltTried
+        && native && native.loadKinoGoMovie) {
+        prefetchKinoGoAudioTracks(currentMovie);
+      }
       const needRestoreSelection = Boolean(item.savedTranslatorId || item.savedSeason || item.savedEpisode || switchedByPrefAudio);
       const explicitResumeSec = typeof item.resumeSec === 'number' ? item.resumeSec : undefined;
       const wantAutoPlay = Boolean(item.autoPlay || movieRef.autoPlay);
@@ -4533,6 +4560,163 @@
     return Array.isArray(kg.audioNames) ? kg.audioNames : [];
   }
 
+  function snapshotRezkaState(movieRef) {
+    if (!movieRef || movieRef.provider !== 'rezka') return;
+    if (!movieRef.id || String(movieRef.id).startsWith('kinogo_')) return;
+    if (!Array.isArray(movieRef.translators) || movieRef.translators.length === 0) return;
+    movieRef._rezkaSnapshot = {
+      id: movieRef.id,
+      url: movieRef.url,
+      streamReferer: movieRef.streamReferer || '',
+      isSeries: Boolean(movieRef.isSeries),
+      translators: movieRef.translators.map(tr => Object.assign({}, tr)),
+      seasons: (movieRef.seasons || []).map(s => Object.assign({}, s)),
+      episodes: (movieRef.episodes || []).map(e => Object.assign({}, e))
+    };
+  }
+
+  function prefetchKinoGoAudioTracks(movieRef) {
+    if (!movieRef || !native || !native.loadKinoGoMovie) return Promise.resolve(null);
+    if (movieRef._kinogoAltData) return Promise.resolve(movieRef._kinogoAltData);
+    if (movieRef._kinogoAltPromise) return movieRef._kinogoAltPromise;
+    movieRef._kinogoAltTried = true;
+    movieRef._kinogoAltPromise = (async () => {
+      try {
+        const raw = await callNativeAsync(id => native.loadKinoGoMovie(
+          id,
+          String(movieRef.imdbId || ''),
+          String(movieRef.enTitle || movieRef.title || ''),
+          Number(movieRef.year) || 0,
+          Boolean(movieRef.isSeries)
+        ));
+        const data = JSON.parse(raw || '{}');
+        if (data && data.found) {
+          movieRef._kinogoAltData = data;
+          if (currentMovie === movieRef) {
+            renderMovieControls();
+            syncRemoteMovieControls();
+          }
+          return data;
+        }
+      } catch (_) {}
+      return null;
+    })();
+    return movieRef._kinogoAltPromise;
+  }
+
+  function getUnifiedAudioOptions(movieRef) {
+    if (!movieRef) return [];
+    const base = (movieRef.translators || []).map(tr => ({
+      value: String(tr.id),
+      label: tr.name
+    }));
+    const seenLower = new Set(base.map(o => String(o.label || '').trim().toLowerCase()));
+
+    if (movieRef.provider === 'rezka' && movieRef._kinogoAltData) {
+      const kgNames = getKinoGoCandidateAudioNames(movieRef._kinogoAltData, {
+        savedSeason: movieRef.selectedSeason,
+        savedEpisode: movieRef.selectedEpisode
+      });
+      const rezkaHasOrig = Boolean(imdb.matchPreferredAudio(movieRef.translators || [], 'original'));
+      const kgOrig = [];
+      const kgOther = [];
+      kgNames.forEach((rawName, idx) => {
+        const name = String(rawName || '').trim();
+        if (!name || name.toLowerCase() === 'default') return;
+        const lower = name.toLowerCase();
+        const isOrig = /оригинал|original|eng|субтитр/i.test(name);
+        if ((isOrig && !rezkaHasOrig) || !seenLower.has(lower)) {
+          seenLower.add(lower);
+          const entry = { value: 'kinogo:' + idx, label: name + ' (KinoGo)' };
+          if (isOrig) kgOrig.push(entry);
+          else kgOther.push(entry);
+        }
+      });
+      // Surface Original/English KinoGo tracks prominently right below current tracks
+      return base.concat(kgOrig, kgOther);
+    }
+
+    if (movieRef.provider === 'kinogo' && movieRef._rezkaSnapshot && Array.isArray(movieRef._rezkaSnapshot.translators)) {
+      const extras = [];
+      for (const tr of movieRef._rezkaSnapshot.translators) {
+        const name = String(tr && tr.name || '').trim();
+        if (!name || seenLower.has(name.toLowerCase())) continue;
+        seenLower.add(name.toLowerCase());
+        extras.push({ value: 'rezka:' + tr.id, label: name + ' (HDRezka)' });
+      }
+      return base.concat(extras);
+    }
+
+    return base;
+  }
+
+  async function selectUnifiedAudioOption(movieRef, val, opts) {
+    if (!movieRef) return false;
+    const options = opts || {};
+    const strVal = String(val || '');
+    if (strVal.startsWith('kinogo:')) {
+      const kgIdx = strVal.slice('kinogo:'.length);
+      snapshotRezkaState(movieRef);
+      let data = movieRef._kinogoAltData || movieRef._kinogoData;
+      if (!data && native && native.loadKinoGoMovie) {
+        data = await prefetchKinoGoAudioTracks(movieRef);
+      }
+      if (!data || !data.found || currentMovie !== movieRef) return false;
+      movieRef.provider = 'kinogo';
+      movieRef.streamReferer = data.referer || 'https://api.datavex.ws/';
+      movieRef._kinogoData = data;
+      movieRef._kinogoAltData = data;
+      movieRef.url = data.pageUrl || movieRef.url || 'https://lv.kinogo.ec/';
+      movieRef.id = 'kinogo_' + (movieRef.imdbId || movieRef.title || '1');
+      movieRef.stubNotice = '';
+      movieRef.allStubsWarning = false;
+      const ok = applyKinoGoSelection(movieRef, {
+        savedTranslatorId: kgIdx,
+        savedSeason: movieRef.selectedSeason,
+        savedEpisode: movieRef.selectedEpisode
+      });
+      if (!ok) return false;
+      rememberShowAudio(movieRef);
+      await maybeAutoFetchPreferredSubtitle(movieRef);
+      if (currentMovie !== movieRef) return false;
+      movieRef.isLoadingStreams = false;
+      renderMovieHeader();
+      renderRichEpisodesList();
+      renderMovieControls();
+      syncRemoteMovieControls();
+      if (options.recastOnChange) {
+        castCurrentMovie(0);
+      }
+      return true;
+    }
+
+    if (strVal.startsWith('rezka:') && movieRef._rezkaSnapshot) {
+      const rezkaId = strVal.slice('rezka:'.length);
+      const snap = movieRef._rezkaSnapshot;
+      movieRef.provider = 'rezka';
+      movieRef.id = snap.id;
+      movieRef.url = snap.url;
+      movieRef.streamReferer = snap.streamReferer || '';
+      movieRef.isSeries = snap.isSeries;
+      movieRef.translators = snap.translators.map(tr => Object.assign({}, tr));
+      movieRef.seasons = snap.seasons.map(s => Object.assign({}, s));
+      movieRef.episodes = snap.episodes.map(e => Object.assign({}, e));
+      movieRef.selectedTranslatorId = rezkaId;
+      rememberShowAudio(movieRef);
+      renderMovieHeader();
+      renderRichEpisodesList();
+      renderMovieControls();
+      syncRemoteMovieControls();
+      await refreshStreamsForSelection(options.recastOnChange ? 'recast' : null, options.seamless ? 0 : undefined);
+      return Boolean(movieRef.streams && movieRef.streams.length > 0);
+    }
+
+    movieRef.selectedTranslatorId = strVal;
+    rememberShowAudio(movieRef);
+    await refreshStreamsForSelection(options.recastOnChange ? 'recast' : null, options.seamless ? 0 : undefined);
+    return Boolean(movieRef.streams && movieRef.streams.length > 0);
+  }
+
   async function tryLoadFromKinoGo(movieRef, item, opts) {
     if (!movieRef || !native || !native.loadKinoGoMovie) return false;
     const options = opts || {};
@@ -4540,16 +4724,21 @@
     const mySeq = ++streamReqSeq;
     movieRef.isLoadingStreams = true;
     try {
-      const raw = await callNativeAsync(id => native.loadKinoGoMovie(
-        id,
-        String(movieRef.imdbId || ''),
-        String(movieRef.enTitle || movieRef.title || ''),
-        Number(movieRef.year) || 0,
-        Boolean(movieRef.isSeries)
-      ));
-      if (currentMovie !== movieRef || mySeq !== streamReqSeq) return true;
-      const data = JSON.parse(raw || '{}');
+      let data = movieRef._kinogoAltData;
+      if (!data) {
+        const raw = await callNativeAsync(id => native.loadKinoGoMovie(
+          id,
+          String(movieRef.imdbId || ''),
+          String(movieRef.enTitle || movieRef.title || ''),
+          Number(movieRef.year) || 0,
+          Boolean(movieRef.isSeries)
+        ));
+        if (currentMovie !== movieRef || mySeq !== streamReqSeq) return true;
+        data = JSON.parse(raw || '{}');
+      }
       if (!data || !data.found) return false;
+      movieRef._kinogoAltData = data;
+      movieRef._kinogoAltTried = true;
 
       if (options.requirePreferredAudio) {
         const audioNames = getKinoGoCandidateAudioNames(data, item);
@@ -4559,6 +4748,7 @@
         }
       }
 
+      snapshotRezkaState(movieRef);
       movieRef.provider = 'kinogo';
       movieRef.streamReferer = data.referer || 'https://api.datavex.ws/';
       movieRef._kinogoData = data;
@@ -5091,8 +5281,9 @@
       els.detailHdBadge.hidden = true;
     }
 
-    // Audio picker pill
-    if (currentMovie.translators.length > 1) {
+    // Audio picker pill (includes cross-source KinoGo/HDRezka tracks when available)
+    const unifiedAudio = getUnifiedAudioOptions(currentMovie);
+    if (unifiedAudio.length > 1) {
       const tr = getSelectedTranslator();
       els.audioPickerBtn.hidden = false;
       els.audioPickerBtn.textContent = (tr ? tr.name : t('audioLbl')) + ' ▾';
@@ -5316,7 +5507,7 @@
         JSON.stringify(currentMovie.streams.map(s => s.quality)),
         JSON.stringify(currentMovie.streams.map(s => ({ quality: s.quality, url: s.url, mp4Url: s.mp4Url || '' }))),
         currentMovie.selectedQualityIndex,
-        JSON.stringify((currentMovie.translators || []).map(t => ({ id: t.id, name: t.name }))),
+        JSON.stringify(getUnifiedAudioOptions(currentMovie).map(o => ({ id: o.value, name: o.label }))),
         String(currentMovie.selectedTranslatorId || ''),
         JSON.stringify(currentMovie.subtitles || []),
         currentMovie.selectedSubtitleIndex,
@@ -5342,7 +5533,7 @@
         JSON.stringify(currentMovie.streams.map(s => s.quality)),
         JSON.stringify(currentMovie.streams.map(s => ({ quality: s.quality, url: s.url, mp4Url: s.mp4Url || '' }))),
         currentMovie.selectedQualityIndex,
-        JSON.stringify((currentMovie.translators || []).map(t => ({ id: t.id, name: t.name }))),
+        JSON.stringify(getUnifiedAudioOptions(currentMovie).map(o => ({ id: o.value, name: o.label }))),
         String(currentMovie.selectedTranslatorId || ''),
         JSON.stringify(currentMovie.subtitles || []),
         currentMovie.selectedSubtitleIndex,
@@ -5453,7 +5644,7 @@
       els.remoteQualityBtn.hidden = true;
     }
 
-    if (hasMovie && rm.translators.length > 1) {
+    if (hasMovie && getUnifiedAudioOptions(rm).length > 1) {
       const tr = getSelectedTranslatorFor(rm);
       els.remoteAudioBtn.hidden = false;
       els.remoteAudioVal.textContent = tr ? tr.name : t('audioDefaultShort');
@@ -7386,18 +7577,28 @@
 
   // ---- PICKER TRIGGERS ----
 
-  function openAudioSheet(recastOnChange) {
+  async function openAudioSheet(recastOnChange) {
     if (recastOnChange) adoptCastMovieAsCurrent();
     if (!currentMovie) return;
+    const movieRef = currentMovie;
+    // If background KinoGo check is still in flight, wait briefly so cross-source English shows up
+    if (movieRef.provider === 'rezka' && movieRef._kinogoAltPromise && !movieRef._kinogoAltData) {
+      try {
+        await Promise.race([
+          movieRef._kinogoAltPromise,
+          new Promise(res => setTimeout(res, 1500))
+        ]);
+      } catch (_) {}
+      if (currentMovie !== movieRef) return;
+    }
+    const opts = getUnifiedAudioOptions(movieRef);
     openSheet(
       t('sheetAudio'),
-      currentMovie.translators.map(tr => ({ value: tr.id, label: tr.name })),
-      currentMovie.selectedTranslatorId,
+      opts,
+      String(movieRef.selectedTranslatorId || ''),
       (val) => {
-        currentMovie.selectedTranslatorId = val;
-        rememberShowAudio(currentMovie);
         if (recastOnChange) showToast(t('toastSwitchingAudioTv'));
-        refreshStreamsForSelection(recastOnChange ? 'recast' : null);
+        selectUnifiedAudioOption(movieRef, val, { recastOnChange: Boolean(recastOnChange) });
       }
     );
   }

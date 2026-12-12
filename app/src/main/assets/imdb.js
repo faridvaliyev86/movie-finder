@@ -803,6 +803,10 @@
     return list;
   }
 
+  function defaultPrefAudioForLang(lang) {
+    return String(lang || '').toLowerCase() === 'ru' ? 'russian' : 'original';
+  }
+
   function matchPreferredAudio(translators, pref) {
     if (!Array.isArray(translators) || translators.length === 0 || !pref || pref === 'default') return null;
     const freePool = translators.filter(t => !t.premium);
@@ -1285,6 +1289,7 @@
     parseWikidataFilmography,
     parseSeriesEpisodes,
     getRecentEpisodes,
+    defaultPrefAudioForLang,
     matchPreferredAudio,
     matchPreferredQuality,
     matchPreferredSubtitle,
