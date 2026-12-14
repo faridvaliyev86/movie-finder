@@ -1207,11 +1207,7 @@
 
   let silentTvSyncTimer = null;
   function scheduleSilentTvSync() {
-    const tvNow = Boolean(document.body && document.body.classList.contains('is-tv'));
-    if (tvNow) {
-      pushTvSnapshotToNative();
-      return;
-    }
+    pushTvSnapshotToNative();
     if (silentTvSyncTimer) clearTimeout(silentTvSyncTimer);
     silentTvSyncTimer = setTimeout(() => {
       silentTvSyncTimer = null;
@@ -1229,7 +1225,7 @@
   }
 
   function pushTvSnapshotToNative() {
-    if (native && native.updateTvLibrarySnapshot && document.body && document.body.classList.contains('is-tv')) {
+    if (native && native.updateTvLibrarySnapshot) {
       try { native.updateTvLibrarySnapshot(buildLibraryBackupJson()); } catch (_) {}
     }
   }
@@ -1410,15 +1406,24 @@
         }
         saveWatchlist(combined);
       }
-      // Merge TV's latest Continue Watching, Watch History, tombstones & native playback progress (newest timestamp wins!)
+      // Merge peer's latest Continue Watching, Watch History, tombstones & native playback progress (newest timestamp wins!)
       mergePlaybackState(data.continueList, data.watchHistory, data.playbackProgress, data.continueDismissed);
       invalidateLibraryCaches();
+      pruneWatchedFromWatchlist();
+      pushTvSnapshotToNative();
+      updateWatchlistChipLabel();
       renderContinueList();
+      if (activeTab === 'history') renderWatchHistory();
+      if (currentMovie) renderMovieHeader();
       return newRatings;
     } catch (_) {
       return 0;
     }
   }
+
+  window.__onPeerLibrarySynced = (rawJson) => {
+    mergeIncomingTvLibrary(rawJson);
+  };
 
   function syncLibraryToTvNow(silent) {
     if (!native || !native.syncLibraryToTvTwoWay) {
@@ -2115,6 +2120,7 @@
       cancelTvAutoNext();
       lastTvAutoNextKey = '';
       castMovie = null;
+      scheduleSilentTvSync();
     }
     if (state.connected && state.title && !castMovie) {
       hydrateCurrentMovieForCastState(state);
@@ -2526,8 +2532,7 @@
     syncNativeProgressToLibrary();
     refreshDownloadsFromNative();
     pushTvSnapshotToNative();
-    const tvNow = document.body && document.body.classList.contains('is-tv');
-    if (!tvNow && Date.now() - lastResumeTvSyncMs > 10000) {
+    if (Date.now() - lastResumeTvSyncMs > 8000) {
       lastResumeTvSyncMs = Date.now();
       setTimeout(() => syncLibraryToTvNow(true), 600);
     }
@@ -2744,7 +2749,7 @@
       const payload = JSON.parse(payloadJson || '{}');
       if (payload.positionSec >= 1 && payload.mediaKey) {
         updateContinuePosition('', payload.mediaKey, payload.positionSec, payload.durationSec || 0);
-        pushTvSnapshotToNative();
+        scheduleSilentTvSync();
       }
       if (payload.completed) {
         if (payload.mediaKey && currentMovie && !currentMovie.isSeries && getMediaKeyFor(currentMovie) === payload.mediaKey) {
@@ -9121,10 +9126,13 @@
     };
     els.settingsButton.addEventListener('click', refreshTvAddr);
   }
-  if (!isTvMode) {
-    // Silent background two-way sync with Google TV on Wi-Fi shortly after phone app launch
-    setTimeout(() => syncLibraryToTvNow(true), 1500);
-  }
+  // Symmetric direct Wi-Fi sync between Phone and TV (no PC needed)
+  pushTvSnapshotToNative();
+  setTimeout(() => syncLibraryToTvNow(true), 1500);
+  setInterval(() => {
+    pushTvSnapshotToNative();
+    if (!document.hidden) syncLibraryToTvNow(true);
+  }, 45000);
   let tvHeroPreviewTimer = null;
   window.__onTvFocusItem = (item) => {
     if (!isTvMode || !item || !els.featuredHero || els.featuredHero.hidden) return;
@@ -9138,7 +9146,6 @@
   if (isTvMode) {
     document.body.classList.add('is-tv');
     pushTvSnapshotToNative();
-    setInterval(pushTvSnapshotToNative, 30000);
     const tvBtns = {
       home: document.getElementById('tvNavHome'),
       series: document.getElementById('tvNavSeries'),

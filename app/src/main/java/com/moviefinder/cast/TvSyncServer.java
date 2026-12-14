@@ -43,8 +43,12 @@ public final class TvSyncServer {
     private static final String TAG = "TvSyncServer";
     public static final int HTTP_PORT = 48291;
     public static final int UDP_PORT = 48292;
+    public static final String ROLE_TV = "TV";
+    public static final String ROLE_PHONE = "PHONE";
     private static final String DISCOVER_REQ = "MF_TV_DISCOVER";
     private static final String DISCOVER_RESP_PREFIX = "MF_TV_HERE|";
+    private static final String PEER_DISCOVER_PREFIX = "MF_PEER_DISCOVER|";
+    private static final String PEER_RESP_PREFIX = "MF_PEER_HERE|";
     private static final int MAX_PAYLOAD_BYTES = 5 * 1024 * 1024;
 
     public interface SyncListener {
@@ -74,6 +78,8 @@ public final class TvSyncServer {
 
     private final Context appContext;
     private final SyncListener listener;
+    private final boolean isTvServer;
+    private final String serverRole;
     private final ExecutorService executor = Executors.newCachedThreadPool();
     private volatile boolean running = false;
     private volatile String latestLibraryJson = "{}";
@@ -82,8 +88,14 @@ public final class TvSyncServer {
     private WifiManager.MulticastLock serverMulticastLock;
 
     public TvSyncServer(Context context, SyncListener listener) {
+        this(context, listener, true);
+    }
+
+    public TvSyncServer(Context context, SyncListener listener, boolean isTvServer) {
         this.appContext = context != null ? context.getApplicationContext() : null;
         this.listener = listener;
+        this.isTvServer = isTvServer;
+        this.serverRole = isTvServer ? ROLE_TV : ROLE_PHONE;
     }
 
     public void setLatestLibraryJson(String json) {
@@ -196,9 +208,14 @@ public final class TvSyncServer {
                 udpSocket.receive(pkt);
                 if (!isPrivateLanAddress(pkt.getAddress())) continue;
                 String msg = new String(pkt.getData(), 0, pkt.getLength(), StandardCharsets.UTF_8).trim();
-                if (DISCOVER_REQ.equals(msg)) {
-                    String model = Build.MODEL != null ? Build.MODEL.replace("|", " ") : "Google TV";
+                String model = Build.MODEL != null ? Build.MODEL.replace("|", " ") : (isTvServer ? "Google TV" : "Phone");
+                if (isTvServer && DISCOVER_REQ.equals(msg)) {
                     String reply = DISCOVER_RESP_PREFIX + model + "|" + HTTP_PORT;
+                    byte[] out = reply.getBytes(StandardCharsets.UTF_8);
+                    DatagramPacket resp = new DatagramPacket(out, out.length, pkt.getAddress(), pkt.getPort());
+                    udpSocket.send(resp);
+                } else if ((PEER_DISCOVER_PREFIX + serverRole).equals(msg)) {
+                    String reply = PEER_RESP_PREFIX + serverRole + "|" + model + "|" + HTTP_PORT;
                     byte[] out = reply.getBytes(StandardCharsets.UTF_8);
                     DatagramPacket resp = new DatagramPacket(out, out.length, pkt.getAddress(), pkt.getPort());
                     udpSocket.send(resp);
@@ -256,11 +273,17 @@ public final class TvSyncServer {
                     }
                 }
             }
+            String remoteIp = s.getInetAddress() != null ? s.getInetAddress().getHostAddress() : "";
+            String peerRole = isTvServer ? ROLE_PHONE : ROLE_TV;
             if ("GET".equals(method) && "/ping".equals(path)) {
-                writeResponse(s.getOutputStream(), 200, "text/plain", "OK");
+                String model = Build.MODEL != null ? Build.MODEL.replace("|", " ") : (isTvServer ? "Google TV" : "Phone");
+                writeResponse(s.getOutputStream(), 200, "text/plain", "OK|" + serverRole + "|" + model);
                 return;
             }
             if ("GET".equals(method) && "/library".equals(path)) {
+                if (!remoteIp.isEmpty() && !"127.0.0.1".equals(remoteIp)) {
+                    saveLastPeer(appContext, peerRole, remoteIp, isTvServer ? "Phone" : "Google TV");
+                }
                 writeResponse(s.getOutputStream(), 200, "application/json", enrichLibraryWithLiveProgress(latestLibraryJson));
                 return;
             }
@@ -282,6 +305,9 @@ public final class TvSyncServer {
             if (offset != contentLength) {
                 writeResponse(s.getOutputStream(), 400, "text/plain", "Incomplete body");
                 return;
+            }
+            if (!remoteIp.isEmpty() && !"127.0.0.1".equals(remoteIp)) {
+                saveLastPeer(appContext, peerRole, remoteIp, isTvServer ? "Phone" : "Google TV");
             }
             String json = new String(body, StandardCharsets.UTF_8);
             if (listener != null) {
@@ -322,33 +348,59 @@ public final class TvSyncServer {
     private static final String KEY_LAST_HOST = "last_tv_host";
     private static final String KEY_LAST_NAME = "last_tv_name";
 
-    private static void saveLastTv(Context ctx, DiscoveredTv tv) {
-        if (ctx == null || tv == null || tv.host == null || tv.host.isEmpty()) return;
+    private static String hostKeyForRole(String role) {
+        return ROLE_PHONE.equals(role) ? "last_phone_host" : KEY_LAST_HOST;
+    }
+
+    private static String nameKeyForRole(String role) {
+        return ROLE_PHONE.equals(role) ? "last_phone_name" : KEY_LAST_NAME;
+    }
+
+    private static void saveLastPeer(Context ctx, String role, String host, String name) {
+        if (ctx == null || host == null || host.isEmpty()) return;
         try {
             ctx.getApplicationContext()
                 .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                 .edit()
-                .putString(KEY_LAST_HOST, tv.host)
-                .putString(KEY_LAST_NAME, tv.name != null ? tv.name : "Google TV")
+                .putString(hostKeyForRole(role), host)
+                .putString(nameKeyForRole(role), (name != null && !name.isEmpty()) ? name : (ROLE_PHONE.equals(role) ? "Phone" : "Google TV"))
                 .apply();
         } catch (Exception ignored) {}
     }
 
-    private static boolean pingTvHost(String host, int port, int connectTimeoutMs) {
-        if (host == null || host.isEmpty()) return false;
+    private static String pingPeerHost(String host, int port, String expectedRole, int connectTimeoutMs) {
+        if (host == null || host.isEmpty()) return null;
         HttpURLConnection conn = null;
         try {
             conn = (HttpURLConnection) new URL("http://" + host + ":" + port + "/ping").openConnection();
             conn.setConnectTimeout(connectTimeoutMs);
             conn.setReadTimeout(connectTimeoutMs);
             if (conn.getResponseCode() == 200) {
-                return true;
+                ByteArrayOutputStream baos = new ByteArrayOutputStream();
+                try (InputStream is = conn.getInputStream()) {
+                    byte[] buf = new byte[256];
+                    int n = is.read(buf);
+                    if (n > 0) baos.write(buf, 0, n);
+                }
+                String body = baos.toString(StandardCharsets.UTF_8.name()).trim();
+                if ("OK".equals(body)) {
+                    return ROLE_TV.equals(expectedRole) ? "Google TV" : null;
+                }
+                if (body.startsWith("OK|")) {
+                    String[] p = body.split("\\|");
+                    String gotRole = p.length >= 2 ? p[1].trim() : "";
+                    if (expectedRole.equals(gotRole)) {
+                        return (p.length >= 3 && !p[2].trim().isEmpty())
+                            ? p[2].trim()
+                            : (ROLE_PHONE.equals(expectedRole) ? "Phone" : "Google TV");
+                    }
+                }
             }
         } catch (Exception ignored) {
         } finally {
             if (conn != null) conn.disconnect();
         }
-        return false;
+        return null;
     }
 
     private static List<InetAddress> getBroadcastAddresses() {
@@ -372,7 +424,7 @@ public final class TvSyncServer {
         return out;
     }
 
-    private static DiscoveredTv scanLanForTv() {
+    private static DiscoveredTv scanLanForPeer(String targetRole) {
         String myIp = getLanIpAddress();
         if (myIp == null || myIp.isEmpty()) return null;
         int lastDot = myIp.lastIndexOf('.');
@@ -392,8 +444,11 @@ public final class TvSyncServer {
                     } catch (Exception ignored) {
                         return;
                     }
-                    if (found.get() == null && pingTvHost(candidate, HTTP_PORT, 600)) {
-                        found.compareAndSet(null, new DiscoveredTv(candidate, HTTP_PORT, "Google TV"));
+                    if (found.get() == null) {
+                        String peerName = pingPeerHost(candidate, HTTP_PORT, targetRole, 600);
+                        if (peerName != null) {
+                            found.compareAndSet(null, new DiscoveredTv(candidate, HTTP_PORT, peerName));
+                        }
                     }
                 }));
             }
@@ -410,9 +465,9 @@ public final class TvSyncServer {
         return found.get();
     }
 
-    private static DiscoveredTv discoverTv(Context ctx, String manualHost, int timeoutMs) {
+    private static DiscoveredTv discoverPeer(Context ctx, String targetRole, String manualHost, int timeoutMs) {
         String targetHost = manualHost == null ? "" : manualHost.trim();
-        String tvName = "Google TV";
+        String peerName = ROLE_PHONE.equals(targetRole) ? "Phone" : "Google TV";
         int targetPort = HTTP_PORT;
 
         if (!targetHost.isEmpty()) {
@@ -425,19 +480,22 @@ public final class TvSyncServer {
                 targetHost = targetHost.substring(0, colon);
             }
             if (targetHost.isEmpty()) return null;
-            DiscoveredTv manual = new DiscoveredTv(targetHost, targetPort, tvName);
-            saveLastTv(ctx, manual);
+            DiscoveredTv manual = new DiscoveredTv(targetHost, targetPort, peerName);
+            saveLastPeer(ctx, targetRole, manual.host, manual.name);
             return manual;
         }
 
-        // 1. Fast path: try last known TV IP first (instant if TV is open, bypasses UDP broadcast drops)
+        // 1. Fast path: try last known peer IP first (instant if peer app is open, bypasses multicast drops)
         if (ctx != null) {
             try {
                 SharedPreferences sp = ctx.getApplicationContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-                String lastHost = sp.getString(KEY_LAST_HOST, "");
-                String lastName = sp.getString(KEY_LAST_NAME, "Google TV");
-                if (lastHost != null && !lastHost.isEmpty() && pingTvHost(lastHost, HTTP_PORT, 550)) {
-                    return new DiscoveredTv(lastHost, HTTP_PORT, lastName);
+                String lastHost = sp.getString(hostKeyForRole(targetRole), "");
+                if (lastHost != null && !lastHost.isEmpty()) {
+                    String liveName = pingPeerHost(lastHost, HTTP_PORT, targetRole, 550);
+                    if (liveName != null) {
+                        saveLastPeer(ctx, targetRole, lastHost, liveName);
+                        return new DiscoveredTv(lastHost, HTTP_PORT, liveName);
+                    }
                 }
             } catch (Exception ignored) {}
         }
@@ -455,14 +513,19 @@ public final class TvSyncServer {
             sock = new DatagramSocket();
             sock.setBroadcast(true);
             sock.setSoTimeout(Math.min(timeoutMs, 1100));
-            byte[] req = DISCOVER_REQ.getBytes(StandardCharsets.UTF_8);
+            byte[] peerReq = (PEER_DISCOVER_PREFIX + targetRole).getBytes(StandardCharsets.UTF_8);
+            byte[] legacyReq = ROLE_TV.equals(targetRole) ? DISCOVER_REQ.getBytes(StandardCharsets.UTF_8) : null;
             List<InetAddress> targets = getBroadcastAddresses();
-            for (InetAddress addr : targets) {
-                try { sock.send(new DatagramPacket(req, req.length, addr, UDP_PORT)); } catch (Exception ignored) {}
-            }
-            try { Thread.sleep(200L); } catch (InterruptedException ignored) {}
-            for (InetAddress addr : targets) {
-                try { sock.send(new DatagramPacket(req, req.length, addr, UDP_PORT)); } catch (Exception ignored) {}
+            for (int wave = 0; wave < 2; wave++) {
+                for (InetAddress addr : targets) {
+                    try { sock.send(new DatagramPacket(peerReq, peerReq.length, addr, UDP_PORT)); } catch (Exception ignored) {}
+                    if (legacyReq != null) {
+                        try { sock.send(new DatagramPacket(legacyReq, legacyReq.length, addr, UDP_PORT)); } catch (Exception ignored) {}
+                    }
+                }
+                if (wave == 0) {
+                    try { Thread.sleep(180L); } catch (InterruptedException ignored) {}
+                }
             }
 
             byte[] buf = new byte[256];
@@ -473,14 +536,25 @@ public final class TvSyncServer {
                 DatagramPacket resp = new DatagramPacket(buf, buf.length);
                 sock.receive(resp);
                 String reply = new String(resp.getData(), 0, resp.getLength(), StandardCharsets.UTF_8).trim();
-                if (reply.startsWith(DISCOVER_RESP_PREFIX)) {
+                if (reply.startsWith(PEER_RESP_PREFIX)) {
+                    String[] parts = reply.substring(PEER_RESP_PREFIX.length()).split("\\|");
+                    String gotRole = parts.length >= 1 ? parts[0].trim() : "";
+                    if (!targetRole.equals(gotRole)) continue;
+                    if (parts.length >= 2 && !parts[1].isEmpty()) peerName = parts[1];
+                    if (parts.length >= 3) {
+                        try { targetPort = Integer.parseInt(parts[2]); } catch (Exception ignored) {}
+                    }
+                    DiscoveredTv found = new DiscoveredTv(resp.getAddress().getHostAddress(), targetPort, peerName);
+                    saveLastPeer(ctx, targetRole, found.host, found.name);
+                    return found;
+                } else if (ROLE_TV.equals(targetRole) && reply.startsWith(DISCOVER_RESP_PREFIX)) {
                     String[] parts = reply.substring(DISCOVER_RESP_PREFIX.length()).split("\\|");
-                    if (parts.length >= 1 && !parts[0].isEmpty()) tvName = parts[0];
+                    if (parts.length >= 1 && !parts[0].isEmpty()) peerName = parts[0];
                     if (parts.length >= 2) {
                         try { targetPort = Integer.parseInt(parts[1]); } catch (Exception ignored) {}
                     }
-                    DiscoveredTv found = new DiscoveredTv(resp.getAddress().getHostAddress(), targetPort, tvName);
-                    saveLastTv(ctx, found);
+                    DiscoveredTv found = new DiscoveredTv(resp.getAddress().getHostAddress(), targetPort, peerName);
+                    saveLastPeer(ctx, targetRole, found.host, found.name);
                     return found;
                 }
             }
@@ -493,12 +567,16 @@ public final class TvSyncServer {
         }
 
         // 3. Fallback: fast parallel /24 LAN TCP probe on port 48291 (works even when router blocks UDP broadcast!)
-        DiscoveredTv scanned = scanLanForTv();
+        DiscoveredTv scanned = scanLanForPeer(targetRole);
         if (scanned != null) {
-            saveLastTv(ctx, scanned);
+            saveLastPeer(ctx, targetRole, scanned.host, scanned.name);
             return scanned;
         }
         return null;
+    }
+
+    private static DiscoveredTv discoverTv(Context ctx, String manualHost, int timeoutMs) {
+        return discoverPeer(ctx, ROLE_TV, manualHost, timeoutMs);
     }
 
     private static String httpGet(String urlStr) {
@@ -549,29 +627,40 @@ public final class TvSyncServer {
         }
     }
 
-    /** Phone-side two-way sync: pulls TV's library AND pushes phone's library to TV. */
-    public static void twoWaySyncWithTv(Context ctx, String phoneBackupJson, String manualHost, int discoverTimeoutMs, TwoWaySyncCallback cb) {
-        if (phoneBackupJson == null || phoneBackupJson.isEmpty()) {
+    /** Symmetric two-way LAN sync: Phone <-> Google TV (no PC or cloud needed). */
+    public static void twoWaySyncWithPeer(
+        Context ctx, boolean isTvCaller, String localBackupJson, String manualHost, int discoverTimeoutMs, TwoWaySyncCallback cb
+    ) {
+        if (localBackupJson == null || localBackupJson.isEmpty()) {
             cb.onResult(false, "", "", "Nothing to sync");
             return;
         }
-        DiscoveredTv tv = discoverTv(ctx, manualHost, discoverTimeoutMs);
-        if (tv == null) {
-            cb.onResult(false, "", "", "Movie Finder TV not found on Wi-Fi. Open Movie Finder on your Google TV first.");
+        String targetRole = isTvCaller ? ROLE_PHONE : ROLE_TV;
+        DiscoveredTv peer = discoverPeer(ctx, targetRole, manualHost, discoverTimeoutMs);
+        if (peer == null) {
+            String msg = isTvCaller
+                ? "Phone app not found on Wi-Fi."
+                : "Movie Finder TV not found on Wi-Fi. Open Movie Finder on your Google TV first.";
+            cb.onResult(false, "", "", msg);
             return;
         }
-        String base = "http://" + tv.host + ":" + tv.port;
-        String tvLib = httpGet(base + "/library");
+        String base = "http://" + peer.host + ":" + peer.port;
+        String peerLib = httpGet(base + "/library");
         try {
-            int code = httpPostJson(base + "/sync", phoneBackupJson);
+            int code = httpPostJson(base + "/sync", localBackupJson);
             if (code >= 200 && code < 300) {
-                cb.onResult(true, tv.name, tvLib, "");
+                cb.onResult(true, peer.name, peerLib, "");
             } else {
-                cb.onResult(false, tv.name, "", "TV rejected sync (HTTP " + code + ")");
+                cb.onResult(false, peer.name, "", "Sync rejected (HTTP " + code + ")");
             }
         } catch (Exception e) {
-            cb.onResult(false, tv.name, "", "Could not reach TV: " + e.getMessage());
+            cb.onResult(false, peer.name, "", "Could not reach peer: " + e.getMessage());
         }
+    }
+
+    /** Phone-side two-way sync: pulls TV's library AND pushes phone's library to TV. */
+    public static void twoWaySyncWithTv(Context ctx, String phoneBackupJson, String manualHost, int discoverTimeoutMs, TwoWaySyncCallback cb) {
+        twoWaySyncWithPeer(ctx, false, phoneBackupJson, manualHost, discoverTimeoutMs, cb);
     }
 
     /** Phone-side handoff: opens and plays a movie natively on Movie Finder Google TV app. */

@@ -112,4 +112,43 @@ public class LocalStreamProxyTest {
         assertTrue(filtered.contains("GROUP-ID=\"failover-audio-0\",NAME=\"Eng.Original\",DEFAULT=YES,AUTOSELECT=YES"));
         assertEquals("Eng.Original", LocalStreamProxy.parseFragmentStringParam("https://cdn.test/m.m3u8#mf_audio=1&mf_audio_name=Eng.Original", "mf_audio_name"));
     }
+
+    @Test
+    public void retryableUpstreamStatusMatchesTransientErrorsOnly() {
+        assertTrue(LocalStreamProxy.isRetryableUpstreamStatus(429));
+        assertTrue(LocalStreamProxy.isRetryableUpstreamStatus(500));
+        assertTrue(LocalStreamProxy.isRetryableUpstreamStatus(502));
+        assertTrue(LocalStreamProxy.isRetryableUpstreamStatus(503));
+        assertTrue(LocalStreamProxy.isRetryableUpstreamStatus(504));
+        assertFalse(LocalStreamProxy.isRetryableUpstreamStatus(200));
+        assertFalse(LocalStreamProxy.isRetryableUpstreamStatus(206));
+        assertFalse(LocalStreamProxy.isRetryableUpstreamStatus(403));
+        assertFalse(LocalStreamProxy.isRetryableUpstreamStatus(404));
+    }
+
+    @Test
+    public void extractMediaSegmentsFromPlaylistParsesMediaPlaylistsAndSkipsMaster() {
+        String master = "#EXTM3U\n"
+            + "#EXT-X-STREAM-INF:BANDWIDTH=1200000\n"
+            + "720p.m3u8\n"
+            + "#EXT-X-STREAM-INF:BANDWIDTH=2400000\n"
+            + "1080p.m3u8\n";
+        assertTrue(LocalStreamProxy.extractMediaSegmentsFromPlaylist(master, "https://cdn.test/hls/master.m3u8").isEmpty());
+
+        String media = "#EXTM3U\n"
+            + "#EXT-X-VERSION:3\n"
+            + "#EXT-X-KEY:METHOD=AES-128,URI=\"enc.key\"\n"
+            + "#EXTINF:6.000,\n"
+            + "seg001.ts\n"
+            + "#EXTINF:6.000,\n"
+            + "https://edge.test/seg002.ts?tok=1\n"
+            + "#EXTINF:6.000,\n"
+            + "seg003.m4s\n"
+            + "#EXT-X-ENDLIST\n";
+        java.util.List<String> segs = LocalStreamProxy.extractMediaSegmentsFromPlaylist(media, "https://cdn.test/hls/720p.m3u8");
+        assertEquals(3, segs.size());
+        assertEquals("https://cdn.test/hls/seg001.ts", segs.get(0));
+        assertEquals("https://edge.test/seg002.ts?tok=1", segs.get(1));
+        assertEquals("https://cdn.test/hls/seg003.m4s", segs.get(2));
+    }
 }

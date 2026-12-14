@@ -21,10 +21,12 @@ import java.net.URI;
 import java.net.URL;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Enumeration;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
@@ -48,8 +50,13 @@ public final class LocalStreamProxy {
     private static final Pattern VTT_CUE_TIME = Pattern.compile(
         "(?:(\\d+):)?(\\d{2}):(\\d{2})\\.(\\d{3})(\\s*-->\\s*)(?:(\\d+):)?(\\d{2}):(\\d{2})\\.(\\d{3})"
     );
-    private static final int CONNECT_TIMEOUT_MS = 15_000;
-    private static final int READ_TIMEOUT_MS = 30_000;
+    private static final int CONNECT_TIMEOUT_MS = 12_000;
+    private static final int READ_TIMEOUT_MS = 25_000;
+    private static final int SEGMENT_CONNECT_TIMEOUT_MS = 7_000;
+    private static final int SEGMENT_READ_TIMEOUT_MS = 20_000;
+    private static final int MAX_PREFETCH_SEGMENTS = 4;
+    private static final int MAX_PREFETCH_BYTES = 8 * 1024 * 1024;
+    private static final int LOOKAHEAD_COUNT = 2;
 
     public static final class StreamConfig {
         public final String targetUrl;
@@ -107,8 +114,36 @@ public final class LocalStreamProxy {
         }
     }
 
+    private static final class PrefetchedSegment {
+        final int statusCode;
+        final String statusMessage;
+        final String contentType;
+        final byte[] data;
+        PrefetchedSegment(int statusCode, String statusMessage, String contentType, byte[] data) {
+            this.statusCode = statusCode;
+            this.statusMessage = statusMessage;
+            this.contentType = contentType;
+            this.data = data;
+        }
+    }
+
     private final Map<String, CachedDns> dnsGuardCache = new java.util.concurrent.ConcurrentHashMap<>();
     private final Map<String, java.util.Set<String>> allowedSegmentUrls = new java.util.concurrent.ConcurrentHashMap<>();
+    private final Map<String, List<String>> segmentOrderByToken = new java.util.concurrent.ConcurrentHashMap<>();
+    private final Map<String, java.util.concurrent.CompletableFuture<PrefetchedSegment>> prefetchCache =
+        Collections.synchronizedMap(
+            new LinkedHashMap<String, java.util.concurrent.CompletableFuture<PrefetchedSegment>>(8, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<String, java.util.concurrent.CompletableFuture<PrefetchedSegment>> eldest) {
+                    return size() > MAX_PREFETCH_SEGMENTS;
+                }
+            }
+        );
+    private final ExecutorService prefetchPool = new java.util.concurrent.ThreadPoolExecutor(
+        0, 2, 30L, java.util.concurrent.TimeUnit.SECONDS,
+        new java.util.concurrent.LinkedBlockingQueue<>(8),
+        new java.util.concurrent.ThreadPoolExecutor.DiscardOldestPolicy()
+    );
     private final Map<String, StreamConfig> sessions = Collections.synchronizedMap(
         new LinkedHashMap<String, StreamConfig>(32, 0.75f, true) {
             @Override
@@ -116,6 +151,7 @@ public final class LocalStreamProxy {
                 if (size() > MAX_SESSIONS) {
                     if (eldest != null && eldest.getKey() != null) {
                         allowedSegmentUrls.remove(eldest.getKey());
+                        segmentOrderByToken.remove(eldest.getKey());
                     }
                     return true;
                 }
@@ -297,6 +333,8 @@ public final class LocalStreamProxy {
         lastClientRequestAtMs = 0L;
         sessions.clear();
         allowedSegmentUrls.clear();
+        segmentOrderByToken.clear();
+        prefetchCache.clear();
         if (serverSocket != null) {
             try {
                 serverSocket.close();
@@ -686,32 +724,85 @@ public final class LocalStreamProxy {
             || targetUrl.toLowerCase(Locale.ROOT).contains(".srt")
             || targetUrl.toLowerCase(Locale.ROOT).contains(".vtt");
         boolean preIsHls = !preIsSub && isHlsPlaylist(targetUrl, isSegmentEndpoint ? "" : cfg.contentType);
+        boolean isPrefetchableSegment = isSegmentEndpoint
+            && "GET".equals(method)
+            && !preIsSub
+            && !preIsHls
+            && !clientHeaders.containsKey("range");
+
+        if (isPrefetchableSegment) {
+            scheduleLookaheadPrefetch(token, targetUrl, cfg);
+            java.util.concurrent.CompletableFuture<PrefetchedSegment> cachedFut = prefetchCache.remove(targetUrl);
+            if (cachedFut != null) {
+                try {
+                    PrefetchedSegment seg = cachedFut.get(8L, java.util.concurrent.TimeUnit.SECONDS);
+                    if (seg != null && seg.data != null && seg.data.length > 0) {
+                        StringBuilder sb = new StringBuilder();
+                        sb.append("HTTP/1.1 ").append(seg.statusCode).append(' ')
+                            .append(sanitizeHeaderValue(seg.statusMessage)).append("\r\n");
+                        sb.append("Content-Type: ").append(sanitizeHeaderValue(seg.contentType)).append("\r\n");
+                        sb.append("Content-Length: ").append(seg.data.length).append("\r\n");
+                        sb.append("Accept-Ranges: bytes\r\n");
+                        sb.append("transferMode.dlna.org: Streaming\r\n");
+                        sb.append("contentFeatures.dlna.org: ").append(DLNA_CONTENT_FEATURES).append("\r\n");
+                        sb.append("Access-Control-Allow-Origin: *\r\n");
+                        sb.append("Access-Control-Expose-Headers: Content-Length, Content-Range\r\n");
+                        sb.append("Connection: close\r\n\r\n");
+                        out.write(sb.toString().getBytes(StandardCharsets.US_ASCII));
+                        out.write(seg.data);
+                        out.flush();
+                        lastClientRequestAtMs = System.currentTimeMillis();
+                        return;
+                    }
+                } catch (Exception ignored) {
+                    // Fall through to live upstream fetch
+                }
+            }
+        }
+
         Map<String, String> upstreamHeaders = clientHeaders;
         if ((preIsSub || preIsHls) && clientHeaders.containsKey("range")) {
             upstreamHeaders = new HashMap<>(clientHeaders);
             upstreamHeaders.remove("range");
         }
 
+        int connTimeout = isSegmentEndpoint ? SEGMENT_CONNECT_TIMEOUT_MS : CONNECT_TIMEOUT_MS;
+        int readTimeout = isSegmentEndpoint ? SEGMENT_READ_TIMEOUT_MS : READ_TIMEOUT_MS;
+        int maxAttempts = isSegmentEndpoint ? 3 : 2;
         HttpURLConnection conn = null;
         IOException connectErr = null;
-        for (int attempt = 0; attempt < 2; attempt++) {
+        int code = 0;
+        for (int attempt = 0; attempt < maxAttempts; attempt++) {
             try {
-                conn = openWithRedirects(targetUrl, method, cfg, upstreamHeaders, CONNECT_TIMEOUT_MS, READ_TIMEOUT_MS);
+                conn = openWithRedirects(targetUrl, method, cfg, upstreamHeaders, connTimeout, readTimeout);
+                code = conn.getResponseCode();
+                if (isRetryableUpstreamStatus(code) && attempt + 1 < maxAttempts) {
+                    conn.disconnect();
+                    conn = null;
+                    try { Thread.sleep(attempt == 0 ? 200L : 500L); } catch (InterruptedException ignored) { break; }
+                    continue;
+                }
                 connectErr = null;
                 break;
             } catch (IOException e) {
+                if (conn != null) {
+                    try { conn.disconnect(); } catch (Exception ignored) {}
+                    conn = null;
+                }
                 connectErr = e;
-                if (attempt == 0 && e.getMessage() != null && e.getMessage().contains("Blocked")) {
+                if (e.getMessage() != null && e.getMessage().contains("Blocked")) {
                     throw e;
                 }
-                try { Thread.sleep(250L); } catch (InterruptedException ignored) { break; }
+                if (attempt + 1 < maxAttempts) {
+                    try { Thread.sleep(attempt == 0 ? 200L : 500L); } catch (InterruptedException ignored) { break; }
+                }
             }
         }
         if (conn == null) {
             throw connectErr != null ? connectErr : new IOException("Upstream connection failed");
         }
         try {
-            int code = conn.getResponseCode();
+            if (code == 0) code = conn.getResponseCode();
             String msg = conn.getResponseMessage();
             if (msg == null || msg.isEmpty()) msg = "OK";
             String contentLength = conn.getHeaderField("Content-Length");
@@ -1087,10 +1178,110 @@ public final class LocalStreamProxy {
         return out.toString();
     }
 
+    static boolean isRetryableUpstreamStatus(int code) {
+        return code == 429 || code == 500 || code == 502 || code == 503 || code == 504;
+    }
+
+    static List<String> extractMediaSegmentsFromPlaylist(String playlist, String baseUrl) {
+        List<String> segs = new ArrayList<>();
+        if (playlist == null || playlist.isEmpty()) return segs;
+        if (playlist.contains("#EXT-X-STREAM-INF")) return segs; // master playlist, not media segments
+        for (String rawLine : playlist.split("\\r?\\n")) {
+            String trimmed = rawLine.trim();
+            if (trimmed.isEmpty() || trimmed.startsWith("#")) continue;
+            String resolved = resolveUrl(baseUrl, trimmed);
+            String low = stripUrlFragment(resolved).toLowerCase(Locale.ROOT);
+            if (!low.contains(".m3u8") && !low.endsWith(".key")) {
+                segs.add(resolved);
+            }
+        }
+        return segs;
+    }
+
+    private void scheduleLookaheadPrefetch(String token, String currentUrl, StreamConfig cfg) {
+        if (token == null || currentUrl == null || cfg == null) return;
+        List<String> order = segmentOrderByToken.get(token);
+        if (order == null || order.isEmpty()) return;
+        int idx = order.indexOf(currentUrl);
+        if (idx < 0) return;
+        int limit = Math.min(order.size(), idx + 1 + LOOKAHEAD_COUNT);
+        for (int i = idx + 1; i < limit; i++) {
+            final String nextUrl = order.get(i);
+            synchronized (prefetchCache) {
+                if (prefetchCache.containsKey(nextUrl)) continue;
+                java.util.concurrent.CompletableFuture<PrefetchedSegment> fut = new java.util.concurrent.CompletableFuture<>();
+                prefetchCache.put(nextUrl, fut);
+                prefetchPool.execute(() -> {
+                    PrefetchedSegment result = fetchSegmentForPrefetch(nextUrl, cfg);
+                    if (result == null) {
+                        prefetchCache.remove(nextUrl, fut);
+                    }
+                    fut.complete(result);
+                });
+            }
+        }
+    }
+
+    private PrefetchedSegment fetchSegmentForPrefetch(String segUrl, StreamConfig cfg) {
+        if (!running) return null;
+        HttpURLConnection conn = null;
+        try {
+            Map<String, String> emptyHeaders = Collections.emptyMap();
+            int code = 0;
+            for (int attempt = 0; attempt < 2; attempt++) {
+                try {
+                    conn = openWithRedirects(segUrl, "GET", cfg, emptyHeaders, SEGMENT_CONNECT_TIMEOUT_MS, SEGMENT_READ_TIMEOUT_MS);
+                    code = conn.getResponseCode();
+                    if (isRetryableUpstreamStatus(code) && attempt == 0) {
+                        conn.disconnect();
+                        conn = null;
+                        Thread.sleep(200L);
+                        continue;
+                    }
+                    break;
+                } catch (Exception e) {
+                    if (conn != null) {
+                        try { conn.disconnect(); } catch (Exception ignored) {}
+                        conn = null;
+                    }
+                    if (attempt == 1) return null;
+                }
+            }
+            if (conn == null || code < 200 || code >= 300) return null;
+            long len = conn.getContentLengthLong();
+            if (len > MAX_PREFETCH_BYTES) return null;
+            String ct = conn.getContentType();
+            if (isGenericContentType(ct)) ct = guessMimeType(segUrl);
+            ByteArrayOutputStream baos = new ByteArrayOutputStream(len > 0 ? (int) len : 256 * 1024);
+            try (InputStream is = conn.getInputStream()) {
+                byte[] buf = new byte[64 * 1024];
+                int r;
+                int total = 0;
+                while ((r = is.read(buf)) != -1) {
+                    total += r;
+                    if (total > MAX_PREFETCH_BYTES) return null;
+                    baos.write(buf, 0, r);
+                }
+            }
+            String msg = conn.getResponseMessage();
+            return new PrefetchedSegment(code, (msg == null || msg.isEmpty()) ? "OK" : msg, ct, baos.toByteArray());
+        } catch (Exception ignored) {
+            return null;
+        } finally {
+            if (conn != null) {
+                try { conn.disconnect(); } catch (Exception ignored) {}
+            }
+        }
+    }
+
     private String rewriteHlsPlaylist(String playlist, String baseUrl, String token) {
         String lanIp = getLanIpAddress();
         String proxyPrefix = "http://" + (lanIp != null ? lanIp : "127.0.0.1") + ":" + port + "/p?t=" + token + "&u=";
         java.util.Set<String> allowed = allowedSegmentUrls.computeIfAbsent(token, k -> java.util.concurrent.ConcurrentHashMap.newKeySet());
+        List<String> mediaSegs = extractMediaSegmentsFromPlaylist(playlist, baseUrl);
+        if (!mediaSegs.isEmpty()) {
+            segmentOrderByToken.put(token, mediaSegs);
+        }
         StringBuilder out = new StringBuilder(playlist.length() + 512);
         String[] lines = playlist.split("\\r?\\n");
         for (String rawLine : lines) {

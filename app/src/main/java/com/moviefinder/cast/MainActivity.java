@@ -458,58 +458,58 @@ public final class MainActivity extends AppCompatActivity {
         downloadManager = OfflineDownloadManager.getInstance(this);
         downloadManager.setListener(this::emitDownloadsToUi);
 
-        if (isTvDevice) {
-            tvSyncServer = new TvSyncServer(this, new TvSyncServer.SyncListener() {
-                @Override
-                public void onSyncPayload(String jsonPayload) {
-                    runOnUiThread(() -> {
-                        if (uiWebView != null && !isDestroyed()) {
-                            uiWebView.evaluateJavascript(
-                                "window.__onBackupImported && window.__onBackupImported(" + JSONObject.quote(jsonPayload) + ")",
-                                null
-                            );
-                        }
-                    });
-                }
+        tvSyncServer = new TvSyncServer(this, new TvSyncServer.SyncListener() {
+            @Override
+            public void onSyncPayload(String jsonPayload) {
+                runOnUiThread(() -> {
+                    if (uiWebView != null && !isDestroyed()) {
+                        uiWebView.evaluateJavascript(
+                            "window.__onPeerLibrarySynced && window.__onPeerLibrarySynced(" + JSONObject.quote(jsonPayload) + ")",
+                            null
+                        );
+                    }
+                });
+            }
 
-                @Override
-                public void onOpenMovie(String movieJson) {
-                    runOnUiThread(() -> {
-                        PhonePlayerActivity.closeIfActive();
-                        try {
-                            Intent bringFront = new Intent(MainActivity.this, MainActivity.class);
-                            bringFront.addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT | Intent.FLAG_ACTIVITY_SINGLE_TOP);
-                            startActivity(bringFront);
-                        } catch (Exception ignored) {}
-                        if (uiWebView != null && !isDestroyed()) {
-                            uiWebView.evaluateJavascript(
-                                "window.__openTvHandoff && window.__openTvHandoff(" + JSONObject.quote(movieJson) + ")",
-                                null
-                            );
-                        }
-                    });
-                }
+            @Override
+            public void onOpenMovie(String movieJson) {
+                if (!isTvDevice) return;
+                runOnUiThread(() -> {
+                    PhonePlayerActivity.closeIfActive();
+                    try {
+                        Intent bringFront = new Intent(MainActivity.this, MainActivity.class);
+                        bringFront.addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+                        startActivity(bringFront);
+                    } catch (Exception ignored) {}
+                    if (uiWebView != null && !isDestroyed()) {
+                        uiWebView.evaluateJavascript(
+                            "window.__openTvHandoff && window.__openTvHandoff(" + JSONObject.quote(movieJson) + ")",
+                            null
+                        );
+                    }
+                });
+            }
 
-                @Override
-                public void onSearchQuery(String queryText) {
-                    runOnUiThread(() -> {
-                        PhonePlayerActivity.closeIfActive();
-                        try {
-                            Intent bringFront = new Intent(MainActivity.this, MainActivity.class);
-                            bringFront.addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT | Intent.FLAG_ACTIVITY_SINGLE_TOP);
-                            startActivity(bringFront);
-                        } catch (Exception ignored) {}
-                        if (uiWebView != null && !isDestroyed()) {
-                            uiWebView.evaluateJavascript(
-                                "window.__onVoiceSearchResult && window.__onVoiceSearchResult(" + JSONObject.quote(queryText) + ")",
-                                null
-                            );
-                        }
-                    });
-                }
-            });
-            tvSyncServer.start();
-        }
+            @Override
+            public void onSearchQuery(String queryText) {
+                if (!isTvDevice) return;
+                runOnUiThread(() -> {
+                    PhonePlayerActivity.closeIfActive();
+                    try {
+                        Intent bringFront = new Intent(MainActivity.this, MainActivity.class);
+                        bringFront.addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+                        startActivity(bringFront);
+                    } catch (Exception ignored) {}
+                    if (uiWebView != null && !isDestroyed()) {
+                        uiWebView.evaluateJavascript(
+                            "window.__onVoiceSearchResult && window.__onVoiceSearchResult(" + JSONObject.quote(queryText) + ")",
+                            null
+                        );
+                    }
+                });
+            }
+        }, isTvDevice);
+        tvSyncServer.start();
 
         StreamProxyService.setRemoteActionHandler(new StreamProxyService.RemoteActionHandler() {
             @Override
@@ -2162,23 +2162,25 @@ public final class MainActivity extends AppCompatActivity {
         @JavascriptInterface
         public void syncLibraryToTvTwoWay(String requestId, String backupJson, String manualHost, boolean silent) {
             int timeoutMs = silent ? 1400 : 2500;
-            workers.execute(() -> TvSyncServer.twoWaySyncWithTv(
+            String defaultPeerName = isTvDevice ? "Phone" : "Google TV";
+            workers.execute(() -> TvSyncServer.twoWaySyncWithPeer(
                 MainActivity.this,
+                isTvDevice,
                 backupJson,
                 manualHost,
                 timeoutMs,
-                (ok, tvName, tvLibJson, err) -> {
+                (ok, peerName, peerLibJson, err) -> {
                     if (!ok) {
                         replyToJs(requestId, false, err);
                         return;
                     }
                     try {
                         JSONObject res = new JSONObject();
-                        res.put("tvName", tvName == null ? "Google TV" : tvName);
-                        res.put("tvLibraryJson", tvLibJson == null ? "" : tvLibJson);
+                        res.put("tvName", (peerName == null || peerName.isEmpty()) ? defaultPeerName : peerName);
+                        res.put("tvLibraryJson", peerLibJson == null ? "" : peerLibJson);
                         replyToJs(requestId, true, res.toString());
                     } catch (Exception e) {
-                        replyToJs(requestId, true, "{\"tvName\":\"Google TV\",\"tvLibraryJson\":\"\"}");
+                        replyToJs(requestId, true, "{\"tvName\":\"" + defaultPeerName + "\",\"tvLibraryJson\":\"\"}");
                     }
                 }
             ));
