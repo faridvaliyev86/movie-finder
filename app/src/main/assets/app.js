@@ -45,8 +45,6 @@
   let zeroVisibleAppendPages = 0;
   let toastTimer = null;
   let isSeeking = false;
-  let isSlidingVol = false;
-  let volGuardUntilMs = 0;
   let activeTab = 'find';
   let prevTab = 'find';
   let activeDetailTab = 'similar';
@@ -287,8 +285,6 @@
     btnMute: document.getElementById('btnMute'),
     btnVolDown: document.getElementById('btnVolDown'),
     btnVolUp: document.getElementById('btnVolUp'),
-    volumeSlider: document.getElementById('volumeSlider'),
-    volumePct: document.getElementById('volumePct'),
     btnStopCast: document.getElementById('btnStopCast'),
     btnRemoteSleep: document.getElementById('btnRemoteSleep'),
     btnOpenMovieFromRemote: document.getElementById('btnOpenMovieFromRemote'),
@@ -7594,17 +7590,8 @@
     els.miniPlayPause.textContent = '';
     els.miniPlayPause.appendChild(createSvgPathIcon(playing ? 'M6 5h4v14H6zm8 0h4v14h-4z' : 'M8 5v14l11-7z', 18));
 
-    const rawVol = Number(state.volume);
-    const volUnknown = !Number.isFinite(rawVol) || rawVol < 0;
-    const volPct = volUnknown ? 50 : Math.round(rawVol * 100);
-    const volGuarded = isSlidingVol || Date.now() < volGuardUntilMs;
-    if (!volGuarded) {
-      els.volumeSlider.value = volPct;
-      setSliderFill(els.volumeSlider);
-      els.volumePct.textContent = state.muted ? t('muteLabel') : (volUnknown ? 'TV' : (volPct + '%'));
-      if (els.btnMute) {
-        els.btnMute.setAttribute('aria-pressed', String(Boolean(state.muted)));
-      }
+    if (els.btnMute) {
+      els.btnMute.setAttribute('aria-pressed', String(Boolean(state.muted)));
     }
 
     if (activeMedia) {
@@ -8261,29 +8248,17 @@
   });
   ['touchcancel', 'pointercancel', 'blur'].forEach((ev) => {
     els.seekSlider.addEventListener(ev, () => { isSeeking = false; });
-    els.volumeSlider.addEventListener(ev, () => { isSlidingVol = false; });
   });
 
-  function nudgeVolumePct(deltaPct) {
-    const cur = Math.max(0, Math.min(100, Number(els.volumeSlider.value) || 0));
-    const next = Math.max(0, Math.min(100, cur + deltaPct));
-    const wasMuted = Boolean(lastCastState && lastCastState.muted);
-    if (next === cur && !wasMuted) return;
-    els.volumeSlider.value = next;
-    setSliderFill(els.volumeSlider);
-    els.volumePct.textContent = next + '%';
+  function stepVolume(delta) {
     if (els.btnMute) els.btnMute.setAttribute('aria-pressed', 'false');
     if (lastCastState) lastCastState.muted = false;
-    volGuardUntilMs = Date.now() + 1800;
-    if (native && native.setVolume) {
-      if (wasMuted && native.toggleMute) {
-        native.toggleMute();
-      }
-      native.setVolume(next / 100);
+    if (native && native.adjustVolume) {
+      native.adjustVolume(delta);
     }
   }
 
-  function attachVolumeStepper(btn, deltaPct) {
+  function attachVolumeStepper(btn, delta) {
     if (!btn) return;
     let holdDelay = null;
     let repeatTimer = null;
@@ -8296,9 +8271,9 @@
       e.preventDefault();
       handledPointer = true;
       stopRepeat();
-      nudgeVolumePct(deltaPct);
+      stepVolume(delta);
       holdDelay = setTimeout(() => {
-        repeatTimer = setInterval(() => nudgeVolumePct(deltaPct), 110);
+        repeatTimer = setInterval(() => stepVolume(delta), 140);
       }, 360);
     });
     ['pointerup', 'pointercancel', 'pointerleave', 'blur'].forEach((ev) => {
@@ -8310,33 +8285,15 @@
         e.preventDefault();
         return;
       }
-      nudgeVolumePct(deltaPct);
+      stepVolume(delta);
     });
   }
 
   els.btnMute.addEventListener('click', () => {
-    volGuardUntilMs = 0;
     if (native) native.toggleMute();
   });
-  attachVolumeStepper(els.btnVolDown, -2);
-  attachVolumeStepper(els.btnVolUp, 2);
-  els.volumeSlider.addEventListener('input', () => {
-    isSlidingVol = true;
-    setSliderFill(els.volumeSlider);
-    els.volumePct.textContent = els.volumeSlider.value + '%';
-  });
-  els.volumeSlider.addEventListener('change', () => {
-    isSlidingVol = false;
-    volGuardUntilMs = Date.now() + 1500;
-    setSliderFill(els.volumeSlider);
-    if (els.btnMute) els.btnMute.setAttribute('aria-pressed', 'false');
-    const wasMuted = Boolean(lastCastState && lastCastState.muted);
-    if (lastCastState) lastCastState.muted = false;
-    if (native) {
-      if (wasMuted && native.toggleMute) native.toggleMute();
-      native.setVolume(Number(els.volumeSlider.value) / 100);
-    }
-  });
+  attachVolumeStepper(els.btnVolDown, -0.05);
+  attachVolumeStepper(els.btnVolUp, 0.05);
 
   function clearSavedAudioLocksForPrefChange() {
     try {
@@ -9031,7 +8988,6 @@
   applyTheme(isTvMode ? 'dark' : settings.theme);
   applyLanguage(settings.lang, true);
   setSliderFill(els.seekSlider);
-  setSliderFill(els.volumeSlider);
   if (native && native.setUseProxy) native.setUseProxy(settings.useProxy);
   if (native && native.getCastState) {
     try { window.__onCastState(JSON.parse(native.getCastState())); } catch (_) {}

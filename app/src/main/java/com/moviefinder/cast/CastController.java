@@ -852,6 +852,9 @@ public final class CastController {
         activity.runOnUiThread(() -> {
             if (currentSession != null && currentSession.isConnected()) {
                 try {
+                    if (currentSession.isMute()) {
+                        currentSession.setMute(false);
+                    }
                     double base = volumeKnown ? currentSession.getVolume() : 0.5;
                     double next = Math.max(0.0, Math.min(1.0, base + delta));
                     volumeKnown = true;
