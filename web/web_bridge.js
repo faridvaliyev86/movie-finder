@@ -196,6 +196,9 @@
       if (!playerState || !playerState.mediaKey) return;
       const pos = Math.floor(Number(video.currentTime) || 0);
       const dur = Math.floor(Number(video.duration) || 0);
+      if (!completed && playerState.pendingResumeSec > 2 && pos < 2) {
+        return;
+      }
       if (pos > 0 || completed) {
         saveProgressEntry(playerState.mediaKey, completed ? 0 : pos, dur, Date.now());
       }
@@ -220,6 +223,11 @@
       }
     });
     video.addEventListener('pause', () => flushProgress(false));
+    video.addEventListener('webkitendfullscreen', () => flushProgress(false));
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) flushProgress(false);
+    });
+    window.addEventListener('pagehide', () => flushProgress(false));
     video.addEventListener('ended', () => {
       flushProgress(true);
       if (playerState && playerState.autoNext && playerState.hasNext) {
@@ -335,25 +343,41 @@
     const st = document.getElementById('mfWebStatus');
     if (!video) return;
     const resolved = buildMediaUrl(rawUrl, referer);
+    const targetSec = Number(resumeSec) || 0;
+    if (playerState) playerState.pendingResumeSec = targetSec;
     if (st) {
       st.textContent = 'Loading...';
       st.hidden = false;
     }
-    const onMeta = () => {
-      video.removeEventListener('loadedmetadata', onMeta);
-      if (st) st.hidden = true;
-      selectSafariAudioTrack(video, resolved.audioIdx, resolved.audioName);
-      const targetSec = Number(resumeSec) || 0;
-      if (targetSec > 2 && (!video.duration || targetSec < video.duration - 10)) {
+    const applyResumeSeek = () => {
+      if (targetSec <= 2) {
+        if (playerState) playerState.pendingResumeSec = 0;
+        return;
+      }
+      if (video.duration && targetSec >= video.duration - 10) {
+        if (playerState) playerState.pendingResumeSec = 0;
+        return;
+      }
+      if (Math.abs((Number(video.currentTime) || 0) - targetSec) > 2) {
         try {
           video.currentTime = targetSec;
         } catch (_) {}
       }
+      if (Math.abs((Number(video.currentTime) || 0) - targetSec) <= 2 && playerState) {
+        playerState.pendingResumeSec = 0;
+      }
+    };
+    const onMeta = () => {
+      video.removeEventListener('loadedmetadata', onMeta);
+      if (st) st.hidden = true;
+      selectSafariAudioTrack(video, resolved.audioIdx, resolved.audioName);
+      applyResumeSeek();
       video.play().catch(() => {});
     };
     const onCanPlay = () => {
       video.removeEventListener('canplay', onCanPlay);
       if (st) st.hidden = true;
+      applyResumeSeek();
     };
     video.addEventListener('loadedmetadata', onMeta);
     video.addEventListener('canplay', onCanPlay);
