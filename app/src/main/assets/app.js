@@ -8417,17 +8417,28 @@
     if (liveState.cacheBySource.has(sourceId)) {
       return liveState.cacheBySource.get(sourceId);
     }
-    let url = '';
+    let urls = [];
     if (sourceId === 'custom') {
-      url = getCustomIptvUrl();
-      if (!url) return [];
+      const customUrl = getCustomIptvUrl();
+      if (customUrl) urls = [customUrl];
     } else {
       const meta = iptv.PLAYLIST_SOURCES.find(s => s.id === sourceId);
-      url = meta ? meta.url : '';
+      if (meta) {
+        urls = Array.isArray(meta.urls) && meta.urls.length ? meta.urls : (meta.url ? [meta.url] : []);
+      }
     }
-    if (!url) return [];
-    const text = await nativeFetchText(url);
-    const parsed = iptv.parseM3u(text, sourceId);
+    const lists = [];
+    if (iptv.getCuratedChannels) {
+      const curated = iptv.getCuratedChannels(sourceId);
+      if (curated.length) lists.push(curated);
+    }
+    if (urls.length) {
+      const fetched = await Promise.all(urls.map(u => nativeFetchText(u).catch(() => '')));
+      for (const text of fetched) {
+        if (text) lists.push(iptv.parseM3u(text, sourceId));
+      }
+    }
+    const parsed = lists.length > 1 ? iptv.mergeChannels(lists) : (lists[0] || []);
     liveState.cacheBySource.set(sourceId, parsed);
     return parsed;
   }

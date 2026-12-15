@@ -50,3 +50,26 @@ test('IptvEngine.getChannelInitials creates compact 2-char badge labels', () => 
   assert.equal(Iptv.getChannelInitials('Euronews'), 'EU');
   assert.equal(Iptv.getChannelInitials(''), 'TV');
 });
+
+test('IptvEngine merges curated AZ streams ahead of @SD iptv-org duplicates and skips YouTube links', () => {
+  const m3u = [
+    '#EXTM3U',
+    '#EXTINF:-1 tvg-id="ARB24.az@SD" group-title="News",ARB 24',
+    '#EXTVLCOPT:http-user-agent=TestUA/1.0',
+    'https://az.tvstream.az/hls/stream5/stream.m3u8',
+    '#EXTINF:-1 tvg-id="MTV.az",MTV Azerbaijan',
+    'https://www.youtube.com/@MTVAzerbaijan/live'
+  ].join('\n');
+
+  const remote = Iptv.parseM3u(m3u, 'az');
+  assert.equal(remote.length, 1);
+  assert.equal(remote[0].id, 'arb24.az');
+
+  const merged = Iptv.mergeChannels([Iptv.getCuratedChannels('az'), remote]);
+  const arb24 = merged.find(c => c.id === 'arb24.az');
+  assert.ok(arb24);
+  assert.equal(arb24.streams.length, 2);
+  assert.equal(arb24.streams[0].url, 'http://erlyvideo.izone.az:80/arb24/mono.m3u8');
+  assert.equal(arb24.streams[1].url, 'https://az.tvstream.az/hls/stream5/stream.m3u8');
+  assert.equal(arb24.streams[1].userAgent, 'TestUA/1.0');
+});
