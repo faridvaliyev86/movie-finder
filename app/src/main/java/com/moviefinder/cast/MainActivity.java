@@ -252,6 +252,7 @@ public final class MainActivity extends AppCompatActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         isTvDevice = detectTvDevice();
+        setVolumeControlStream(android.media.AudioManager.STREAM_MUSIC);
         setRequestedOrientation(isTvDevice
             ? android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
             : android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
@@ -261,7 +262,7 @@ public final class MainActivity extends AppCompatActivity {
 
         FrameLayout root = new FrameLayout(this);
         rootView = root;
-        root.setBackgroundColor(isSystemNightMode() ? Color.BLACK : Color.parseColor("#F6F6F7"));
+        root.setBackgroundColor((isTvDevice || isSystemNightMode()) ? Color.BLACK : Color.parseColor("#F6F6F7"));
         ViewCompat.setOnApplyWindowInsetsListener(root, (view, windowInsets) -> {
             // targetSdk 35 forces edge-to-edge: the window no longer resizes for the keyboard, so pad
             // for the IME and the camera cutout ourselves or bottom inputs end up under the keyboard.
@@ -572,7 +573,7 @@ public final class MainActivity extends AppCompatActivity {
         });
 
         handleIncomingIntent(getIntent());
-        uiWebView.loadUrl("file:///android_asset/index.html");
+        uiWebView.loadUrl(isTvDevice ? "file:///android_asset/index.html?tv=1" : "file:///android_asset/index.html");
 
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override

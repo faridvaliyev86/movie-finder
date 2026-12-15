@@ -8439,21 +8439,16 @@
       title.className = 'live-card-title';
       title.textContent = ch.name;
 
-      const meta = document.createElement('div');
-      meta.className = 'live-card-meta';
-      const badge = document.createElement('span');
-      badge.className = 'live-badge';
-      badge.textContent = 'LIVE';
-      meta.appendChild(badge);
+      body.appendChild(title);
       if (ch.group) {
+        const meta = document.createElement('div');
+        meta.className = 'live-card-meta';
         const grp = document.createElement('span');
         grp.className = 'live-card-group';
         grp.textContent = ch.group;
         meta.appendChild(grp);
+        body.appendChild(meta);
       }
-
-      body.appendChild(title);
-      body.appendChild(meta);
 
       const favBtn = document.createElement('button');
       favBtn.type = 'button';
@@ -9660,7 +9655,9 @@
   renderContinueList();
   // Main grid first; the rails (Release Radar, Picked for You) fan out to many requests,
   // so start them a moment later instead of competing with the first screen.
-  runImdbQuery(false);
+  const markUiReady = () => document.body && document.body.classList.add('mf-ready');
+  setTimeout(markUiReady, 450);
+  runImdbQuery(false).then(markUiReady, markUiReady);
   setTimeout(() => {
     loadReleaseRadar();
     loadPersonalizedRecommendations();

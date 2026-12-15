@@ -17,6 +17,19 @@
   <script defer src="app.js"></script>
 </head>
 <body>
+  <script>
+    (function () {
+      var n = window.MovieFinderNative;
+      if ((n && n.isTvMode && n.isTvMode()) || /[?&]tv=1/.test(location.search)) {
+        document.body.classList.add('is-tv');
+      } else if (n && n.isIosApp && n.isIosApp()) {
+        document.body.classList.add('is-ios');
+      }
+      if (n && n.isWebApp && n.isWebApp()) {
+        document.body.classList.add('is-web');
+      }
+    })();
+  </script>
   <!-- GOOGLE TV LEFT RAIL SIDEBAR (shown only in TV mode) -->
   <nav id="tvSidebar" class="tv-sidebar" aria-label="TV Navigation">
     <div class="tv-brand">
@@ -34,13 +47,13 @@
       <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="14" rx="2"/><path d="M8 21h8M12 18v3"/></svg>
       <span data-i18n="scopeSeries">TV Shows</span>
     </button>
-    <button id="tvNavMyList" class="tv-nav-btn" type="button" aria-selected="false">
-      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
-      <span data-i18n="scopeMyList">My List</span>
-    </button>
     <button id="tvNavLive" class="tv-nav-btn" type="button" aria-selected="false">
       <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="20" height="14" rx="2"/><polyline points="8 2 12 6 16 2"/></svg>
       <span data-i18n="navLive">Live TV</span>
+    </button>
+    <button id="tvNavMyList" class="tv-nav-btn" type="button" aria-selected="false">
+      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+      <span data-i18n="scopeMyList">My List</span>
     </button>
     <button id="tvNavTonight" class="tv-nav-btn" type="button" aria-selected="false">
       <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3.5"/><circle cx="8.5" cy="8.5" r="1.2" fill="currentColor" stroke="none"/><circle cx="15.5" cy="8.5" r="1.2" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.2" fill="currentColor" stroke="none"/><circle cx="8.5" cy="15.5" r="1.2" fill="currentColor" stroke="none"/><circle cx="15.5" cy="15.5" r="1.2" fill="currentColor" stroke="none"/></svg>

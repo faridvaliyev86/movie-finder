@@ -15,6 +15,15 @@ body.is-tv {
   -webkit-font-smoothing: antialiased;
 }
 
+body.is-tv:not(.mf-ready) .nf-shell {
+  opacity: 0;
+}
+
+body.is-tv.mf-ready .nf-shell {
+  opacity: 1;
+  transition: opacity 0.16s ease;
+}
+
 body.is-tv *:focus,
 body.is-tv *:focus-visible {
   outline: none !important;

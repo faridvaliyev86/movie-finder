@@ -225,6 +225,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
     private SeekBar seekBar;
     private TextView elapsedText;
     private TextView durationText;
+    private TextView liveBadgeText;
     private TextView subtitleView;
     private TextView prevBtn;
     private TextView nextBtn;
@@ -280,6 +281,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
     private String mediaKey = "";
     private String imdbId = "";
     private boolean isSeries = false;
+    private boolean isLiveStream = false;
     private String season = "";
     private String episode = "";
     private boolean autoNextEnabled = true;
@@ -391,18 +393,23 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         @Override
         public void run() {
             if (player != null) {
+                boolean liveNow = isLiveStream || player.isCurrentMediaItemLive();
+                if (liveNow != isLiveStream) {
+                    isLiveStream = liveNow;
+                    applyLiveStreamUi(liveNow);
+                }
                 long pos = Math.max(0L, player.getCurrentPosition());
                 long dur = Math.max(0L, player.getDuration());
-                if (dur > 0 && !isSeeking) {
+                if (!liveNow && dur > 0 && !isSeeking) {
                     seekBar.setMax((int) dur);
                     seekBar.setProgress((int) Math.min(pos, dur));
                     elapsedText.setText(formatMs((int) pos));
                     durationText.setText(formatMs((int) dur));
                 }
-                if (dur > 60_000 && pos >= (long) (dur * 0.90)) {
+                if (!liveNow && dur > 60_000 && pos >= (long) (dur * 0.90)) {
                     completedSent = true;
                 }
-                if (hasNext && !autoNextCancelled && !inPipMode && !screenLocked && !sleepEndOfVideo
+                if (!liveNow && hasNext && !autoNextCancelled && !inPipMode && !screenLocked && !sleepEndOfVideo
                     && dur > 90_000 && pos > dur - 25_000 && pos < dur - 500
                     && nextUpBanner != null && nextUpBanner.getVisibility() != View.VISIBLE
                     && autoNextCountdown == 0) {
@@ -448,6 +455,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
             previous.finishWithAction("closed");
         }
         activeInstance = this;
+        setVolumeControlStream(AudioManager.STREAM_MUSIC);
         audioManager = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
         if (audioManager != null) {
             maxVolume = Math.max(1, audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC));
@@ -659,6 +667,23 @@ public final class PhonePlayerActivity extends AppCompatActivity {
     public boolean dispatchKeyEvent(android.view.KeyEvent event) {
         int code = event.getKeyCode();
         int action = event.getAction();
+        if (isTvDevice && audioManager != null
+            && (code == android.view.KeyEvent.KEYCODE_VOLUME_UP
+                || code == android.view.KeyEvent.KEYCODE_VOLUME_DOWN
+                || code == android.view.KeyEvent.KEYCODE_VOLUME_MUTE)) {
+            if (action == android.view.KeyEvent.ACTION_DOWN) {
+                int dir = code == android.view.KeyEvent.KEYCODE_VOLUME_UP
+                    ? AudioManager.ADJUST_RAISE
+                    : (code == android.view.KeyEvent.KEYCODE_VOLUME_DOWN
+                        ? AudioManager.ADJUST_LOWER
+                        : AudioManager.ADJUST_TOGGLE_MUTE);
+                audioManager.adjustStreamVolume(AudioManager.STREAM_MUSIC, dir, AudioManager.FLAG_SHOW_UI);
+                int cur = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC);
+                int pct = Math.round((cur * 100f) / Math.max(1, maxVolume));
+                showHud(cur == 0 ? tr("Muted", "Без звука") : (tr("Volume ", "Громкость ") + pct + "%"));
+            }
+            return true;
+        }
         if (action == android.view.KeyEvent.ACTION_UP && swallowNextCenterKeyUp
             && (code == android.view.KeyEvent.KEYCODE_DPAD_CENTER || code == android.view.KeyEvent.KEYCODE_ENTER)) {
             swallowNextCenterKeyUp = false;
@@ -716,6 +741,11 @@ public final class PhonePlayerActivity extends AppCompatActivity {
                         return true;
                     }
                     if (code == android.view.KeyEvent.KEYCODE_DPAD_LEFT) {
+                        if (isLiveStream) {
+                            setControlsVisible(true);
+                            if (playPauseBtn != null) playPauseBtn.requestFocus();
+                            return true;
+                        }
                         int rep = event.getRepeatCount();
                         long stepMs = rep >= 6 ? 60_000L : (rep >= 2 ? 30_000L : 10_000L);
                         seekByMs(-stepMs);
@@ -724,6 +754,11 @@ public final class PhonePlayerActivity extends AppCompatActivity {
                         return true;
                     }
                     if (code == android.view.KeyEvent.KEYCODE_DPAD_RIGHT) {
+                        if (isLiveStream) {
+                            setControlsVisible(true);
+                            if (playPauseBtn != null) playPauseBtn.requestFocus();
+                            return true;
+                        }
                         int rep = event.getRepeatCount();
                         long stepMs = rep >= 6 ? 60_000L : (rep >= 2 ? 30_000L : 10_000L);
                         seekByMs(stepMs);
@@ -735,8 +770,10 @@ public final class PhonePlayerActivity extends AppCompatActivity {
                         || code == android.view.KeyEvent.KEYCODE_DPAD_DOWN
                         || code == android.view.KeyEvent.KEYCODE_MENU) {
                         setControlsVisible(true);
-                        if (code == android.view.KeyEvent.KEYCODE_DPAD_DOWN && subBtn != null) {
+                        if (code == android.view.KeyEvent.KEYCODE_DPAD_DOWN && subBtn != null && subBtn.getVisibility() == View.VISIBLE) {
                             subBtn.requestFocus();
+                        } else if (code == android.view.KeyEvent.KEYCODE_DPAD_DOWN && sleepBtn != null && sleepBtn.getVisibility() == View.VISIBLE) {
+                            sleepBtn.requestFocus();
                         } else if (playPauseBtn != null) {
                             playPauseBtn.requestFocus();
                         }
@@ -769,6 +806,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         mediaKey = safeStr(in.getStringExtra(EXTRA_MEDIA_KEY));
         imdbId = safeStr(in.getStringExtra(EXTRA_IMDB_ID));
         isSeries = in.getBooleanExtra(EXTRA_IS_SERIES, false);
+        isLiveStream = mediaKey.isEmpty() && imdbId.isEmpty() && !isSeries;
         season = safeStr(in.getStringExtra(EXTRA_SEASON));
         episode = safeStr(in.getStringExtra(EXTRA_EPISODE));
         autoNextEnabled = in.getBooleanExtra(EXTRA_AUTO_NEXT, true);
@@ -1109,6 +1147,19 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         durationText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         scrubRow.addView(durationText);
 
+        liveBadgeText = new TextView(this);
+        liveBadgeText.setText("● LIVE");
+        liveBadgeText.setTextColor(Color.WHITE);
+        liveBadgeText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        liveBadgeText.setTypeface(Typeface.DEFAULT_BOLD);
+        liveBadgeText.setPadding(dp(10), dp(4), dp(10), dp(4));
+        GradientDrawable liveBg = new GradientDrawable();
+        liveBg.setColor(Color.parseColor("#E50914"));
+        liveBg.setCornerRadius(dp(6));
+        liveBadgeText.setBackground(liveBg);
+        liveBadgeText.setVisibility(View.GONE);
+        scrubRow.addView(liveBadgeText);
+
         rotateBtn = makeIconPillButton(R.drawable.ic_player_rotate, v -> toggleOrientationManual());
         LinearLayout.LayoutParams rotLp = new LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
@@ -1189,6 +1240,20 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         root.addView(overlay, new FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT
         ));
+        applyLiveStreamUi(isLiveStream);
+    }
+
+    private void applyLiveStreamUi(boolean live) {
+        int vodVis = live ? View.GONE : View.VISIBLE;
+        if (elapsedText != null) elapsedText.setVisibility(vodVis);
+        if (seekBar != null) {
+            seekBar.setVisibility(vodVis);
+            seekBar.setFocusable(!live);
+        }
+        if (durationText != null) durationText.setVisibility(vodVis);
+        if (liveBadgeText != null) liveBadgeText.setVisibility(live ? View.VISIBLE : View.GONE);
+        if (speedBtn != null) speedBtn.setVisibility(live ? View.GONE : View.VISIBLE);
+        if (subBtn != null) subBtn.setVisibility((live && subtitles.isEmpty()) ? View.GONE : View.VISIBLE);
     }
 
     /**
