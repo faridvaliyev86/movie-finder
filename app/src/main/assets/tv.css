@@ -92,13 +92,13 @@ body.is-tv .tv-sidebar {
   flex-direction: column;
   align-items: center;
   justify-content: space-between;
-  gap: 4px;
+  gap: 2px;
   position: fixed;
   top: 0;
   left: 0;
   bottom: 0;
   width: var(--tv-sidebar-w);
-  padding: 12px 6px 14px;
+  padding: 10px 6px 10px;
   overflow-y: auto;
   scrollbar-width: none;
   background: linear-gradient(90deg, rgba(6, 6, 8, 0.98) 0%, rgba(10, 10, 14, 0.92) 100%);
@@ -124,10 +124,10 @@ body.is-tv .tv-brand img {
 
 body.is-tv .tv-nav-btn {
   width: 70px;
-  min-height: 46px;
-  padding: 6px 3px;
+  min-height: 41px;
+  padding: 4px 3px;
   border: 0;
-  border-radius: 14px;
+  border-radius: 12px;
   background: transparent;
   color: rgba(255, 255, 255, 0.60);
   display: flex;
@@ -201,7 +201,8 @@ body.is-tv .nf-poster,
 body.is-tv .cw-card,
 body.is-tv .radar-card,
 body.is-tv .hist-card,
-body.is-tv .ep-card {
+body.is-tv .ep-card,
+body.is-tv .live-card {
   border-radius: 10px !important;
   transition: transform 0.22s var(--tv-ease), box-shadow 0.22s var(--tv-ease);
   will-change: transform;
@@ -218,12 +219,19 @@ body.is-tv .radar-card.tv-focus {
 }
 
 body.is-tv .hist-card.tv-focus,
-body.is-tv .ep-card.tv-focus {
+body.is-tv .ep-card.tv-focus,
+body.is-tv .live-card.tv-focus {
   outline: none !important;
-  transform: scale(1.02);
+  transform: scale(1.03);
   box-shadow: 0 0 0 2.5px rgba(255, 255, 255, 0.96), 0 12px 28px rgba(0, 0, 0, 0.85) !important;
   z-index: 16;
   position: relative;
+}
+
+body.is-tv .live-search-input.tv-focus {
+  outline: none !important;
+  border-color: rgba(255, 255, 255, 0.95) !important;
+  box-shadow: 0 0 0 2.5px rgba(255, 255, 255, 0.92), 0 8px 20px rgba(0, 0, 0, 0.72) !important;
 }
 
 body.is-tv .nf-btn,

@@ -8471,6 +8471,7 @@
       card.appendChild(favBtn);
 
       card.addEventListener('click', () => launchLiveChannel(ch));
+      card.__tvLongPressFn = () => toggleLiveFavorite(ch);
       card.addEventListener('keydown', (ev) => {
         if (ev.key === 'Enter' || ev.key === ' ') {
           ev.preventDefault();
@@ -8505,7 +8506,10 @@
         return;
       }
     }
-    if (liveState.sourceId === mySource) renderLiveChannels();
+    if (liveState.sourceId === mySource) {
+      renderLiveChannels();
+      if (isTvMode && activeTab === 'live' && window.TvNav) window.TvNav.refresh();
+    }
   }
 
   async function checkVisibleLiveChannels() {

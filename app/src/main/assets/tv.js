@@ -52,7 +52,7 @@
       const hiddenParent = el.closest('[hidden], .view[hidden]');
       if (hiddenParent && container.contains(hiddenParent)) return false;
       // Avoid focusing nested buttons inside a card if the card itself is the focus target
-      if (el.classList.contains('cw-more-btn') || el.classList.contains('cw-play-badge') || el.classList.contains('hist-play-badge')) return false;
+      if (el.classList.contains('cw-more-btn') || el.classList.contains('cw-play-badge') || el.classList.contains('hist-play-badge') || el.classList.contains('live-fav-btn')) return false;
       return true;
     });
   }
@@ -111,7 +111,7 @@
     const list = Array.from(root.querySelectorAll(FOCUS_SELECTOR)).filter(el => {
       if (!isVisible(el)) return false;
       if (root === document.body && el.closest('.tv-sidebar')) return false;
-      if (el.classList.contains('cw-more-btn') || el.classList.contains('cw-play-badge') || el.classList.contains('hist-play-badge')) return false;
+      if (el.classList.contains('cw-more-btn') || el.classList.contains('cw-play-badge') || el.classList.contains('hist-play-badge') || el.classList.contains('live-fav-btn')) return false;
       const hiddenParent = el.closest('[hidden]');
       return !(hiddenParent && root.contains(hiddenParent));
     });
