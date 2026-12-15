@@ -1699,7 +1699,7 @@
   right: 0;
   z-index: var(--z-nav);
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(5, 1fr);
   height: 62px;
   background: var(--nf-nav-bg);
   border-top: 1px solid var(--nf-divider);
@@ -1872,13 +1872,13 @@ body.is-ios .nf-topbar {
 }
 
 body.is-ios .nf-bottom-nav {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   height: calc(var(--nav-h) + env(safe-area-inset-bottom));
   padding-bottom: env(safe-area-inset-bottom);
 }
 
 body.is-web .nf-bottom-nav {
-  grid-template-columns: repeat(2, minmax(0, 180px));
+  grid-template-columns: repeat(3, minmax(0, 140px));
   justify-content: center;
 }
 
@@ -1918,4 +1918,152 @@ body.is-web .web-hide {
     grid-template-columns: repeat(5, minmax(0, 1fr));
     gap: 14px;
   }
+}
+
+/* ---- LIVE TV / CHANNELS ---- */
+.live-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.live-search-wrap {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.live-search-input {
+  width: 100%;
+  height: 36px;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--nf-border);
+  background: var(--nf-surface-2);
+  color: var(--nf-text);
+  padding: 0 14px;
+  font-size: 13px;
+}
+
+.live-cats-row {
+  margin-bottom: 10px;
+}
+
+.live-status-line {
+  margin: 0 0 10px;
+}
+
+.live-channel-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+@media (min-width: 640px) {
+  .live-channel-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 12px;
+  }
+}
+
+@media (min-width: 960px) {
+  .live-channel-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+.live-card {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: var(--r-card);
+  border: 1px solid var(--nf-border);
+  background: var(--nf-surface);
+  color: var(--nf-text);
+  cursor: pointer;
+  text-align: left;
+  min-height: 68px;
+}
+
+.live-card.is-dead {
+  opacity: 0.45;
+}
+
+.live-card-logo {
+  width: 44px;
+  height: 44px;
+  border-radius: 10px;
+  background: var(--nf-surface-2);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  flex-shrink: 0;
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--nf-text-2);
+}
+
+.live-card-logo img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background: #111111;
+}
+
+.live-card-body {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.live-card-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--nf-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.live-card-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 3px;
+  font-size: 11px;
+  color: var(--nf-text-3);
+}
+
+.live-badge {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--nf-red);
+  color: #ffffff;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  flex-shrink: 0;
+}
+
+.live-card-group {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.live-fav-btn {
+  border: 0;
+  background: transparent;
+  color: var(--nf-text-3);
+  font-size: 17px;
+  line-height: 1;
+  padding: 6px;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.live-fav-btn.is-fav {
+  color: #f5c518;
 }

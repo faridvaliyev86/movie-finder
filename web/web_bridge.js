@@ -10,7 +10,9 @@
     'live.metahub.space',
     'images.metahub.space',
     'movies-api.accel.li',
-    'api.datavex.ws'
+    'api.datavex.ws',
+    'iptv-org.github.io',
+    'raw.githubusercontent.com'
   ]);
 
   function getRelayBase() {
@@ -498,7 +500,7 @@
     isWebApp: function () { return true; },
     isIosApp: function () { return true; },
     isTvMode: function () { return false; },
-    getAppVersion: function () { return '7.22.1'; },
+    getAppVersion: function () { return '7.23.0'; },
     isSystemDarkTheme: function () {
       return Boolean(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
     },

@@ -12,6 +12,7 @@
   <script defer src="rezka.js"></script>
   <script defer src="storage.js"></script>
   <script defer src="mdsync.js"></script>
+  <script defer src="iptv.js"></script>
   <script defer src="tv.js"></script>
   <script defer src="app.js"></script>
 </head>
@@ -36,6 +37,10 @@
     <button id="tvNavMyList" class="tv-nav-btn" type="button" aria-selected="false">
       <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
       <span data-i18n="scopeMyList">My List</span>
+    </button>
+    <button id="tvNavLive" class="tv-nav-btn" type="button" aria-selected="false">
+      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="20" height="14" rx="2"/><polyline points="8 2 12 6 16 2"/></svg>
+      <span data-i18n="navLive">Live TV</span>
     </button>
     <button id="tvNavTonight" class="tv-nav-btn" type="button" aria-selected="false">
       <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3.5"/><circle cx="8.5" cy="8.5" r="1.2" fill="currentColor" stroke="none"/><circle cx="15.5" cy="8.5" r="1.2" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.2" fill="currentColor" stroke="none"/><circle cx="8.5" cy="15.5" r="1.2" fill="currentColor" stroke="none"/><circle cx="15.5" cy="15.5" r="1.2" fill="currentColor" stroke="none"/></svg>
@@ -477,6 +482,20 @@
         </div>
       </div>
     </section>
+
+    <!-- LIVE TV SCREEN -->
+    <section id="viewLive" class="view" hidden>
+      <div class="live-toolbar">
+        <div class="live-search-wrap">
+          <input id="liveSearchInput" class="live-search-input" type="search" data-i18n-placeholder="liveSearchPlaceholder" placeholder="Search channels..." autocomplete="off">
+        </div>
+        <button id="liveCheckBtn" class="refine-chip" type="button" data-i18n="liveCheckStreamsBtn">Check live</button>
+        <button id="liveCustomUrlBtn" class="refine-chip" type="button" data-i18n="liveCustomUrlBtn">My M3U</button>
+      </div>
+      <div id="liveCategoriesRow" class="nf-pill-row live-cats-row"></div>
+      <p id="liveStatusMsg" class="results-count live-status-line" hidden></p>
+      <div id="liveChannelGrid" class="live-channel-grid"></div>
+    </section>
   </main>
 
   <!-- PERSISTENT MINI PLAYER BAR -->
@@ -501,6 +520,12 @@
         <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5.5v-6.5h-5V21H4a1 1 0 0 1-1-1z"/></svg>
       </span>
       <span data-i18n="navHome">Home</span>
+    </button>
+    <button id="tabLive" class="nf-nav-item" type="button" aria-selected="false">
+      <span class="nav-icon-wrap">
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="20" height="14" rx="2"/><polyline points="8 2 12 6 16 2"/></svg>
+      </span>
+      <span data-i18n="navLive">Live TV</span>
     </button>
     <button id="tabHistory" class="nf-nav-item" type="button" aria-selected="false">
       <span class="nav-icon-wrap">

@@ -5,6 +5,7 @@
   const i18n = window.AppI18n;
   const store = window.LibraryStore;
   const mdSync = window.MarkdownSync;
+  const iptv = window.IptvEngine || null;
   const t = (key, vars) => (i18n ? i18n.t(key, vars) : key);
 
   const SETTINGS_KEY = store ? store.KEYS.SETTINGS : 'mf_settings_v1';
@@ -115,6 +116,7 @@
     bannerDisconnectBtn: document.getElementById('bannerDisconnectBtn'),
     settingsButton: document.getElementById('settingsButton'),
     tabFind: document.getElementById('tabFind'),
+    tabLive: document.getElementById('tabLive'),
     tabHistory: document.getElementById('tabHistory'),
     tabDownloads: document.getElementById('tabDownloads'),
     downloadsActiveDot: document.getElementById('downloadsActiveDot'),
@@ -136,6 +138,13 @@
     downloadsList: document.getElementById('downloadsList'),
     viewMovie: document.getElementById('viewMovie'),
     viewRemote: document.getElementById('viewRemote'),
+    viewLive: document.getElementById('viewLive'),
+    liveSearchInput: document.getElementById('liveSearchInput'),
+    liveCheckBtn: document.getElementById('liveCheckBtn'),
+    liveCustomUrlBtn: document.getElementById('liveCustomUrlBtn'),
+    liveCategoriesRow: document.getElementById('liveCategoriesRow'),
+    liveStatusMsg: document.getElementById('liveStatusMsg'),
+    liveChannelGrid: document.getElementById('liveChannelGrid'),
 
     // Home nav pills, filters & hero
     homeNavPills: document.getElementById('homeNavPills'),
@@ -3820,17 +3829,21 @@
     if (els.topbarTitle) {
       els.topbarTitle.textContent = tab === 'downloads'
         ? t('downloadsTitle')
-        : tab === 'history'
-          ? t('historyTitle')
-          : tab === 'remote'
-            ? t('remoteTitle')
-            : t('appTitle');
+        : tab === 'live'
+          ? t('liveTitle')
+          : tab === 'history'
+            ? t('historyTitle')
+            : tab === 'remote'
+              ? t('remoteTitle')
+              : t('appTitle');
     }
     els.tabFind.setAttribute('aria-selected', String(tab === 'find' || tab === 'movie' || tab === 'search'));
+    if (els.tabLive) els.tabLive.setAttribute('aria-selected', String(tab === 'live'));
     els.tabHistory.setAttribute('aria-selected', String(tab === 'history'));
     els.tabDownloads.setAttribute('aria-selected', String(tab === 'downloads'));
     els.tabRemote.setAttribute('aria-selected', String(tab === 'remote'));
     els.viewFind.hidden = tab !== 'find';
+    if (els.viewLive) els.viewLive.hidden = tab !== 'live';
     els.viewSearch.hidden = tab !== 'search';
     els.viewHistory.hidden = tab !== 'history';
     els.viewDownloads.hidden = tab !== 'downloads';
@@ -3845,11 +3858,13 @@
         if (!tvNow) setTimeout(() => { try { els.searchInput.focus(); } catch (_) {} }, 40);
       }
     }
+    if (tab === 'live') openLiveTvTab();
     if (tab === 'history') renderWatchHistory();
     if (tab === 'remote') syncRemoteMovieControls();
     if (tab === 'downloads') refreshDownloadsFromNative();
     if (!skipTvFocus && window.TvNav) {
       if (tab === 'movie') window.TvNav.focusFirst(els.viewMovie);
+      else if (tab === 'live') window.TvNav.focusFirst(els.viewLive);
       else if (tab === 'find' && !window.TvNav.isInSidebar()) window.TvNav.focusFirst(els.viewFind);
     }
     updateMiniPlayerVisibility();
@@ -8167,9 +8182,396 @@
     if (native) native.disconnectCast();
   });
   els.tabFind.addEventListener('click', () => switchTab('find'));
+  if (els.tabLive) els.tabLive.addEventListener('click', () => switchTab('live'));
   els.tabHistory.addEventListener('click', () => switchTab('history'));
   els.tabDownloads.addEventListener('click', () => switchTab('downloads'));
   els.tabRemote.addEventListener('click', () => switchTab('remote'));
+
+  // ---- LIVE TV (IPTV) ----
+  const LIVE_FAVS_KEY = 'mf_iptv_favs_v1';
+  const LIVE_CUSTOM_URL_KEY = 'mf_iptv_custom_url_v1';
+  const liveState = {
+    sourceId: 'featured',
+    query: '',
+    hideDead: false,
+    cacheBySource: new Map(),
+    favMap: null,
+    healthMap: Object.create(null),
+    isChecking: false,
+    searchTimer: null
+  };
+
+  function loadLiveFavs() {
+    if (liveState.favMap) return liveState.favMap;
+    try {
+      const parsed = JSON.parse(localStorage.getItem(LIVE_FAVS_KEY) || '{}');
+      liveState.favMap = (parsed && typeof parsed === 'object') ? parsed : {};
+    } catch (_) {
+      liveState.favMap = {};
+    }
+    return liveState.favMap;
+  }
+
+  function saveLiveFavs() {
+    try {
+      localStorage.setItem(LIVE_FAVS_KEY, JSON.stringify(loadLiveFavs()));
+    } catch (_) {}
+  }
+
+  function getCustomIptvUrl() {
+    try { return (localStorage.getItem(LIVE_CUSTOM_URL_KEY) || '').trim(); } catch (_) { return ''; }
+  }
+
+  function setCustomIptvUrl(url) {
+    try {
+      if (url) localStorage.setItem(LIVE_CUSTOM_URL_KEY, url);
+      else localStorage.removeItem(LIVE_CUSTOM_URL_KEY);
+    } catch (_) {}
+    liveState.cacheBySource.delete('custom');
+    liveState.cacheBySource.delete('favorites');
+  }
+
+  function toggleLiveFavorite(ch) {
+    if (!ch || !ch.id) return;
+    const favs = loadLiveFavs();
+    if (favs[ch.id]) {
+      delete favs[ch.id];
+      showToast(t('liveRemovedFav'));
+    } else {
+      favs[ch.id] = {
+        id: ch.id,
+        name: ch.name,
+        logo: ch.logo || '',
+        group: ch.group || '',
+        streams: ch.streams || []
+      };
+      showToast(t('liveAddedFav'));
+    }
+    saveLiveFavs();
+    liveState.cacheBySource.delete('favorites');
+    renderLiveChannels();
+  }
+
+  function renderLiveCategoryChips() {
+    if (!els.liveCategoriesRow || !iptv) return;
+    els.liveCategoriesRow.textContent = '';
+    for (const src of iptv.PLAYLIST_SOURCES) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'nf-pill' + (liveState.sourceId === src.id ? ' is-active' : '');
+      btn.textContent = t(src.labelKey);
+      btn.addEventListener('click', () => {
+        if (liveState.sourceId === src.id) return;
+        liveState.sourceId = src.id;
+        liveState.hideDead = false;
+        renderLiveCategoryChips();
+        openLiveTvTab();
+      });
+      els.liveCategoriesRow.appendChild(btn);
+    }
+  }
+
+  async function loadLiveSource(sourceId) {
+    if (!iptv) return [];
+    if (sourceId === 'favorites') {
+      return Object.values(loadLiveFavs());
+    }
+    if (liveState.cacheBySource.has(sourceId)) {
+      return liveState.cacheBySource.get(sourceId);
+    }
+    let url = '';
+    if (sourceId === 'custom') {
+      url = getCustomIptvUrl();
+      if (!url) return [];
+    } else {
+      const meta = iptv.PLAYLIST_SOURCES.find(s => s.id === sourceId);
+      url = meta ? meta.url : '';
+    }
+    if (!url) return [];
+    const text = await nativeFetchText(url);
+    const parsed = iptv.parseM3u(text, sourceId);
+    liveState.cacheBySource.set(sourceId, parsed);
+    return parsed;
+  }
+
+  async function probeLiveUrl(streamUrl) {
+    if (!streamUrl) return false;
+    try {
+      const txt = await Promise.race([
+        nativeFetchText(streamUrl),
+        new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 3500))
+      ]);
+      const ok = Boolean(txt && String(txt).length > 0);
+      liveState.healthMap[streamUrl] = ok ? 'ok' : 'dead';
+      return ok;
+    } catch (_) {
+      liveState.healthMap[streamUrl] = 'dead';
+      return false;
+    }
+  }
+
+  async function launchLiveChannel(ch) {
+    if (!ch || !Array.isArray(ch.streams) || !ch.streams.length) return;
+    let chosen = ch.streams.find(s => liveState.healthMap[s.url] !== 'dead') || ch.streams[0];
+    if (ch.streams.length > 1) {
+      let pickedLive = null;
+      for (let i = 0; i < Math.min(ch.streams.length, 4); i++) {
+        const cand = ch.streams[i];
+        if (liveState.healthMap[cand.url] === 'dead') continue;
+        if (liveState.healthMap[cand.url] === 'ok' || await probeLiveUrl(cand.url)) {
+          pickedLive = cand;
+          break;
+        }
+        if (i === 0 && ch.streams.length > 1) showToast(t('liveTryingBackup'));
+      }
+      if (!pickedLive) {
+        showToast(t('liveStreamFailed'));
+        renderLiveChannels();
+        return;
+      }
+      chosen = pickedLive;
+    }
+
+    const tvConnected = Boolean(lastCastState && lastCastState.connected);
+    if (tvConnected && native && native.castDirect) {
+      native.castDirect(
+        chosen.url,
+        ch.name,
+        ch.group || t('liveTitle'),
+        ch.logo || '',
+        'application/x-mpegURL',
+        chosen.referer || '',
+        0
+      );
+      showToast(t('liveCastHint', { tv: lastCastState.deviceName || 'TV' }));
+      return;
+    }
+
+    if (native && native.playOnPhoneV5) {
+      const streamList = ch.streams.map((s, idx) => ({
+        quality: ch.streams.length > 1 ? ('Stream ' + (idx + 1)) : 'Live',
+        url: s.url,
+        mp4Url: ''
+      }));
+      native.playOnPhoneV5(
+        chosen.url,
+        '',
+        ch.name,
+        chosen.referer || '',
+        0,
+        JSON.stringify(streamList.map(s => s.quality)),
+        JSON.stringify(streamList),
+        Math.max(0, ch.streams.indexOf(chosen)),
+        '[]',
+        '',
+        '[]',
+        -1,
+        0,
+        false,
+        false,
+        '',
+        '',
+        false,
+        '',
+        '',
+        false,
+        String(settings.lang || 'en'),
+        String(ch.logo || '')
+      );
+      return;
+    }
+    window.open(chosen.url, '_blank', 'noopener');
+  }
+
+  function renderLiveChannels() {
+    if (!els.liveChannelGrid || !iptv) return;
+    const all = liveState.cacheBySource.get(liveState.sourceId)
+      || (liveState.sourceId === 'favorites' ? Object.values(loadLiveFavs()) : []);
+    const favMap = loadLiveFavs();
+    const filtered = iptv.filterChannels(all, {
+      query: liveState.query,
+      onlyFavorites: liveState.sourceId === 'favorites',
+      favIds: Object.keys(favMap),
+      hideDead: liveState.hideDead,
+      healthMap: liveState.healthMap
+    });
+
+    const visible = filtered.slice(0, 120);
+    els.liveChannelGrid.textContent = '';
+
+    if (els.liveStatusMsg) {
+      els.liveStatusMsg.hidden = false;
+      els.liveStatusMsg.textContent = filtered.length > 0
+        ? t('liveChannelCount', { n: filtered.length })
+        : (liveState.sourceId === 'custom' && !getCustomIptvUrl()
+            ? t('liveCustomEmpty')
+            : (liveState.sourceId === 'favorites' ? t('liveFavEmpty') : t('liveEmpty')));
+    }
+
+    for (const ch of visible) {
+      const card = document.createElement('div');
+      card.className = 'live-card';
+      card.setAttribute('role', 'button');
+      card.tabIndex = 0;
+      const allDead = ch.streams.length > 0 && ch.streams.every(s => liveState.healthMap[s.url] === 'dead');
+      if (allDead) card.classList.add('is-dead');
+
+      const logoWrap = document.createElement('div');
+      logoWrap.className = 'live-card-logo';
+      if (ch.logo) {
+        const img = document.createElement('img');
+        img.src = ch.logo;
+        img.alt = '';
+        img.loading = 'lazy';
+        img.addEventListener('error', () => {
+          img.remove();
+          logoWrap.textContent = iptv.getChannelInitials(ch.name);
+        });
+        logoWrap.appendChild(img);
+      } else {
+        logoWrap.textContent = iptv.getChannelInitials(ch.name);
+      }
+
+      const body = document.createElement('div');
+      body.className = 'live-card-body';
+
+      const title = document.createElement('div');
+      title.className = 'live-card-title';
+      title.textContent = ch.name;
+
+      const meta = document.createElement('div');
+      meta.className = 'live-card-meta';
+      const badge = document.createElement('span');
+      badge.className = 'live-badge';
+      badge.textContent = 'LIVE';
+      meta.appendChild(badge);
+      if (ch.group) {
+        const grp = document.createElement('span');
+        grp.className = 'live-card-group';
+        grp.textContent = ch.group;
+        meta.appendChild(grp);
+      }
+
+      body.appendChild(title);
+      body.appendChild(meta);
+
+      const favBtn = document.createElement('button');
+      favBtn.type = 'button';
+      const isFav = Boolean(favMap[ch.id]);
+      favBtn.className = 'live-fav-btn' + (isFav ? ' is-fav' : '');
+      favBtn.textContent = isFav ? '★' : '☆';
+      favBtn.setAttribute('aria-label', ch.name);
+      favBtn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        toggleLiveFavorite(ch);
+      });
+
+      card.appendChild(logoWrap);
+      card.appendChild(body);
+      card.appendChild(favBtn);
+
+      card.addEventListener('click', () => launchLiveChannel(ch));
+      card.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter' || ev.key === ' ') {
+          ev.preventDefault();
+          launchLiveChannel(ch);
+        }
+      });
+
+      els.liveChannelGrid.appendChild(card);
+    }
+  }
+
+  async function openLiveTvTab() {
+    if (!iptv || !els.viewLive) return;
+    renderLiveCategoryChips();
+    const mySource = liveState.sourceId;
+    if (mySource === 'custom' && !getCustomIptvUrl()) {
+      renderLiveChannels();
+      return;
+    }
+    if (!liveState.cacheBySource.has(mySource) && mySource !== 'favorites') {
+      if (els.liveStatusMsg) {
+        els.liveStatusMsg.hidden = false;
+        els.liveStatusMsg.textContent = t('liveLoading');
+      }
+      if (els.liveChannelGrid) els.liveChannelGrid.textContent = '';
+      try {
+        await loadLiveSource(mySource);
+      } catch (err) {
+        if (liveState.sourceId === mySource && els.liveStatusMsg) {
+          els.liveStatusMsg.textContent = t('toastConnectionError');
+        }
+        return;
+      }
+    }
+    if (liveState.sourceId === mySource) renderLiveChannels();
+  }
+
+  async function checkVisibleLiveChannels() {
+    if (!iptv || liveState.isChecking) return;
+    const all = liveState.cacheBySource.get(liveState.sourceId)
+      || (liveState.sourceId === 'favorites' ? Object.values(loadLiveFavs()) : []);
+    const candidates = iptv.filterChannels(all, {
+      query: liveState.query,
+      onlyFavorites: liveState.sourceId === 'favorites',
+      favIds: Object.keys(loadLiveFavs())
+    }).slice(0, 36);
+    if (!candidates.length) return;
+    liveState.isChecking = true;
+    if (els.liveCheckBtn) els.liveCheckBtn.disabled = true;
+    if (els.liveStatusMsg) {
+      els.liveStatusMsg.hidden = false;
+      els.liveStatusMsg.textContent = t('liveCheckingStreams', { n: candidates.length });
+    }
+    let liveCount = 0;
+    let deadCount = 0;
+    for (let i = 0; i < candidates.length; i += 6) {
+      const batch = candidates.slice(i, i + 6);
+      await Promise.all(batch.map(async (ch) => {
+        const first = ch.streams[0];
+        if (!first) return;
+        const ok = await probeLiveUrl(first.url);
+        if (ok) liveCount++;
+        else deadCount++;
+      }));
+    }
+    liveState.hideDead = true;
+    liveState.isChecking = false;
+    if (els.liveCheckBtn) els.liveCheckBtn.disabled = false;
+    renderLiveChannels();
+    if (els.liveStatusMsg) {
+      els.liveStatusMsg.textContent = t('liveCheckedStats', { live: liveCount, dead: deadCount });
+    }
+  }
+
+  if (els.liveSearchInput) {
+    els.liveSearchInput.addEventListener('input', () => {
+      liveState.query = els.liveSearchInput.value;
+      clearTimeout(liveState.searchTimer);
+      liveState.searchTimer = setTimeout(() => renderLiveChannels(), 150);
+    });
+  }
+  if (els.liveCheckBtn) {
+    els.liveCheckBtn.addEventListener('click', () => checkVisibleLiveChannels());
+  }
+  if (els.liveCustomUrlBtn) {
+    els.liveCustomUrlBtn.addEventListener('click', () => {
+      openInputModal(t('livePromptTitle'), t('livePromptPlaceholder'), getCustomIptvUrl(), async (val) => {
+        const clean = String(val || '').trim();
+        setCustomIptvUrl(clean);
+        if (clean) {
+          liveState.sourceId = 'custom';
+          liveState.hideDead = false;
+          await openLiveTvTab();
+          const count = (liveState.cacheBySource.get('custom') || []).length;
+          showToast(t('livePlaylistSaved', { n: count }));
+        } else {
+          renderLiveChannels();
+        }
+      });
+    });
+  }
 
   // Watch History controls
   els.historyFilterInput.addEventListener('input', () => {
@@ -9362,6 +9764,7 @@
       series: document.getElementById('tvNavSeries'),
       search: document.getElementById('tvNavSearch'),
       mylist: document.getElementById('tvNavMyList'),
+      live: document.getElementById('tvNavLive'),
       tonight: document.getElementById('tvNavTonight'),
       history: document.getElementById('tvNavHistory'),
       ratings: document.getElementById('tvNavRatings'),
@@ -9378,6 +9781,7 @@
       tvNavHome: 'home',
       tvNavSeries: 'series',
       tvNavMyList: 'mylist',
+      tvNavLive: 'live',
       tvNavSearch: 'search',
       tvNavHistory: 'history'
     };
@@ -9410,6 +9814,11 @@
           selectScope('watchlist');
         }
         if (focusContent && window.TvNav) window.TvNav.focusFirst(els.viewFind);
+      } else if (key === 'live') {
+        if (changed || activeTab !== 'live') {
+          switchTab('live', { skipTvFocus: !focusContent });
+        }
+        if (focusContent && window.TvNav) window.TvNav.focusFirst(els.viewLive);
       } else if (key === 'search') {
         if (changed || activeTab !== 'search') {
           switchTab('search', { skipTvFocus: !focusContent });
@@ -9454,6 +9863,7 @@
     });
     if (tvBtns.search) tvBtns.search.addEventListener('click', () => activateTvSection('search', true));
     if (tvBtns.mylist) tvBtns.mylist.addEventListener('click', () => activateTvSection('mylist', true));
+    if (tvBtns.live) tvBtns.live.addEventListener('click', () => activateTvSection('live', true));
     if (tvBtns.history) tvBtns.history.addEventListener('click', () => activateTvSection('history', true));
     if (tvBtns.ratings) tvBtns.ratings.addEventListener('click', () => {
       const prevSection = currentTvSection;

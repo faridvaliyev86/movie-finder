@@ -15,7 +15,8 @@
     '.ep-card:not([hidden])',
     '.person-chip:not([hidden])',
     '.nf-rate-cell:not([hidden])',
-    '.nf-sheet-option:not([hidden])'
+    '.nf-sheet-option:not([hidden])',
+    '.live-card:not([hidden])'
   ].join(',');
 
   let currentEl = null;
