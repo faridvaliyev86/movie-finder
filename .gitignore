@@ -19,3 +19,9 @@ ml/__pycache__/
 ios/build/
 ios/MovieFinder.xcodeproj/
 *.ipa
+.env
+.env.*
+*.jks
+*.keystore
+*.p12
+*.mobileprovision
