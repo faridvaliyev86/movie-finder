@@ -29,9 +29,11 @@ if (fs.existsSync(appIconSrc)) {
 }
 
 const pwaHead = [
+  '  <meta name="mobile-web-app-capable" content="yes">',
   '  <meta name="apple-mobile-web-app-capable" content="yes">',
   '  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">',
   '  <meta name="apple-mobile-web-app-title" content="Movie Finder">',
+  '  <link rel="icon" type="image/png" href="logo-m.png">',
   '  <link rel="manifest" href="manifest.webmanifest">',
   '  <link rel="apple-touch-icon" href="apple-touch-icon.png">',
   '  <link rel="stylesheet" href="web_player.css">',

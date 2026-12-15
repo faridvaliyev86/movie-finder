@@ -627,12 +627,14 @@
         <span class="settings-advanced-chevron" aria-hidden="true">▾</span>
       </button>
       <div id="settingsAdvancedBody" class="settings-advanced-body" hidden>
-        <h3 data-i18n="settingsMirrorSection">Rezka mirror & failover</h3>
-        <label for="mirrorInput" data-i18n="settingsPrimaryMirror">Primary rezka.ag mirror URL</label>
-        <input id="mirrorInput" type="url" placeholder="https://rezka.ag" spellcheck="false">
-        <label for="backupMirrorsInput" data-i18n="settingsBackupMirrors">Backup mirrors (comma-separated)</label>
-        <input id="backupMirrorsInput" type="text" placeholder="https://hdrezka.ag, https://hdrezka.me" spellcheck="false">
-        <p class="hint" data-i18n="settingsMirrorHint">Tried automatically if the primary mirror is unreachable.</p>
+        <div id="rezkaMirrorGroup" class="settings-group">
+          <h3 data-i18n="settingsMirrorSection">Rezka mirror & failover</h3>
+          <label for="mirrorInput" data-i18n="settingsPrimaryMirror">Primary rezka.ag mirror URL</label>
+          <input id="mirrorInput" type="url" placeholder="https://rezka.ag" spellcheck="false">
+          <label for="backupMirrorsInput" data-i18n="settingsBackupMirrors">Backup mirrors (comma-separated)</label>
+          <input id="backupMirrorsInput" type="text" placeholder="https://hdrezka.ag, https://hdrezka.me" spellcheck="false">
+          <p class="hint" data-i18n="settingsMirrorHint">Tried automatically if the primary mirror is unreachable.</p>
+        </div>
 
         <h3 data-i18n="settingsMlSyncSection">Personal ML recommendations</h3>
         <label class="nf-switch-row">

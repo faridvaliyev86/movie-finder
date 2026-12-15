@@ -9230,7 +9230,7 @@
   }
   if (isWebMode) {
     document.body.classList.add('is-web');
-    ['tabDownloads', 'detailDownloadBtn'].forEach((id) => {
+    ['tabDownloads', 'detailDownloadBtn', 'rezkaMirrorGroup'].forEach((id) => {
       const el = document.getElementById(id);
       if (el) el.classList.add('web-hide');
     });
