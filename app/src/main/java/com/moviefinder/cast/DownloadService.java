@@ -113,6 +113,10 @@ public final class DownloadService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
+        String action = (intent != null && intent.getAction() != null) ? intent.getAction() : ACTION_START;
+        if (!ACTION_STOP.equals(action)) {
+            stopping = false;
+        }
         if (!promotedForeground) {
             try {
                 String initTitle = intent != null ? intent.getStringExtra(EXTRA_TITLE) : "Movie";
@@ -126,7 +130,6 @@ public final class DownloadService extends Service {
             stopSelf();
             return START_NOT_STICKY;
         }
-        String action = intent.getAction() != null ? intent.getAction() : ACTION_START;
         if (ACTION_STOP.equals(action)) {
             stopSelf();
             return START_NOT_STICKY;

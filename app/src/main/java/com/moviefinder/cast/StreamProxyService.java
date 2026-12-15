@@ -308,9 +308,12 @@ public final class StreamProxyService extends Service {
         stopping = false;
         if (!promotedForeground) {
             try {
-                startForeground(NOTIFICATION_ID, buildNotification());
+                startForeground(NOTIFICATION_ID, buildNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
                 promotedForeground = true;
-            } catch (Exception ignored) {}
+            } catch (Exception e) {
+                stopSelf();
+                return START_NOT_STICKY;
+            }
         }
         if (intent == null) {
             stopSelf();
@@ -404,7 +407,9 @@ public final class StreamProxyService extends Service {
             }
             currentPosMs = Math.max(0L, posMs);
             currentDurMs = Math.max(0L, durMs);
-            currentVolume = Math.max(0.0, Math.min(1.0, volume));
+            if (volume >= 0.0) {
+                currentVolume = Math.max(0.0, Math.min(1.0, volume));
+            }
             currentMuted = muted;
             currentHasNext = hasNext;
             maybeFetchPoster(posterUrl);
@@ -704,14 +709,18 @@ public final class StreamProxyService extends Service {
         return null;
     }
 
+    private long lastWakeLockRefreshMs = 0L;
+
     private void acquireWifiLock() {
-        if (wifiLock == null || !wifiLock.isHeld()) {
+        if (wifiLock == null) {
             WifiManager wm = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
             if (wm != null) {
                 wifiLock = wm.createWifiLock(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "MovieFinder:CastProxy");
                 wifiLock.setReferenceCounted(false);
-                wifiLock.acquire();
             }
+        }
+        if (wifiLock != null && !wifiLock.isHeld()) {
+            wifiLock.acquire();
         }
         if (cpuWakeLock == null) {
             PowerManager pm = (PowerManager) getApplicationContext().getSystemService(Context.POWER_SERVICE);
@@ -720,9 +729,11 @@ public final class StreamProxyService extends Service {
                 cpuWakeLock.setReferenceCounted(false);
             }
         }
-        if (cpuWakeLock != null) {
-            // Refresh 4h timeout on every start/episode switch so long binges don't hit Doze
+        long now = System.currentTimeMillis();
+        if (cpuWakeLock != null && (!cpuWakeLock.isHeld() || (now - lastWakeLockRefreshMs) > 10L * 60L * 1000L)) {
+            // Refresh 4h timeout at most once every 10 minutes instead of every 1-second state tick
             cpuWakeLock.acquire(4L * 60L * 60L * 1000L);
+            lastWakeLockRefreshMs = now;
         }
     }
 

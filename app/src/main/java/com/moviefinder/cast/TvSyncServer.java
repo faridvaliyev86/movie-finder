@@ -80,11 +80,11 @@ public final class TvSyncServer {
     private final SyncListener listener;
     private final boolean isTvServer;
     private final String serverRole;
-    private final ExecutorService executor = Executors.newCachedThreadPool();
+    private ExecutorService executor;
     private volatile boolean running = false;
     private volatile String latestLibraryJson = "{}";
-    private ServerSocket serverSocket;
-    private DatagramSocket udpSocket;
+    private volatile ServerSocket serverSocket;
+    private volatile DatagramSocket udpSocket;
     private WifiManager.MulticastLock serverMulticastLock;
 
     public TvSyncServer(Context context, SyncListener listener) {
@@ -142,49 +142,98 @@ public final class TvSyncServer {
     public synchronized void start() {
         if (running) return;
         running = true;
-        if (appContext != null) {
-            try {
-                WifiManager wm = (WifiManager) appContext.getSystemService(Context.WIFI_SERVICE);
-                if (wm != null) {
-                    serverMulticastLock = wm.createMulticastLock("MovieFinder:TvSyncServer");
-                    serverMulticastLock.setReferenceCounted(false);
-                    serverMulticastLock.acquire();
-                }
-            } catch (Exception ignored) {}
+        if (executor == null || executor.isShutdown()) {
+            executor = Executors.newCachedThreadPool();
         }
+        setDiscoveryLockHeld(true);
         executor.execute(this::runHttpLoop);
         executor.execute(this::runUdpLoop);
     }
 
+    /** Release MulticastLock when Phone is backgrounded to avoid battery drain, while keeping HTTP reachable. */
+    public synchronized void setDiscoveryLockHeld(boolean hold) {
+        if (!running || appContext == null) return;
+        try {
+            if (hold) {
+                if (serverMulticastLock == null) {
+                    WifiManager wm = (WifiManager) appContext.getSystemService(Context.WIFI_SERVICE);
+                    if (wm != null) {
+                        serverMulticastLock = wm.createMulticastLock("MovieFinder:TvSyncServer");
+                        serverMulticastLock.setReferenceCounted(false);
+                    }
+                }
+                if (serverMulticastLock != null && !serverMulticastLock.isHeld()) {
+                    serverMulticastLock.acquire();
+                }
+            } else if (serverMulticastLock != null && serverMulticastLock.isHeld()) {
+                serverMulticastLock.release();
+            }
+        } catch (Exception ignored) {}
+    }
+
     public synchronized void stop() {
         running = false;
-        try { if (serverSocket != null) serverSocket.close(); } catch (Exception ignored) {}
-        try { if (udpSocket != null) udpSocket.close(); } catch (Exception ignored) {}
+        ServerSocket ss = serverSocket;
+        DatagramSocket us = udpSocket;
         serverSocket = null;
         udpSocket = null;
+        try { if (ss != null) ss.close(); } catch (Exception ignored) {}
+        try { if (us != null) us.close(); } catch (Exception ignored) {}
         if (serverMulticastLock != null && serverMulticastLock.isHeld()) {
             try { serverMulticastLock.release(); } catch (Exception ignored) {}
         }
         serverMulticastLock = null;
-        executor.shutdownNow();
+        if (executor != null) {
+            executor.shutdownNow();
+            executor = null;
+        }
     }
 
     public static String getLanIpAddress() {
+        String fallback = "";
         try {
             Enumeration<NetworkInterface> ifaces = NetworkInterface.getNetworkInterfaces();
             while (ifaces != null && ifaces.hasMoreElements()) {
                 NetworkInterface iface = ifaces.nextElement();
                 if (!iface.isUp() || iface.isLoopback() || iface.isVirtual()) continue;
+                String name = iface.getName() != null ? iface.getName().toLowerCase(Locale.ROOT) : "";
+                boolean isVpnOrCell = name.startsWith("tun") || name.startsWith("tap")
+                    || name.startsWith("ppp") || name.startsWith("rmnet")
+                    || name.startsWith("ccmni") || name.contains("vpn");
+                boolean isPreferred = name.startsWith("wlan") || name.startsWith("eth") || name.startsWith("ap");
                 Enumeration<InetAddress> addrs = iface.getInetAddresses();
                 while (addrs.hasMoreElements()) {
                     InetAddress addr = addrs.nextElement();
                     if (addr instanceof Inet4Address && addr.isSiteLocalAddress()) {
-                        return addr.getHostAddress();
+                        String ip = addr.getHostAddress();
+                        if (isPreferred) return ip;
+                        if (!isVpnOrCell && fallback.isEmpty()) fallback = ip;
                     }
                 }
             }
         } catch (Exception ignored) {}
-        return "";
+        return fallback;
+    }
+
+    public static boolean isPrivateLanHost(String hostPort) {
+        if (hostPort == null) return false;
+        String clean = hostPort.trim().replaceFirst("^https?://", "");
+        int slash = clean.indexOf('/');
+        if (slash >= 0) clean = clean.substring(0, slash);
+        int colon = clean.indexOf(':');
+        String host = colon >= 0 ? clean.substring(0, colon) : clean;
+        if (!host.matches("^\\d{1,3}(\\.\\d{1,3}){3}$")) return false;
+        String[] parts = host.split("\\.");
+        try {
+            int a = Integer.parseInt(parts[0]);
+            int b = Integer.parseInt(parts[1]);
+            int c = Integer.parseInt(parts[2]);
+            int d = Integer.parseInt(parts[3]);
+            if (a > 255 || b > 255 || c > 255 || d > 255) return false;
+            return a == 10 || (a == 172 && b >= 16 && b <= 31) || (a == 192 && b == 168);
+        } catch (Exception ignored) {
+            return false;
+        }
     }
 
     public String getDisplayAddress() {
@@ -282,7 +331,7 @@ public final class TvSyncServer {
             }
             if ("GET".equals(method) && "/library".equals(path)) {
                 if (!remoteIp.isEmpty() && !"127.0.0.1".equals(remoteIp)) {
-                    saveLastPeer(appContext, peerRole, remoteIp, isTvServer ? "Phone" : "Google TV");
+                    saveLastPeerIfUnknownName(appContext, peerRole, remoteIp, isTvServer ? "Phone" : "Google TV");
                 }
                 writeResponse(s.getOutputStream(), 200, "application/json", enrichLibraryWithLiveProgress(latestLibraryJson));
                 return;
@@ -307,7 +356,7 @@ public final class TvSyncServer {
                 return;
             }
             if (!remoteIp.isEmpty() && !"127.0.0.1".equals(remoteIp)) {
-                saveLastPeer(appContext, peerRole, remoteIp, isTvServer ? "Phone" : "Google TV");
+                saveLastPeerIfUnknownName(appContext, peerRole, remoteIp, isTvServer ? "Phone" : "Google TV");
             }
             String json = new String(body, StandardCharsets.UTF_8);
             if (listener != null) {
@@ -354,6 +403,17 @@ public final class TvSyncServer {
 
     private static String nameKeyForRole(String role) {
         return ROLE_PHONE.equals(role) ? "last_phone_name" : KEY_LAST_NAME;
+    }
+
+    private static void saveLastPeerIfUnknownName(Context ctx, String role, String host, String fallbackName) {
+        if (ctx == null || host == null || host.isEmpty()) return;
+        try {
+            SharedPreferences sp = ctx.getApplicationContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            String prevHost = sp.getString(hostKeyForRole(role), "");
+            String prevName = sp.getString(nameKeyForRole(role), "");
+            String keepName = (host.equals(prevHost) && prevName != null && !prevName.isEmpty()) ? prevName : fallbackName;
+            saveLastPeer(ctx, role, host, keepName);
+        } catch (Exception ignored) {}
     }
 
     private static void saveLastPeer(Context ctx, String role, String host, String name) {
@@ -593,7 +653,7 @@ public final class TvSyncServer {
                     int total = 0;
                     while ((n = is.read(buf)) != -1) {
                         total += n;
-                        if (total > MAX_PAYLOAD_BYTES) break;
+                        if (total > MAX_PAYLOAD_BYTES) return null;
                         out.write(buf, 0, n);
                     }
                 }
@@ -603,7 +663,7 @@ public final class TvSyncServer {
         } finally {
             if (conn != null) conn.disconnect();
         }
-        return "";
+        return null;
     }
 
     private static int httpPostJson(String urlStr, String json) throws Exception {
@@ -649,7 +709,11 @@ public final class TvSyncServer {
         try {
             int code = httpPostJson(base + "/sync", localBackupJson);
             if (code >= 200 && code < 300) {
-                cb.onResult(true, peer.name, peerLib, "");
+                if (peerLib == null) {
+                    cb.onResult(false, peer.name, "", "Could not read peer library");
+                } else {
+                    cb.onResult(true, peer.name, peerLib, "");
+                }
             } else {
                 cb.onResult(false, peer.name, "", "Sync rejected (HTTP " + code + ")");
             }

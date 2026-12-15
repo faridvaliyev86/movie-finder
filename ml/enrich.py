@@ -10,7 +10,9 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import threading
 import time
+import unicodedata
 import urllib.parse
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
@@ -24,6 +26,17 @@ RESOLVE_CACHE_PATH = CACHE_DIR / "imdb_resolve_cache.json"
 META_CACHE_PATH = CACHE_DIR / "cinemeta_meta_cache.json"
 RATED_OUT_PATH = CACHE_DIR / "rated_enriched.json"
 CANDIDATES_OUT_PATH = CACHE_DIR / "candidates_enriched.json"
+CANDIDATES_REFRESHED_PATH = CACHE_DIR / "candidates_refreshed_at.txt"
+
+_THREAD_LOCAL = threading.local()
+
+
+def get_thread_session() -> requests.Session:
+    sess = getattr(_THREAD_LOCAL, "session", None)
+    if sess is None:
+        sess = requests.Session()
+        _THREAD_LOCAL.session = sess
+    return sess
 
 HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
@@ -43,7 +56,10 @@ CYRILLIC_RE = re.compile(r"[\u0400-\u04FF]")
 
 
 def norm_title(s: str) -> str:
-    s = (s or "").lower().strip()
+    s = unicodedata.normalize("NFD", s or "")
+    s = "".join(ch for ch in s if unicodedata.category(ch) != "Mn")
+    s = s.lower().strip()
+    s = re.sub(r"['’`]", "", s)
     s = re.sub(r"[^a-z0-9\u0400-\u04ff]+", " ", s)
     return re.sub(r"\s+", " ", s).strip()
 
@@ -105,7 +121,7 @@ def parse_movies_md(path: Path) -> list[dict[str, Any]]:
             rated_on = parts[6] if len(parts) > 6 else ""
             kp_id = parts[7] if len(parts) > 7 else ""
             rating = parse_float(rating_s)
-            if rating is None:
+            if rating is None or rating < 1.0 or rating > 10.0:
                 continue
             media_type = "series" if typ.lower() == "series" else "movie"
             rows.append({
@@ -336,23 +352,23 @@ def main() -> None:
     resolve_cache: dict[str, Any] = load_json(RESOLVE_CACHE_PATH, {})
     meta_cache: dict[str, Any] = load_json(META_CACHE_PATH, {})
 
-    session = requests.Session()
-
-    # 1. Resolve IMDb IDs for all rated rows
+    # 1. Resolve IMDb IDs for all rated rows (skip permanently caching transient None failures)
     to_resolve = []
     for r in rated_rows:
         key = f"{r['type']}|{r['title']}|{r['year']}"
-        if key not in resolve_cache:
+        if not resolve_cache.get(key):
             to_resolve.append((key, r))
 
     if to_resolve:
         print(f"Resolving IMDb IDs for {len(to_resolve)} rated titles...")
         with ThreadPoolExecutor(max_workers=12) as ex:
-            futs = {ex.submit(resolve_imdb_id, session, r): key for key, r in to_resolve}
+            futs = {ex.submit(lambda row: resolve_imdb_id(get_thread_session(), row), r): key for key, r in to_resolve}
             done = 0
             for fut in as_completed(futs):
                 key = futs[fut]
-                resolve_cache[key] = fut.result()
+                res_val = fut.result()
+                if res_val is not None:
+                    resolve_cache[key] = res_val
                 done += 1
                 if done % 100 == 0 or done == len(to_resolve):
                     print(f"  resolved {done}/{len(to_resolve)}")
@@ -367,20 +383,22 @@ def main() -> None:
         res = resolve_cache.get(key)
         if res and res.get("imdb_id"):
             mkey = f"{res['imdb_type']}:{res['imdb_id']}"
-            if mkey not in meta_cache:
+            if not meta_cache.get(mkey):
                 rated_meta_jobs.append((mkey, res["imdb_type"], res["imdb_id"]))
 
     if rated_meta_jobs:
         print(f"Fetching Cinemeta metadata for {len(rated_meta_jobs)} rated titles...")
         with ThreadPoolExecutor(max_workers=16) as ex:
             futs = {
-                ex.submit(fetch_cinemeta_meta, session, t, iid): mkey
+                ex.submit(lambda t, iid: fetch_cinemeta_meta(get_thread_session(), t, iid), t, iid): mkey
                 for mkey, t, iid in rated_meta_jobs
             }
             done = 0
             for fut in as_completed(futs):
                 mkey = futs[fut]
-                meta_cache[mkey] = fut.result()
+                meta_val = fut.result()
+                if meta_val is not None:
+                    meta_cache[mkey] = meta_val
                 done += 1
                 if done % 100 == 0 or done == len(rated_meta_jobs):
                     print(f"  fetched {done}/{len(rated_meta_jobs)}")
@@ -388,14 +406,13 @@ def main() -> None:
 
     rated_enriched: list[dict[str, Any]] = []
     watched_ids: set[str] = set()
-    watched_title_years: set[tuple[str, int | None]] = set()
-    watched_titles_only: set[str] = set()
+    watched_title_years: set[tuple[str, str, int | None]] = set()
 
     for r in rated_rows:
-        watched_title_years.add((norm_title(r["title"]), r["year"]))
-        watched_titles_only.add(norm_title(r["title"]))
+        mtype = r["type"]
+        watched_title_years.add((mtype, norm_title(r["title"]), r["year"]))
         if r.get("ru_title"):
-            watched_titles_only.add(norm_title(r["ru_title"]))
+            watched_title_years.add((mtype, norm_title(r["ru_title"]), r["year"]))
 
         key = f"{r['type']}|{r['title']}|{r['year']}"
         res = resolve_cache.get(key)
@@ -405,7 +422,7 @@ def main() -> None:
             mkey = f"{res['imdb_type']}:{res['imdb_id']}"
             meta = meta_cache.get(mkey)
             if meta and meta.get("name"):
-                watched_title_years.add((norm_title(meta["name"]), meta.get("year")))
+                watched_title_years.add((res["imdb_type"], norm_title(meta["name"]), meta.get("year")))
 
         if meta:
             entry = {**meta}
@@ -424,11 +441,27 @@ def main() -> None:
     )
 
     # 3. Build or reuse unwatched candidate pool from Cinemeta catalogs
+    # Track full-refresh timestamp separately so incremental re-filtering never resets the 7-day refresh clock
     reuse_candidates = False
     if args.incremental and CANDIDATES_OUT_PATH.exists():
-        age_days = (time.time() - CANDIDATES_OUT_PATH.stat().st_mtime) / 86400.0
+        ref_ts = 0.0
+        if CANDIDATES_REFRESHED_PATH.exists():
+            try:
+                ref_ts = float(CANDIDATES_REFRESHED_PATH.read_text(encoding="utf-8").strip())
+            except Exception:
+                ref_ts = 0.0
+        if ref_ts <= 0.0:
+            ref_ts = CANDIDATES_OUT_PATH.stat().st_mtime
+        age_days = (time.time() - ref_ts) / 86400.0
         if age_days < 7.0:
             reuse_candidates = True
+
+    def is_watched_title_year(mtype: str, title: str, yr: int | None) -> bool:
+        nt = norm_title(title)
+        if not nt:
+            return False
+        years = (yr, (yr - 1) if yr else None, (yr + 1) if yr else None)
+        return any((mtype, nt, y) in watched_title_years for y in years)
 
     if reuse_candidates:
         prev_cands = load_json(CANDIDATES_OUT_PATH, [])
@@ -437,9 +470,8 @@ def main() -> None:
             iid = str(meta.get("imdb_id") or "")
             if not iid or iid in watched_ids or is_russian_film(meta) or is_unreleased_title(meta):
                 continue
-            nt = norm_title(meta.get("name", ""))
-            yr = meta.get("year")
-            if any((nt, y) in watched_title_years for y in (yr, (yr - 1) if yr else None, (yr + 1) if yr else None)):
+            mtype = str(meta.get("type") or "movie")
+            if is_watched_title_year(mtype, meta.get("name", ""), meta.get("year")):
                 continue
             candidates_enriched.append(meta)
         save_json(CANDIDATES_OUT_PATH, candidates_enriched)
@@ -467,7 +499,7 @@ def main() -> None:
     print(f"Fetching {len(catalog_urls)} Cinemeta catalog feeds for candidate pool...")
     raw_candidates: dict[str, dict[str, Any]] = {}
     with ThreadPoolExecutor(max_workers=16) as ex:
-        futs = {ex.submit(fetch_json, session, url, 12.0): (mtype, url) for mtype, url in catalog_urls}
+        futs = {ex.submit(lambda u: fetch_json(get_thread_session(), u, 12.0), url): (mtype, url) for mtype, url in catalog_urls}
         for fut in as_completed(futs):
             mtype, _ = futs[fut]
             data = fut.result()
@@ -481,11 +513,11 @@ def main() -> None:
                     continue
                 name = str(item.get("name") or "").strip()
                 yr = parse_year(item.get("year") or item.get("releaseInfo"))
-                nt = norm_title(name)
+                cand_type = str(item.get("type") or mtype)
                 if not name or CYRILLIC_RE.search(name):
                     continue
-                # Skip if already watched by title+year (±1)
-                if any((nt, y) in watched_title_years for y in (yr, (yr - 1) if yr else None, (yr + 1) if yr else None)):
+                # Skip if already watched by typed title+year (±1)
+                if is_watched_title_year(cand_type, name, yr):
                     continue
                 rating = parse_float(item.get("imdbRating"))
                 if rating is None or rating < 6.5:
@@ -493,7 +525,7 @@ def main() -> None:
                 if iid not in raw_candidates:
                     raw_candidates[iid] = {
                         "imdb_id": iid,
-                        "type": item.get("type") or mtype,
+                        "type": cand_type,
                         "name": name,
                         "year": yr,
                         "imdb_rating": rating,
@@ -505,20 +537,22 @@ def main() -> None:
     cand_jobs = []
     for iid, c in raw_candidates.items():
         mkey = f"{c['type']}:{iid}"
-        if mkey not in meta_cache:
+        if not meta_cache.get(mkey):
             cand_jobs.append((mkey, c["type"], iid))
 
     if cand_jobs:
         print(f"Fetching full Cinemeta metadata for {len(cand_jobs)} candidates...")
         with ThreadPoolExecutor(max_workers=20) as ex:
             futs = {
-                ex.submit(fetch_cinemeta_meta, session, t, iid): mkey
+                ex.submit(lambda t, iid: fetch_cinemeta_meta(get_thread_session(), t, iid), t, iid): mkey
                 for mkey, t, iid in cand_jobs
             }
             done = 0
             for fut in as_completed(futs):
                 mkey = futs[fut]
-                meta_cache[mkey] = fut.result()
+                meta_val = fut.result()
+                if meta_val is not None:
+                    meta_cache[mkey] = meta_val
                 done += 1
                 if done % 250 == 0 or done == len(cand_jobs):
                     print(f"  fetched {done}/{len(cand_jobs)}")
@@ -539,13 +573,13 @@ def main() -> None:
         if is_unreleased_title(meta):
             continue
         # Double-check against watched titles after full metadata name/year is loaded
-        nt = norm_title(meta.get("name", ""))
-        yr = meta.get("year")
-        if any((nt, y) in watched_title_years for y in (yr, (yr - 1) if yr else None, (yr + 1) if yr else None)):
+        mtype = str(meta.get("type") or c["type"])
+        if is_watched_title_year(mtype, meta.get("name", ""), meta.get("year")):
             continue
         candidates_enriched.append(meta)
 
     save_json(CANDIDATES_OUT_PATH, candidates_enriched)
+    CANDIDATES_REFRESHED_PATH.write_text(str(time.time()), encoding="utf-8")
     movies_cnt = sum(1 for x in candidates_enriched if x["type"] == "movie")
     series_cnt = sum(1 for x in candidates_enriched if x["type"] == "series")
     print(

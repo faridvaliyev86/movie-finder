@@ -424,6 +424,7 @@
     decodeRezkaStreams,
     parseStreamsString,
     applyDurationProbe,
+    guessLangCode,
     parseSubtitlesString,
     getHistoryDateBucket,
     sortAndFilterWatchHistory

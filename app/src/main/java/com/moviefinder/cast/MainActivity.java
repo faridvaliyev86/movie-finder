@@ -196,10 +196,13 @@ public final class MainActivity extends AppCompatActivity {
     private static final String KEY_MD_NAME = "name";
     private static final String KEY_MD_WRITABLE = "writable";
     private String pendingBackupPayload = "";
+    private String pendingPeerSyncPayload = "";
     private String pendingDeepLinkImdbId = "";
     private boolean pendingOpenRemote = false;
     private boolean pendingEnableMlSync = false;
     private String pendingMlHost = "";
+    private long lastBgCastStateEmitMs = 0L;
+    private boolean lastBgCastConnected = false;
     private boolean tvEnterDown = false;
     private boolean tvEnterLongPressed = false;
     private final android.os.Handler tvKeyHandler = new android.os.Handler(android.os.Looper.getMainLooper());
@@ -462,11 +465,14 @@ public final class MainActivity extends AppCompatActivity {
             @Override
             public void onSyncPayload(String jsonPayload) {
                 runOnUiThread(() -> {
-                    if (uiWebView != null && !isDestroyed()) {
+                    if (isDestroyed()) return;
+                    if (uiReady && uiWebView != null) {
                         uiWebView.evaluateJavascript(
                             "window.__onPeerLibrarySynced && window.__onPeerLibrarySynced(" + JSONObject.quote(jsonPayload) + ")",
                             null
                         );
+                    } else {
+                        pendingPeerSyncPayload = jsonPayload != null ? jsonPayload : "";
                     }
                 });
             }
@@ -603,18 +609,20 @@ public final class MainActivity extends AppCompatActivity {
         if (intent == null) return;
         if (intent.getBooleanExtra(EXTRA_ENABLE_ML_SYNC, false)) {
             String hostExtra = intent.getStringExtra(EXTRA_ML_HOST);
-            if (hostExtra != null && !hostExtra.trim().isEmpty()) {
-                MlLanClient.saveHost(this, hostExtra.trim(), "");
+            String safeHost = (hostExtra != null && TvSyncServer.isPrivateLanHost(hostExtra.trim()))
+                ? hostExtra.trim() : "";
+            if (!safeHost.isEmpty()) {
+                MlLanClient.saveHost(this, safeHost, "");
             }
             if (uiReady && uiWebView != null) {
-                final String h = hostExtra != null ? hostExtra.trim() : "";
+                final String h = safeHost;
                 runOnUiThread(() -> uiWebView.evaluateJavascript(
                     "window.__enableMlSyncFromIntent && window.__enableMlSyncFromIntent(" + JSONObject.quote(h) + ")",
                     null
                 ));
             } else {
                 pendingEnableMlSync = true;
-                pendingMlHost = hostExtra != null ? hostExtra.trim() : "";
+                pendingMlHost = safeHost;
             }
         }
         if (intent.getBooleanExtra(EXTRA_OPEN_REMOTE, false)) {
@@ -713,6 +721,7 @@ public final class MainActivity extends AppCompatActivity {
     protected void onStart() {
         super.onStart();
         activityStopped = false;
+        if (tvSyncServer != null && !isTvDevice) tvSyncServer.setDiscoveryLockHeld(true);
         if (castController != null) castController.setActivityVisible(true);
         if (uiReady && uiWebView != null) {
             uiWebView.evaluateJavascript("window.__onAppVisibility && window.__onAppVisibility(true)", null);
@@ -722,6 +731,7 @@ public final class MainActivity extends AppCompatActivity {
     @Override
     protected void onStop() {
         activityStopped = true;
+        if (tvSyncServer != null && !isTvDevice) tvSyncServer.setDiscoveryLockHeld(false);
         if (castController != null) castController.setActivityVisible(false);
         if (uiReady && uiWebView != null) {
             uiWebView.evaluateJavascript("window.__onAppVisibility && window.__onAppVisibility(false)", null);
@@ -738,6 +748,7 @@ public final class MainActivity extends AppCompatActivity {
         StreamProxyService.setRemoteActionHandler(null);
         if (downloadManager != null) downloadManager.setListener(null);
         extractHandler.removeCallbacksAndMessages(null);
+        tvKeyHandler.removeCallbacksAndMessages(null);
         if (activeTvChooserDialog != null) {
             try { activeTvChooserDialog.dismiss(); } catch (Exception ignored) {}
             activeTvChooserDialog = null;
@@ -918,6 +929,14 @@ public final class MainActivity extends AppCompatActivity {
                         "window.__openImdbDeepLink && window.__openImdbDeepLink(" + JSONObject.quote(id) + ")",
                         null
                     ), 300L);
+                }
+                if (!pendingPeerSyncPayload.isEmpty()) {
+                    String payload = pendingPeerSyncPayload;
+                    pendingPeerSyncPayload = "";
+                    view.postDelayed(() -> view.evaluateJavascript(
+                        "window.__onPeerLibrarySynced && window.__onPeerLibrarySynced(" + JSONObject.quote(payload) + ")",
+                        null
+                    ), 400L);
                 }
                 consumePendingSeedImport(view);
             }
@@ -1640,10 +1659,25 @@ public final class MainActivity extends AppCompatActivity {
                     StreamProxyService.stop(this);
                 }
             }
-            if (uiWebView != null && !activityStopped) {
-                uiWebView.evaluateJavascript(
-                    "window.__onCastState && window.__onCastState(" + state.toString() + ")", null
-                );
+            if (uiWebView != null && !isDestroyed()) {
+                boolean emitNow = !activityStopped;
+                if (!emitNow) {
+                    // Deliver critical Cast updates while screen is locked so resume progress,
+                    // 90%-watched marking, TV Auto-Next Episode, and End-of-Media Sleep keep working.
+                    String idleReason = state.optString("idleReason", "");
+                    long nowMs = System.currentTimeMillis();
+                    boolean edge = (connected != lastBgCastConnected) || "FINISHED".equals(idleReason);
+                    if (edge || (connected && (nowMs - lastBgCastStateEmitMs) >= 4500L)) {
+                        emitNow = true;
+                        lastBgCastStateEmitMs = nowMs;
+                    }
+                }
+                lastBgCastConnected = connected;
+                if (emitNow) {
+                    uiWebView.evaluateJavascript(
+                        "window.__onCastState && window.__onCastState(" + state.toString() + ")", null
+                    );
+                }
             }
         });
     }
@@ -2621,8 +2655,9 @@ public final class MainActivity extends AppCompatActivity {
                     replyToJs(requestId, true, "OK");
                 } catch (Exception e) {
                     String msg = e.getMessage() != null ? e.getMessage() : "Write failed";
-                    if (msg.toLowerCase().contains("read-only") || msg.toLowerCase().contains("not supported")
-                        || msg.toLowerCase().contains("permission") || msg.toLowerCase().contains("writable")) {
+                    String msgLow = msg.toLowerCase(java.util.Locale.ROOT);
+                    if (msgLow.contains("read-only") || msgLow.contains("not supported")
+                        || msgLow.contains("permission") || msgLow.contains("writable")) {
                         getSharedPreferences(MD_SYNC_PREFS, MODE_PRIVATE).edit().putBoolean(KEY_MD_WRITABLE, false).apply();
                     }
                     replyToJs(requestId, false, msg);

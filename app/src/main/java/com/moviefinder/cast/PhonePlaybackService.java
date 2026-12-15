@@ -159,9 +159,12 @@ public final class PhonePlaybackService extends Service {
     public int onStartCommand(Intent intent, int flags, int startId) {
         if (!promotedForeground) {
             try {
-                startForeground(NOTIFICATION_ID, buildNotification());
+                startForeground(NOTIFICATION_ID, buildNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
                 promotedForeground = true;
-            } catch (Exception ignored) {}
+            } catch (Exception e) {
+                stopSelf();
+                return START_NOT_STICKY;
+            }
         }
         if (intent == null) {
             stopSelf();

@@ -34,6 +34,7 @@ MOVIES_MD_PATH = Path(r"D:\Google Drive\Life OS\Library\Movies\MOVIES.md")
 RECS_PATH = CACHE_DIR / "ml_recs.json"
 HASH_STATE_PATH = CACHE_DIR / "last_trained_hash.txt"
 CANDIDATES_PATH = CACHE_DIR / "candidates_enriched.json"
+CANDIDATES_REFRESHED_PATH = CACHE_DIR / "candidates_refreshed_at.txt"
 LOG_PATH = CACHE_DIR / "watcher.log"
 
 HTTP_PORT = 48293
@@ -126,12 +127,27 @@ def file_sha256(path: Path) -> str:
     return h.hexdigest()
 
 
+def candidates_last_refresh_ts() -> float:
+    if CANDIDATES_REFRESHED_PATH.exists():
+        try:
+            return float(CANDIDATES_REFRESHED_PATH.read_text(encoding="utf-8").strip())
+        except Exception:
+            pass
+    if CANDIDATES_PATH.exists():
+        try:
+            return CANDIDATES_PATH.stat().st_mtime
+        except Exception:
+            pass
+    return 0.0
+
+
 def run_retrain(full_refresh: bool = False) -> bool:
     if not TRAIN_LOCK.acquire(blocking=False):
         log.info("Retrain already in progress; skipping duplicate trigger.")
         return False
     STORE.retraining = True
     t0 = time.time()
+    start_hash = file_sha256(MOVIES_MD_PATH)
     try:
         env = os.environ.copy()
         env["HF_HOME"] = str(HF_CACHE_DIR)
@@ -164,9 +180,8 @@ def run_retrain(full_refresh: bool = False) -> bool:
             return False
 
         STORE.reload()
-        h = file_sha256(MOVIES_MD_PATH)
-        if h:
-            HASH_STATE_PATH.write_text(h, encoding="utf-8")
+        if start_hash:
+            HASH_STATE_PATH.write_text(start_hash, encoding="utf-8")
         log.info("Retrain complete in %.1fs.", time.time() - t0)
         return True
     except Exception as e:
@@ -178,20 +193,31 @@ def run_retrain(full_refresh: bool = False) -> bool:
 
 
 def watch_loop() -> None:
-    last_hash = HASH_STATE_PATH.read_text(encoding="utf-8").strip() if HASH_STATE_PATH.exists() else ""
+    consecutive_failures = 0
+    next_retry_at = 0.0
     while True:
         try:
+            now = time.time()
+            last_hash = HASH_STATE_PATH.read_text(encoding="utf-8").strip() if HASH_STATE_PATH.exists() else ""
             cur_hash = file_sha256(MOVIES_MD_PATH)
             needs_initial = not RECS_PATH.exists()
+            last_ref = candidates_last_refresh_ts()
             cand_stale = (
                 CANDIDATES_PATH.exists()
-                and ((time.time() - CANDIDATES_PATH.stat().st_mtime) / 86400.0) >= CANDIDATE_REFRESH_DAYS
+                and last_ref > 0
+                and ((now - last_ref) / 86400.0) >= CANDIDATE_REFRESH_DAYS
             )
-            if cur_hash and (needs_initial or cur_hash != last_hash or cand_stale):
+            if cur_hash and now >= next_retry_at and (needs_initial or cur_hash != last_hash or cand_stale):
                 reason = "initial" if needs_initial else ("weekly-refresh" if cand_stale else "MOVIES.md-changed")
                 log.info("Triggering retrain (%s)...", reason)
                 if run_retrain(full_refresh=cand_stale):
-                    last_hash = cur_hash
+                    consecutive_failures = 0
+                    next_retry_at = 0.0
+                else:
+                    consecutive_failures += 1
+                    backoff_sec = min(600, 60 * (2 ** (consecutive_failures - 1)))
+                    next_retry_at = time.time() + backoff_sec
+                    log.warning("Retrain failed (attempt %d); retrying in %ds.", consecutive_failures, backoff_sec)
         except Exception as e:
             log.warning("Watcher tick error: %s", e)
         time.sleep(POLL_INTERVAL_SEC)

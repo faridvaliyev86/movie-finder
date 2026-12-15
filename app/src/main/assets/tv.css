@@ -238,7 +238,8 @@ body.is-tv .refine-icon-btn,
 body.is-tv .nf-see-all,
 body.is-tv .person-chip,
 body.is-tv .nf-sheet-option,
-body.is-tv .nf-rate-cell {
+body.is-tv .nf-rate-cell,
+body.is-tv .settings-advanced-toggle {
   border-radius: 999px !important;
   transition: transform 0.18s var(--tv-ease), background 0.16s ease, color 0.16s ease, box-shadow 0.18s var(--tv-ease);
 }
@@ -255,7 +256,8 @@ body.is-tv .refine-icon-btn.tv-focus,
 body.is-tv .nf-see-all.tv-focus,
 body.is-tv .person-chip.tv-focus,
 body.is-tv .nf-sheet-option.tv-focus,
-body.is-tv .nf-rate-cell.tv-focus {
+body.is-tv .nf-rate-cell.tv-focus,
+body.is-tv .settings-advanced-toggle.tv-focus {
   outline: none !important;
   background: #FFFFFF !important;
   color: #08080A !important;

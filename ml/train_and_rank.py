@@ -130,7 +130,6 @@ def extract_numeric_df(items: list[dict[str, Any]]) -> pd.DataFrame:
         rows.append({
             "imdb_rating": it.get("imdb_rating"),
             "year": yr,
-            "age_from_2026": (2026 - yr) if yr else np.nan,
             "runtime_min": it.get("runtime_min"),
             "log_popularity": np.log1p(max(0.0, float(it.get("popularity") or 0.0))),
             "is_series": 1.0 if it.get("type") == "series" else 0.0,
@@ -559,8 +558,9 @@ def main() -> None:
     )
 
     # Pick winner balancing top-K ranking quality (NDCG@25), global rank (Spearman), and calibration (-RMSE)
+    selectable_models = [k for k in results.keys() if k != "mean_baseline"]
     best_model_name = max(
-        results.keys(),
+        selectable_models,
         key=lambda k: results[k]["ndcg_at_25"] + results[k]["spearman"] - 0.5 * results[k]["rmse"],
     )
     bm = results[best_model_name]
@@ -676,6 +676,7 @@ def main() -> None:
     )
 
     cand_preds_map = {
+        "imdb_linear": base_cand,
         "embeddings_structured_ridge": pred_er,
         "tfidf_structured_ridge": pred_tf,
         "lightgbm": pred_lgb,

@@ -108,46 +108,48 @@ public final class MlLanClient {
             saveHost(ctx, server.hostPort(), server.pcName);
 
             URL url = new URL("http://" + server.host + ":" + server.port + "/ml_recs.json");
-            HttpURLConnection conn = (HttpURLConnection) url.openConnection();
-            conn.setRequestMethod("GET");
-            conn.setConnectTimeout(2500);
-            conn.setReadTimeout(8000);
-            if (currentEtag != null && !currentEtag.trim().isEmpty()) {
-                conn.setRequestProperty("If-None-Match", currentEtag.trim());
-            }
+            HttpURLConnection conn = null;
+            try {
+                conn = (HttpURLConnection) url.openConnection();
+                conn.setRequestMethod("GET");
+                conn.setConnectTimeout(2500);
+                conn.setReadTimeout(8000);
+                if (currentEtag != null && !currentEtag.trim().isEmpty()) {
+                    conn.setRequestProperty("If-None-Match", currentEtag.trim());
+                }
 
-            int code = conn.getResponseCode();
-            String respEtag = conn.getHeaderField("ETag");
-            if (code == HttpURLConnection.HTTP_NOT_MODIFIED) {
-                conn.disconnect();
+                int code = conn.getResponseCode();
+                String respEtag = conn.getHeaderField("ETag");
+                if (code == HttpURLConnection.HTTP_NOT_MODIFIED) {
+                    out.put("ok", true);
+                    out.put("status", "unchanged");
+                    out.put("host", server.hostPort());
+                    out.put("pcName", server.pcName);
+                    out.put("etag", respEtag != null ? respEtag : (currentEtag != null ? currentEtag : ""));
+                    return out.toString();
+                }
+
+                if (code != HttpURLConnection.HTTP_OK) {
+                    out.put("ok", false);
+                    out.put("status", "error");
+                    out.put("host", server.hostPort());
+                    out.put("error", "HTTP " + code);
+                    return out.toString();
+                }
+
+                String body = readStreamLimited(conn.getInputStream(), MAX_BYTES);
+                JSONObject data = new JSONObject(body);
+
                 out.put("ok", true);
-                out.put("status", "unchanged");
+                out.put("status", "updated");
                 out.put("host", server.hostPort());
                 out.put("pcName", server.pcName);
-                out.put("etag", respEtag != null ? respEtag : (currentEtag != null ? currentEtag : ""));
+                out.put("etag", respEtag != null ? respEtag : "");
+                out.put("data", data);
                 return out.toString();
+            } finally {
+                if (conn != null) conn.disconnect();
             }
-
-            if (code != HttpURLConnection.HTTP_OK) {
-                conn.disconnect();
-                out.put("ok", false);
-                out.put("status", "error");
-                out.put("host", server.hostPort());
-                out.put("error", "HTTP " + code);
-                return out.toString();
-            }
-
-            String body = readStreamLimited(conn.getInputStream(), MAX_BYTES);
-            conn.disconnect();
-            JSONObject data = new JSONObject(body);
-
-            out.put("ok", true);
-            out.put("status", "updated");
-            out.put("host", server.hostPort());
-            out.put("pcName", server.pcName);
-            out.put("etag", respEtag != null ? respEtag : "");
-            out.put("data", data);
-            return out.toString();
         } catch (Exception e) {
             Log.w(TAG, "syncNow failed: " + e.getMessage());
             try {

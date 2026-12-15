@@ -38,7 +38,7 @@ try {
         }
         Write-Output "Windows Firewall Private LAN rules configured (TCP 48293, UDP 48294)."
     } else {
-        Write-Output "Note: Running without admin rights; if Phone/TV can't reach port 48293, allow pythonw.exe on Private networks."
+        Write-Output "Note: Running without admin rights; if Phone/TV can't reach port 48293, allow python.exe on Private networks."
     }
 } catch {
     Write-Output "Firewall check skipped: $($_.Exception.Message)"

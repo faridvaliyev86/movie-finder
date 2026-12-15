@@ -781,3 +781,45 @@ test('v7.18.1 audio track standardization and Watch History cross-source dedupli
   assert.equal(i18n.formatCount(5, 'season'), '5 сезонов');
   i18n.setLang('en');
 });
+
+test('v7.21.0 audit fixes: guessLangCode export, episode-isolated Continue merge, and foreign audio labels', () => {
+  const store = require('../app/src/main/assets/storage.js');
+
+  // 1. rezka.guessLangCode is exported for KinoGo subtitles
+  assert.equal(typeof rezka.guessLangCode, 'function');
+  assert.equal(rezka.guessLangCode('Eng. full - 1'), 'en');
+  assert.equal(rezka.guessLangCode('Русский'), 'ru');
+
+  // 2. Continue Watching merge must NOT overwrite Episode 1 native progress with Episode 2 timestamp
+  const tvList = [{
+    imdbId: 'tt0903747', title: 'Breaking Bad · S1E1', isSeries: true, season: '1', episode: '1',
+    mediaKey: 'https://rezka.ag/bb.html#S1E1', positionSec: 2500, durationSec: 3000, updatedAt: 1000
+  }];
+  const phoneList = [{
+    imdbId: 'tt0903747', title: 'Breaking Bad · S1E2', isSeries: true, season: '1', episode: '2',
+    mediaKey: 'https://rezka.ag/bb.html#S1E2', positionSec: 600, durationSec: 3000, updatedAt: 2000
+  }];
+  const merged = store.mergeContinueWatchingLists(tvList, phoneList, {}, {}, {});
+  assert.equal(merged.list.length, 1);
+  assert.equal(merged.list[0].episode, '2');
+  const updatedKeys = merged.progressUpdates.map(u => u.mediaKey);
+  assert.ok(updatedKeys.includes('https://rezka.ag/bb.html#S1E2'));
+  assert.ok(!updatedKeys.includes('https://rezka.ag/bb.html#S1E1'));
+
+  // 3. Standalone foreign language names never fall back to "Russian (...)"
+  assert.equal(imdb.formatAudioTrackName('French', 'en'), 'French');
+  assert.equal(imdb.formatAudioTrackName('Japanese', 'en'), 'Japanese');
+  assert.equal(imdb.formatAudioTrackName('Korean', 'en'), 'Korean');
+  assert.equal(imdb.formatAudioTrackName('Spanish', 'en'), 'Spanish');
+  assert.equal(imdb.formatAudioTrackName('Английский', 'en'), 'English');
+  assert.equal(imdb.formatAudioTrackName('French', 'ru'), 'Французский');
+
+  // 4. matchPreferredAudio('russian') does not false-match Ukrainian dub or French tracks
+  const tracks = [
+    { id: '1', name: 'Украинский дубляж' },
+    { id: '2', name: 'French' },
+    { id: '3', name: 'LostFilm' }
+  ];
+  assert.equal(imdb.matchPreferredAudio(tracks, 'russian').id, '3');
+  assert.equal(imdb.matchPreferredAudio([tracks[0], tracks[1]], 'russian'), null);
+});

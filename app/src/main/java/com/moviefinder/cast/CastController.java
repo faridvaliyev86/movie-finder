@@ -158,8 +158,12 @@ public final class CastController {
     private long lastActiveMediaMs = 0L;
     private long lastHeartbeatMs = 0L;
     private long lastPauseKeepAliveMs = 0L;
+    private long lastUnexpectedDisconnectMs = 0L;
+    private double optimisticVolume = -1.0;
+    private long optimisticVolumeUntilMs = 0L;
     private int autoReconnectAttempts = 0;
     private static final long[] RECONNECT_DELAYS_MS = {2500L, 6000L, 12000L, 20000L};
+    private static final long MAX_FOREGROUND_RECONNECT_AGE_MS = 10L * 60L * 1000L;
     private MediaRouter.Callback passiveDiscoveryCallback;
     private boolean passiveDiscoveryActive = false;
     private volatile boolean holdingProxyForReconnect = false;
@@ -167,6 +171,9 @@ public final class CastController {
         @Override
         public void onVolumeChanged() {
             volumeKnown = true;
+            if (System.currentTimeMillis() >= optimisticVolumeUntilMs) {
+                optimisticVolume = -1.0;
+            }
             emitState();
         }
     };
@@ -178,13 +185,24 @@ public final class CastController {
                 return;
             }
             if (lastConnectedRouteId.isEmpty() || autoReconnectAttempts >= RECONNECT_DELAYS_MS.length) {
+                holdingProxyForReconnect = false;
+                lastCastRequest = null;
+                listener.onCastEvent("disconnected", "Disconnected from TV");
+                emitState();
                 return;
             }
             autoReconnectAttempts++;
             Log.i(TAG, "Auto-reconnecting Cast session (attempt " + autoReconnectAttempts + ")");
             boolean triggered = connectToRouteId(lastConnectedRouteId, null);
-            if (!triggered && autoReconnectAttempts < RECONNECT_DELAYS_MS.length) {
-                handler.postDelayed(this, RECONNECT_DELAYS_MS[autoReconnectAttempts]);
+            if (!triggered) {
+                if (autoReconnectAttempts < RECONNECT_DELAYS_MS.length) {
+                    handler.postDelayed(this, RECONNECT_DELAYS_MS[autoReconnectAttempts]);
+                } else {
+                    holdingProxyForReconnect = false;
+                    lastCastRequest = null;
+                    listener.onCastEvent("disconnected", "Disconnected from TV");
+                    emitState();
+                }
             }
         }
     };
@@ -305,16 +323,21 @@ public final class CastController {
             userInitiatedDisconnect = false;
             if (!unexpectedDrop) {
                 holdingProxyForReconnect = false;
+                lastCastRequest = null;
+                lastUnexpectedDisconnectMs = 0L;
                 StreamProxyService.stop(activity);
                 listener.onCastEvent("disconnected", "Disconnected from TV");
             } else {
                 // Keep local stream proxy alive during unexpected or pause-idle drops and silently rejoin the TV
                 holdingProxyForReconnect = true;
+                lastUnexpectedDisconnectMs = System.currentTimeMillis();
                 Log.w(TAG, "Cast session ended unexpectedly (code " + error + "), holding proxy & auto-reconnecting");
                 handler.postDelayed(delayedProxyStopTask, 90_000L);
                 if (!lastConnectedRouteId.isEmpty() && autoReconnectAttempts < RECONNECT_DELAYS_MS.length) {
                     handler.postDelayed(autoReconnectTask, RECONNECT_DELAYS_MS[autoReconnectAttempts]);
                 } else {
+                    holdingProxyForReconnect = false;
+                    lastCastRequest = null;
                     listener.onCastEvent("disconnected", "Disconnected from TV");
                 }
             }
@@ -421,12 +444,17 @@ public final class CastController {
         activityVisible = visible;
         if (visible) {
             startPassiveDiscovery();
-            // If the TV dropped while paused in the background (e.g. Chromecast idle timeout during dinner),
-            // quietly re-establish the Cast link as soon as the user returns to the app so 1-tap Play resumes.
-            if (!isConnected() && !userInitiatedDisconnect && lastCastRequest != null && !lastConnectedRouteId.isEmpty()) {
+            // If the TV dropped recently while paused in the background, quietly re-establish the Cast link.
+            // Expire after 10 minutes so reopening the app hours later never hijacks the TV.
+            boolean recentUnexpectedDrop = lastUnexpectedDisconnectMs > 0L
+                && (System.currentTimeMillis() - lastUnexpectedDisconnectMs) <= MAX_FOREGROUND_RECONNECT_AGE_MS;
+            if (!isConnected() && !userInitiatedDisconnect && lastCastRequest != null
+                && !lastConnectedRouteId.isEmpty() && recentUnexpectedDrop) {
                 autoReconnectAttempts = 0;
                 handler.removeCallbacks(autoReconnectTask);
                 handler.postDelayed(autoReconnectTask, 900L);
+            } else if (!isConnected() && lastCastRequest != null && !recentUnexpectedDrop) {
+                lastCastRequest = null;
             }
         } else {
             stopPassiveDiscovery();
@@ -855,9 +883,14 @@ public final class CastController {
                     if (currentSession.isMute()) {
                         currentSession.setMute(false);
                     }
-                    double base = volumeKnown ? currentSession.getVolume() : 0.5;
+                    long now = System.currentTimeMillis();
+                    double base = (now < optimisticVolumeUntilMs && optimisticVolume >= 0.0)
+                        ? optimisticVolume
+                        : (volumeKnown ? currentSession.getVolume() : 0.5);
                     double next = Math.max(0.0, Math.min(1.0, base + delta));
                     volumeKnown = true;
+                    optimisticVolume = next;
+                    optimisticVolumeUntilMs = now + 1500L;
                     currentSession.setVolume(next);
                     emitState();
                 } catch (Exception ignored) {

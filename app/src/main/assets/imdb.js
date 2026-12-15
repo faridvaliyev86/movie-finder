@@ -835,19 +835,19 @@
       return fmt(L('Original', 'Оригинал'), L('Subtitles', 'Субтитры'));
     }
 
-    // Explicit non-Russian language prefixes / markers
+    // Explicit non-Russian language prefixes / markers (handles both standalone "French" and "French (Studio)")
     const langRules = [
-      { re: /^(?:eng(?:\.|lish)?|английск(?:ий|ая)?|англ\.?)[\s._:-]+(.*)$/i, en: 'English', ru: 'Английский' },
-      { re: /^(?:ukr(?:\.|ainian)?|украинск(?:ий|ая)?|укр\.?)[\s._:-]*(.*)$/i, en: 'Ukrainian', ru: 'Украинский' },
-      { re: /^(?:fr(?:\.|ench)?|французск(?:ий|ая)?|фр\.?)[\s._:-]+(.*)$/i, en: 'French', ru: 'Французский' },
-      { re: /^(?:de(?:\.|utsch)?|ger(?:\.|man)?|немецк(?:ий|ая)?|нем\.?)[\s._:-]+(.*)$/i, en: 'German', ru: 'Немецкий' },
-      { re: /^(?:es(?:\.|panol)?|spa(?:\.|nish)?|испанск(?:ий|ая)?|исп\.?)[\s._:-]+(.*)$/i, en: 'Spanish', ru: 'Испанский' },
-      { re: /^(?:it(?:\.|alian)?|итальянск(?:ий|ая)?|ит\.?)[\s._:-]+(.*)$/i, en: 'Italian', ru: 'Итальянский' },
-      { re: /^(?:ja(?:\.|p)?|jp(?:\.|n)?|japanese|японск(?:ий|ая)?|яп\.?)[\s._:-]+(.*)$/i, en: 'Japanese', ru: 'Японский' },
-      { re: /^(?:ko(?:\.|r)?|korean|корейск(?:ий|ая)?|кор\.?)[\s._:-]+(.*)$/i, en: 'Korean', ru: 'Корейский' },
-      { re: /^(?:tr(?:\.|k)?|turkish|турецк(?:ий|ая)?|тур\.?)[\s._:-]+(.*)$/i, en: 'Turkish', ru: 'Турецкий' },
-      { re: /^(?:az(?:\.|e)?|azerbaijani|азербайджанск(?:ий|ая)?|азерб\.?)[\s._:-]+(.*)$/i, en: 'Azerbaijani', ru: 'Азербайджанский' },
-      { re: /^(?:kz|kaz(?:\.|akh)?|казахск(?:ий|ая)?|каз\.?)[\s._:-]+(.*)$/i, en: 'Kazakh', ru: 'Казахский' }
+      { re: /^(?:eng(?:\.|lish)?|английск(?:ий|ая)?|англ\.?)(?:$|[\s._:-]+(.*)$)/i, en: 'English', ru: 'Английский' },
+      { re: /^(?:ukr(?:\.|ainian)?|украинск(?:ий|ая)?|укр\.?)(?:$|[\s._:-]+(.*)$)/i, en: 'Ukrainian', ru: 'Украинский' },
+      { re: /^(?:fr(?:\.|ench)?|французск(?:ий|ая)?|фр\.?)(?:$|[\s._:-]+(.*)$)/i, en: 'French', ru: 'Французский' },
+      { re: /^(?:de(?:\.|utsch)?|ger(?:\.|man)?|немецк(?:ий|ая)?|нем\.?)(?:$|[\s._:-]+(.*)$)/i, en: 'German', ru: 'Немецкий' },
+      { re: /^(?:es(?:\.|panol)?|spa(?:\.|nish)?|испанск(?:ий|ая)?|исп\.?)(?:$|[\s._:-]+(.*)$)/i, en: 'Spanish', ru: 'Испанский' },
+      { re: /^(?:it(?:\.|alian)?|итальянск(?:ий|ая)?|ит\.?)(?:$|[\s._:-]+(.*)$)/i, en: 'Italian', ru: 'Итальянский' },
+      { re: /^(?:ja(?:\.|p)?|jp(?:\.|n)?|japanese|японск(?:ий|ая)?|яп\.?)(?:$|[\s._:-]+(.*)$)/i, en: 'Japanese', ru: 'Японский' },
+      { re: /^(?:ko(?:\.|r)?|korean|корейск(?:ий|ая)?|кор\.?)(?:$|[\s._:-]+(.*)$)/i, en: 'Korean', ru: 'Корейский' },
+      { re: /^(?:tr(?:\.|k)?|turkish|турецк(?:ий|ая)?|тур\.?)(?:$|[\s._:-]+(.*)$)/i, en: 'Turkish', ru: 'Турецкий' },
+      { re: /^(?:az(?:\.|e)?|azerbaijani|азербайджанск(?:ий|ая)?|азерб\.?)(?:$|[\s._:-]+(.*)$)/i, en: 'Azerbaijani', ru: 'Азербайджанский' },
+      { re: /^(?:kz|kaz(?:\.|akh)?|казахск(?:ий|ая)?|каз\.?)(?:$|[\s._:-]+(.*)$)/i, en: 'Kazakh', ru: 'Казахский' }
     ];
     for (const rule of langRules) {
       const m = s.match(rule.re);
@@ -899,9 +899,12 @@
         || null;
     }
     if (pref === 'russian') {
-      return pool.find(t => /дубляж|hdrezka|lostfilm|кубик|пифагор|newstudio|rhs/i.test(t.name || ''))
-        || pool.find(t => !/оригинал|original|\beng|англ/i.test(t.name || ''))
-        || basePool.find(t => !/оригинал|original|\beng|англ/i.test(t.name || ''))
+      const nonRuRe = /оригинал|original|\beng(?:\.|lish)?\b|англ|украин|\bukr|франц|french|немец|german|испан|spanish|итал|italian|япон|japanese|корей|korean|турец|turkish|казах|kazakh|субтитр/i;
+      const ruPool = pool.filter(t => !nonRuRe.test(t.name || ''));
+      const ruBasePool = basePool.filter(t => !nonRuRe.test(t.name || ''));
+      return ruPool.find(t => /дубляж|hdrezka|lostfilm|кубик|пифагор|newstudio|rhs/i.test(t.name || ''))
+        || ruPool[0]
+        || ruBasePool[0]
         || null;
     }
     const lower = String(pref).toLowerCase();

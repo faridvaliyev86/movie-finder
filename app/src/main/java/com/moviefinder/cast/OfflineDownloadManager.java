@@ -1052,6 +1052,9 @@ public final class OfflineDownloadManager {
         final String[] playlistUrl = {item.downloadUrl};
         String manifest = withRetry(cancelled, () -> fetchString(playlistUrl[0], item.referer, item.userAgent, item.cookie, item.id, cancelled));
         if (manifest != null && manifest.contains("#EXT-X-STREAM-INF")) {
+            if (manifest.contains("TYPE=AUDIO") && manifest.contains("URI=\"")) {
+                throw new FatalDownloadException("Separate multi-audio HLS streams cannot be downloaded offline directly");
+            }
             String bestVariant = pickBestHlsVariant(manifest, playlistUrl[0]);
             if (bestVariant != null && !bestVariant.isEmpty()) {
                 playlistUrl[0] = bestVariant;

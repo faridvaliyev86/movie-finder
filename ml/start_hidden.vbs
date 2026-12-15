@@ -10,4 +10,4 @@ If Not fso.FileExists(pyExe) Then
 End If
 scriptPath = mlDir & "\watch_and_serve.py"
 sh.CurrentDirectory = repoDir
-sh.Run """" & pyExe & """ """ & scriptPath & """", 0, False
+sh.Run """" & pyExe & """ """ & scriptPath & """", 0, True

@@ -565,7 +565,7 @@
   function isItemSeen(item) {
     if (!item) return false;
     if (isItemWatched(item)) return true;
-    if (getPersonalRating(item)) return true;
+    if (getPersonalRating(getTitleKey(item), item)) return true;
     const iid = String(item.imdbId || '').toLowerCase();
     if (iid && getMlWatchedIdSet().has(iid)) return true;
     return false;
@@ -587,6 +587,7 @@
     }
     localStorage.setItem(WATCHED_KEY, JSON.stringify(map));
     invalidateLibraryCaches();
+    scheduleSilentTvSync();
   }
 
   function enqueueMdSync(taskFn) {
@@ -922,7 +923,14 @@
       }
     }
     localStorage.setItem(RATINGS_KEY, JSON.stringify(map));
+    if (!score || score <= 0) {
+      recordSyncTombstone(RATINGS_REMOVED_KEY, key);
+      if (targetKey && targetKey !== key) recordSyncTombstone(RATINGS_REMOVED_KEY, targetKey);
+    } else {
+      clearSyncTombstone(RATINGS_REMOVED_KEY, key);
+    }
     invalidateLibraryCaches();
+    scheduleSilentTvSync();
     if (getActiveMlData()) {
       genreRailCache.clear();
       sessionHeroPicks.clear();
@@ -1146,6 +1154,63 @@
     openMovieDetails(picked);
   }
 
+  const WATCHLIST_REMOVED_KEY = 'mf_watchlist_removed_v1';
+  const HISTORY_REMOVED_KEY = 'mf_history_removed_v1';
+  const RATINGS_REMOVED_KEY = 'mf_ratings_removed_v1';
+
+  function loadSyncTombstones(storageKey) {
+    try {
+      const parsed = JSON.parse(localStorage.getItem(storageKey) || '{}');
+      return (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) ? parsed : {};
+    } catch (_) {
+      return {};
+    }
+  }
+
+  function saveSyncTombstones(storageKey, map) {
+    try {
+      const entries = Object.entries(map || {})
+        .filter(([, v]) => Number(v) > 0)
+        .sort((a, b) => Number(b[1]) - Number(a[1]))
+        .slice(0, 300);
+      const out = {};
+      for (const [k, v] of entries) out[k] = Number(v);
+      localStorage.setItem(storageKey, JSON.stringify(out));
+    } catch (_) {}
+  }
+
+  function recordSyncTombstone(storageKey, key, tsMs) {
+    const k = String(key || '').trim().toLowerCase();
+    if (!k) return;
+    const map = loadSyncTombstones(storageKey);
+    const ts = Math.max(Date.now(), Number(tsMs) || 0);
+    if (ts > (Number(map[k]) || 0)) {
+      map[k] = ts;
+      saveSyncTombstones(storageKey, map);
+    }
+  }
+
+  function clearSyncTombstone(storageKey, key) {
+    const k = String(key || '').trim().toLowerCase();
+    if (!k) return;
+    const map = loadSyncTombstones(storageKey);
+    if (map[k]) {
+      delete map[k];
+      saveSyncTombstones(storageKey, map);
+    }
+  }
+
+  function mergeTombstoneMaps(localMap, incomingMap) {
+    const out = Object.assign({}, localMap || {});
+    if (incomingMap && typeof incomingMap === 'object') {
+      for (const [k, v] of Object.entries(incomingMap)) {
+        const ts = Number(v) || 0;
+        if (ts > (Number(out[k]) || 0)) out[k] = ts;
+      }
+    }
+    return out;
+  }
+
   function buildLibraryBackupJson() {
     syncNativeProgressToLibrary();
     let playbackProgress = {};
@@ -1153,16 +1218,19 @@
       try { playbackProgress = JSON.parse(native.getAllSavedProgressJson() || '{}') || {}; } catch (_) {}
     }
     const payload = {
-      version: 4,
+      version: 5,
       exportedAt: new Date().toISOString(),
       settings: settings,
       watchlist: loadWatchlist(),
+      watchlistRemoved: loadSyncTombstones(WATCHLIST_REMOVED_KEY),
       customLists: loadCustomLists(),
       watched: loadWatchedMap(),
       ratings: loadRatingsMap(),
+      ratingsRemoved: loadSyncTombstones(RATINGS_REMOVED_KEY),
       continueList: loadContinueList(),
       continueDismissed: loadContinueDismissed(),
       watchHistory: loadWatchHistory(),
+      historyRemoved: loadSyncTombstones(HISTORY_REMOVED_KEY),
       playbackProgress: playbackProgress
     };
     return JSON.stringify(payload, null, 2);
@@ -1252,7 +1320,7 @@
     }
   }
 
-  function mergePlaybackState(incomingContinue, incomingHistory, incomingProgress, incomingDismissed) {
+  function mergePlaybackState(incomingContinue, incomingHistory, incomingProgress, incomingDismissed, incomingHistoryRemoved) {
     let changed = false;
     // 1. Merge native playbackProgress map (keyed by mediaKey) using newest timestamp
     let localProgress = {};
@@ -1308,14 +1376,20 @@
       }
     }
 
-    // 3. Merge watchHistory by mirror-safe identity, picking newest timestamp
-    if (Array.isArray(incomingHistory) && incomingHistory.length > 0) {
+    // 3. Merge watchHistory by canonical cross-source identity, preserving counts/dates/tombstones up to 500 items
+    const histTombstones = mergeTombstoneMaps(loadSyncTombstones(HISTORY_REMOVED_KEY), incomingHistoryRemoved);
+    saveSyncTombstones(HISTORY_REMOVED_KEY, histTombstones);
+    if ((Array.isArray(incomingHistory) && incomingHistory.length > 0) || (incomingHistoryRemoved && Object.keys(incomingHistoryRemoved).length > 0)) {
       const localHist = loadWatchHistory();
       const byKey = new Map();
+      const histKeyFor = (it) => (store && store.watchHistoryIdentityKey ? store.watchHistoryIdentityKey(it) : playbackIdentityKey(it));
       const addHist = (it, isIncoming) => {
         if (!it || typeof it !== 'object') return;
-        const idKey = playbackIdentityKey(it);
+        const idKey = histKeyFor(it);
         if (!idKey) return;
+        const curTs = itemProgressTs(it);
+        const delTs = Number(histTombstones[idKey.toLowerCase()]) || 0;
+        if (delTs > 0 && delTs >= curTs) return;
         const prev = byKey.get(idKey);
         if (!prev) {
           byKey.set(idKey, Object.assign({}, it));
@@ -1323,22 +1397,35 @@
           return;
         }
         const prevTs = itemProgressTs(prev);
-        const curTs = itemProgressTs(it);
         const prevPos = Math.floor(Number(prev.positionSec) || 0);
         const curPos = Math.floor(Number(it.positionSec) || 0);
+        const maxCount = Math.max(Number(prev.watchCount) || 1, Number(it.watchCount) || 1);
+        const minFirst = Math.min(Number(prev.firstWatchedAt) || prevTs || Infinity, Number(it.firstWatchedAt) || curTs || Infinity);
+        const maxDur = Math.max(Number(it.durationSec) || 0, Number(prev.durationSec) || 0);
         if ((curTs > prevTs) || (curTs === prevTs && curPos > prevPos)) {
           byKey.set(idKey, Object.assign({}, prev, it, {
-            durationSec: Math.max(Number(it.durationSec) || 0, Number(prev.durationSec) || 0)
+            durationSec: maxDur,
+            watchCount: maxCount,
+            firstWatchedAt: Number.isFinite(minFirst) ? minFirst : curTs
           }));
           changed = true;
+        } else {
+          prev.durationSec = maxDur;
+          prev.watchCount = maxCount;
+          if (Number.isFinite(minFirst)) prev.firstWatchedAt = minFirst;
         }
       };
       for (const it of localHist) addHist(it, false);
-      for (const it of incomingHistory) addHist(it, true);
+      if (Array.isArray(incomingHistory)) {
+        for (const it of incomingHistory) addHist(it, true);
+      }
       const mergedHist = Array.from(byKey.values())
         .sort((a, b) => itemProgressTs(b) - itemProgressTs(a))
-        .slice(0, 200);
-      saveWatchHistory(mergedHist);
+        .slice(0, 500);
+      if (JSON.stringify(mergedHist) !== JSON.stringify(localHist)) {
+        saveWatchHistory(mergedHist);
+        changed = true;
+      }
     }
 
     if (changed) {
@@ -1355,8 +1442,27 @@
       const data = JSON.parse(tvLibJson);
       if (!data || typeof data !== 'object') return 0;
       let newRatings = 0;
+      let uiDirty = false;
+      const ratingsTombstones = mergeTombstoneMaps(loadSyncTombstones(RATINGS_REMOVED_KEY), data.ratingsRemoved);
+      saveSyncTombstones(RATINGS_REMOVED_KEY, ratingsTombstones);
       if (data.watched && typeof data.watched === 'object') {
-        localStorage.setItem(WATCHED_KEY, JSON.stringify(Object.assign({}, loadWatchedMap(), data.watched)));
+        const curW = loadWatchedMap();
+        const nextW = Object.assign({}, curW);
+        for (const [k, ts] of Object.entries(data.watched)) {
+          const delTs = Number(ratingsTombstones[String(k).toLowerCase()]) || 0;
+          if (delTs > 0 && delTs >= (Number(ts) || 0)) continue;
+          if ((Number(ts) || 0) > (Number(nextW[k]) || 0)) {
+            nextW[k] = ts;
+            uiDirty = true;
+          }
+        }
+        for (const [k, delTs] of Object.entries(ratingsTombstones)) {
+          if (nextW[k] && delTs >= (Number(nextW[k]) || 0)) {
+            delete nextW[k];
+            uiDirty = true;
+          }
+        }
+        localStorage.setItem(WATCHED_KEY, JSON.stringify(nextW));
       }
       if (data.ratings && typeof data.ratings === 'object') {
         const cur = loadRatingsMap();
@@ -1364,6 +1470,8 @@
         const idx = mdSync ? mdSync.buildTitleYearIndex(merged) : null;
         for (const [k, val] of Object.entries(data.ratings)) {
           if (!val || typeof val !== 'object') continue;
+          const delTs = Number(ratingsTombstones[String(k).toLowerCase()]) || 0;
+          if (delTs > 0 && delTs >= (Number(val.updatedAt) || 0)) continue;
           const dupHit = (!merged[k] && mdSync && idx) ? mdSync.findRatingForItem(val, merged, idx) : null;
           const prev = merged[k] || (dupHit ? dupHit.entry : null);
           if (!prev || (Number(val.updatedAt) || 0) > (Number(prev.updatedAt) || 0)) {
@@ -1372,6 +1480,7 @@
             }
             merged[k] = val;
             newRatings++;
+            uiDirty = true;
             if (settings.mdSyncEnabled && val.title && val.score) {
               const entryIsSeries = val.type === 'series' || Boolean(val.isSeries);
               syncSingleRatingToMarkdown({
@@ -1386,31 +1495,76 @@
             }
           }
         }
+        for (const [k, delTs] of Object.entries(ratingsTombstones)) {
+          if (merged[k] && delTs >= (Number(merged[k].updatedAt) || 0)) {
+            delete merged[k];
+            uiDirty = true;
+          }
+        }
         localStorage.setItem(RATINGS_KEY, JSON.stringify(merged));
       }
       invalidateLibraryCaches();
-      if (Array.isArray(data.watchlist) && data.watchlist.length > 0) {
+      const wlTombstones = mergeTombstoneMaps(loadSyncTombstones(WATCHLIST_REMOVED_KEY), data.watchlistRemoved);
+      saveSyncTombstones(WATCHLIST_REMOVED_KEY, wlTombstones);
+      if (Array.isArray(data.watchlist) || (data.watchlistRemoved && Object.keys(data.watchlistRemoved).length > 0)) {
         const existing = loadWatchlist();
-        const seen = new Set(existing.map(x => x.key || x.imdbId));
-        const combined = existing.slice();
-        for (const it of data.watchlist) {
-          const k = it && (it.key || it.imdbId);
-          if (k && !seen.has(k) && !isItemWatched(it)) {
-            seen.add(k);
-            combined.push(it);
+        const combined = [];
+        const seen = new Set();
+        const considerWl = (it) => {
+          if (!it || typeof it !== 'object') return;
+          const k = String(it.key || it.imdbId || '').trim();
+          const lowK = k.toLowerCase();
+          if (!k || seen.has(lowK)) return;
+          const addedTs = Number(it.addedAt) || 0;
+          const delTs = Number(wlTombstones[lowK]) || (it.imdbId ? Number(wlTombstones[String(it.imdbId).toLowerCase()]) || 0 : 0);
+          if (delTs > 0 && delTs >= addedTs) return;
+          if (isItemWatched(it)) return;
+          seen.add(lowK);
+          combined.push(it);
+        };
+        existing.forEach(considerWl);
+        if (Array.isArray(data.watchlist)) data.watchlist.forEach(considerWl);
+        if (JSON.stringify(combined) !== JSON.stringify(existing)) {
+          saveWatchlist(combined);
+          uiDirty = true;
+        }
+      }
+      if (Array.isArray(data.customLists) && data.customLists.length > 0) {
+        const existingCl = loadCustomLists();
+        const byId = new Map(existingCl.map(c => [c.id, c]));
+        let clChanged = false;
+        for (const cl of data.customLists) {
+          if (cl && cl.id && !byId.has(cl.id)) {
+            byId.set(cl.id, cl);
+            clChanged = true;
           }
         }
-        saveWatchlist(combined);
+        if (clChanged) {
+          saveCustomLists(Array.from(byId.values()));
+          uiDirty = true;
+        }
       }
       // Merge peer's latest Continue Watching, Watch History, tombstones & native playback progress (newest timestamp wins!)
-      mergePlaybackState(data.continueList, data.watchHistory, data.playbackProgress, data.continueDismissed);
+      const playbackChanged = mergePlaybackState(
+        data.continueList,
+        data.watchHistory,
+        data.playbackProgress,
+        data.continueDismissed,
+        data.historyRemoved
+      );
       invalidateLibraryCaches();
       pruneWatchedFromWatchlist();
       pushTvSnapshotToNative();
       updateWatchlistChipLabel();
       renderContinueList();
       if (activeTab === 'history') renderWatchHistory();
-      if (currentMovie) renderMovieHeader();
+      if (uiDirty) {
+        renderHomeRails();
+        renderForYouRail();
+        if (queryState.scope === 'watchlist') runImdbQuery(false);
+        else if (displayedItems.length > 0 && !isDefaultHomeView() && !isDefaultSeriesView()) renderMovieCards(displayedItems);
+      }
+      if (currentMovie && (uiDirty || playbackChanged)) renderMovieHeader();
       return newRatings;
     } catch (_) {
       return 0;
@@ -1421,11 +1575,14 @@
     mergeIncomingTvLibrary(rawJson);
   };
 
+  let tvSyncInFlight = false;
   function syncLibraryToTvNow(silent) {
     if (!native || !native.syncLibraryToTvTwoWay) {
       if (!silent) showToast(t('toastAndroidOnly'));
       return;
     }
+    if (tvSyncInFlight) return;
+    tvSyncInFlight = true;
     if (!silent) showToast(t('tvSyncing'));
     const json = buildLibraryBackupJson();
     const reqId = 'tvs' + (++reqSeq);
@@ -1439,6 +1596,7 @@
         }
       }, silent ? 6000 : 12000);
     }).then((raw) => {
+      tvSyncInFlight = false;
       let tvName = 'Google TV';
       let tvLib = '';
       try {
@@ -1453,6 +1611,7 @@
         showToast(t('tvSyncTwoWayDone', { name: tvName }));
       }
     }).catch((err) => {
+      tvSyncInFlight = false;
       if (!silent) {
         showToast(t('tvSyncFailed', { err: err && err.message ? err.message : String(err) }));
       }
@@ -1729,11 +1888,18 @@
     if (idx >= 0) {
       list.splice(idx, 1);
       saveWatchlist(list);
+      recordSyncTombstone(WATCHLIST_REMOVED_KEY, k);
+      if (item.imdbId) recordSyncTombstone(WATCHLIST_REMOVED_KEY, item.imdbId);
+      scheduleSilentTvSync();
       showToast(t('toastRemovedList'));
       return false;
     }
-    list.unshift(normalizeSavedItem(item));
+    const entry = Object.assign(normalizeSavedItem(item), { addedAt: Date.now() });
+    list.unshift(entry);
     saveWatchlist(list);
+    clearSyncTombstone(WATCHLIST_REMOVED_KEY, k);
+    if (item.imdbId) clearSyncTombstone(WATCHLIST_REMOVED_KEY, item.imdbId);
+    scheduleSilentTvSync();
     showToast(t('toastAddedList'));
     return true;
   }
@@ -1771,6 +1937,7 @@
     }
     localStorage.setItem(WATCHED_KEY, JSON.stringify(map));
     invalidateLibraryCaches();
+    scheduleSilentTvSync();
   }
 
   function formatSubOffset(ms) {
@@ -2209,6 +2376,13 @@
       return true;
     }
     if (activeTab === 'search' || activeTab === 'history' || activeTab === 'remote' || activeTab === 'downloads') {
+      if (activeTab === 'search') {
+        if (searchDebounceTimer) {
+          clearTimeout(searchDebounceTimer);
+          searchDebounceTimer = null;
+        }
+        searchSeq++;
+      }
       switchTab('find');
       return true;
     }
@@ -2812,9 +2986,10 @@
         renderMovieControls();
         launchCurrentMovieOnPhone(payload.positionSec || 0);
       } else if (action === 'switchAudio' && currentMovie && payload.translatorId) {
-        currentMovie.selectedTranslatorId = String(payload.translatorId);
         showToast(t('toastSwitchingAudio'));
-        refreshStreamsForSelection('phoneResume', payload.positionSec || 0);
+        selectUnifiedAudioOption(currentMovie, String(payload.translatorId), { seamless: false }).then((ok) => {
+          if (ok && currentMovie) launchCurrentMovieOnPhone(payload.positionSec || 0);
+        });
       } else if (action === 'prevEpisode' && currentMovie && currentMovie.isSeries) {
         stepEpisode(-1, 'phone');
       } else if (action === 'nextEpisode' && currentMovie && currentMovie.isSeries) {
@@ -2944,7 +3119,7 @@
       quality: record.quality || '',
       referer: record.referer || '',
       mimeType: record.mimeType || 'application/x-mpegurl',
-      isSeries: Boolean(record.isSeries),
+      isSeries: isSeriesRec,
       season: record.season || '',
       episode: record.episode || '',
       translatorId: record.translatorId || '',
@@ -2977,9 +3152,16 @@
   }
 
   function removeWatchHistoryItem(id) {
-    const next = loadWatchHistory().filter(x => x.id !== id);
+    const cur = loadWatchHistory();
+    const removed = cur.find(x => x.id === id);
+    if (removed) {
+      const hKey = (store && store.watchHistoryIdentityKey) ? store.watchHistoryIdentityKey(removed) : playbackIdentityKey(removed);
+      if (hKey) recordSyncTombstone(HISTORY_REMOVED_KEY, hKey);
+    }
+    const next = cur.filter(x => x.id !== id);
     saveWatchHistory(next);
     renderWatchHistory();
+    scheduleSilentTvSync();
     showToast(t('toastHistoryRemoved'));
   }
 
@@ -3277,6 +3459,7 @@
         });
       });
       card.appendChild(moreBtn);
+      card.__tvLongPressFn = () => moreBtn.click();
 
       attachSwipeRightToRemove(card, bg, item);
       wrap.appendChild(card);
@@ -3546,6 +3729,7 @@
         });
       });
       footer.appendChild(moreBtn);
+      card.__tvLongPressFn = () => moreBtn.click();
       card.appendChild(footer);
 
       els.continueList.appendChild(card);
@@ -4465,11 +4649,15 @@
         }
       }
       const targetS = String(options.savedSeason || movieRef.selectedSeason || kg.seasons[0].season);
-      const seasonObj = kg.seasons.find(s => String(s.season) === targetS) || kg.seasons[0];
+      const exactSeason = kg.seasons.find(s => String(s.season) === targetS);
+      if (options.requireExactEpisode && !exactSeason) return false;
+      const seasonObj = exactSeason || kg.seasons[0];
       movieRef.selectedSeason = String(seasonObj.season);
       const eps = seasonObj.episodes || [];
       const targetE = String(options.savedEpisode || movieRef.selectedEpisode || (eps[0] ? eps[0].episode : '1'));
-      const epObj = eps.find(e => String(e.episode) === targetE) || eps[0];
+      const exactEp = eps.find(e => String(e.episode) === targetE);
+      if (options.requireExactEpisode && !exactEp) return false;
+      const epObj = exactEp || eps[0];
       if (!epObj) return false;
       movieRef.selectedEpisode = String(epObj.episode);
       src = epObj;
@@ -4573,11 +4761,12 @@
   function getKinoGoCandidateAudioNames(kg, item) {
     if (!kg) return [];
     if (kg.isSeries && Array.isArray(kg.seasons) && kg.seasons.length > 0) {
-      const targetS = String((item && item.savedSeason) || kg.seasons[0].season);
-      const seasonObj = kg.seasons.find(s => String(s.season) === targetS) || kg.seasons[0];
-      const eps = (seasonObj && seasonObj.episodes) || [];
-      const targetE = String((item && item.savedEpisode) || (eps[0] ? eps[0].episode : '1'));
-      const epObj = eps.find(e => String(e.episode) === targetE) || eps[0];
+      const targetS = String((item && item.savedSeason) || '');
+      const seasonObj = targetS ? kg.seasons.find(s => String(s.season) === targetS) : kg.seasons[0];
+      if (!seasonObj) return [];
+      const eps = seasonObj.episodes || [];
+      const targetE = String((item && item.savedEpisode) || '');
+      const epObj = targetE ? eps.find(e => String(e.episode) === targetE) : eps[0];
       return (epObj && Array.isArray(epObj.audioNames)) ? epObj.audioNames : [];
     }
     return Array.isArray(kg.audioNames) ? kg.audioNames : [];
@@ -4700,7 +4889,8 @@
       const ok = applyKinoGoSelection(movieRef, {
         savedTranslatorId: kgIdx,
         savedSeason: movieRef.selectedSeason,
-        savedEpisode: movieRef.selectedEpisode
+        savedEpisode: movieRef.selectedEpisode,
+        requireExactEpisode: Boolean(movieRef.isSeries && movieRef.selectedSeason && movieRef.selectedEpisode)
       });
       if (!ok) return false;
       rememberShowAudio(movieRef);
@@ -4712,7 +4902,9 @@
       renderMovieControls();
       syncRemoteMovieControls();
       if (options.recastOnChange) {
-        castCurrentMovie(0);
+        const resumePos = (lastCastState && lastCastState.connected && lastCastState.positionSec > 2)
+          ? lastCastState.positionSec : 0;
+        castCurrentMovie(resumePos);
       }
       return true;
     }
@@ -5176,17 +5368,28 @@
 
   function formatDetailMetaLine(movie) {
     if (!movie) return '';
+    const genresStr = Array.isArray(movie.genres) && movie.genres.length
+      ? movie.genres.slice(0, 3).map(g => (i18n ? i18n.translateGenre(g, g) : g)).join(', ')
+      : '';
     if (movie.isSeries) {
       const yr = movie.releaseInfo || movie.yearText || (movie.year ? String(movie.year) : '');
       const sCount = getMovieSeasonCount(movie);
       const seasonLbl = sCount > 0 && i18n && i18n.formatCount ? i18n.formatCount(sCount, 'season') : '';
-      const genresStr = Array.isArray(movie.genres) && movie.genres.length
-        ? movie.genres.slice(0, 3).map(g => (i18n ? i18n.translateGenre(g, g) : g)).join(', ')
-        : '';
       const parts = [yr, seasonLbl, genresStr].filter(Boolean);
+      if (parts.length > 0) return parts.join(' · ');
+    } else if (settings.lang === 'ru' && genresStr) {
+      const yr = movie.releaseInfo || movie.yearText || (movie.year ? String(movie.year) : '');
+      const rt = movie.runtime ? String(movie.runtime) : (movie.runtimeMin ? (movie.runtimeMin + ' мин') : '');
+      const parts = [yr, rt, genresStr].filter(Boolean);
       if (parts.length > 0) return parts.join(' · ');
     }
     return movie.meta || '';
+  }
+
+  function safeCssBgUrl(rawUrl) {
+    const u = String(rawUrl || '').trim();
+    if (!/^https?:\/\//i.test(u)) return '';
+    return u.replace(/["'\\()\r\n]/g, '');
   }
 
   function renderMovieHeader() {
@@ -5315,7 +5518,8 @@
     // 16:9 Widescreen Backdrop
     const bg = currentMovie.backdropUrl || currentMovie.posterUrl;
     if (bg) {
-      els.detailBackdrop.style.backgroundImage = 'url("' + bg.replace(/"/g, '') + '")';
+      const safeBg = safeCssBgUrl(bg);
+      els.detailBackdrop.style.backgroundImage = safeBg ? ('url("' + safeBg + '")') : 'none';
     } else {
       els.detailBackdrop.style.backgroundImage = 'none';
     }
@@ -6054,11 +6258,17 @@
       }, r.type);
       const tKey = getTitleKey(norm).toLowerCase();
       if (excludeKeys.has(idLow) || excludeKeys.has(tKey)) continue;
-      const normTitle = String(norm.title || '').toLowerCase().replace(/[^a-z0-9\u0400-\u04ff]+/g, ' ').trim();
-      const typePrefix = norm.type === 'series' ? 'series:' : 'movie:';
+      const normTitle = mdSync && mdSync.normalizeTitle
+        ? mdSync.normalizeTitle(norm.title || '')
+        : String(norm.title || '').toLowerCase().replace(/[^a-z0-9\u0400-\u04ff]+/g, ' ').trim();
+      const typePipe = (norm.type === 'series' ? 'series' : 'movie') + '|';
+      const typeColon = (norm.type === 'series' ? 'series' : 'movie') + ':';
+      const yrStr = norm.year ? String(norm.year) : '';
       if (
-        excludeTitles.has(typePrefix + normTitle)
-        || excludeTitles.has(typePrefix + normTitle + ':' + (norm.year || ''))
+        excludeTitles.has(typePipe + normTitle)
+        || (yrStr && excludeTitles.has(typePipe + normTitle + ':' + yrStr))
+        || excludeTitles.has(typeColon + normTitle)
+        || (yrStr && excludeTitles.has(typeColon + normTitle + ':' + yrStr))
         || excludeTitles.has(normTitle)
       ) {
         continue;
@@ -6551,6 +6761,11 @@
       && (!settings.hideWatched || !isItemSeen(x))
     );
 
+    els.homeRailsContainer.querySelectorAll('.nf-rail').forEach(r => {
+      if (typeof r._cleanupInfinite === 'function') {
+        try { r._cleanupInfinite(); } catch (_) {}
+      }
+    });
     els.homeRailsContainer.textContent = '';
 
     // 1. Official IMDb Lists only (zero made-up lists)
@@ -7418,6 +7633,7 @@
     }
 
     card.__tvItem = item;
+    card.dataset.tvKey = getTitleKey(item);
     const cap = document.createElement('div');
     cap.className = 'tv-poster-caption';
     cap.textContent = item.title ? (item.title + (item.yearText ? (' (' + item.yearText + ')') : '')) : '';
@@ -7556,7 +7772,8 @@
       els.remotePoster.hidden = false;
       els.remotePosterPlaceholder.hidden = true;
       if (els.remoteBackdrop) {
-        els.remoteBackdrop.style.backgroundImage = 'url("' + state.posterUrl.replace(/"/g, '') + '")';
+        const safePoster = safeCssBgUrl(state.posterUrl);
+        els.remoteBackdrop.style.backgroundImage = safePoster ? ('url("' + safePoster + '")') : 'none';
       }
       if (els.miniPoster) {
         els.miniPoster.src = state.posterUrl;
@@ -8276,8 +8493,12 @@
         repeatTimer = setInterval(() => stepVolume(delta), 140);
       }, 360);
     });
-    ['pointerup', 'pointercancel', 'pointerleave', 'blur'].forEach((ev) => {
-      btn.addEventListener(ev, stopRepeat);
+    btn.addEventListener('pointerup', stopRepeat);
+    ['pointercancel', 'pointerleave', 'blur'].forEach((ev) => {
+      btn.addEventListener(ev, () => {
+        stopRepeat();
+        handledPointer = false;
+      });
     });
     btn.addEventListener('click', (e) => {
       if (handledPointer) {
@@ -8342,6 +8563,13 @@
         await refreshStreamsForSelection();
       }
       return;
+    }
+    if (movieRef.provider === 'kinogo' && movieRef._rezkaSnapshot && Array.isArray(movieRef._rezkaSnapshot.translators)) {
+      const rezkaMatch = imdb.matchPreferredAudio(movieRef._rezkaSnapshot.translators, settings.prefAudio);
+      if (rezkaMatch) {
+        await selectUnifiedAudioOption(movieRef, 'rezka:' + rezkaMatch.id, { recastOnChange: false });
+        return;
+      }
     }
     if (movieRef.provider !== 'kinogo' && native && native.loadKinoGoMovie) {
       movieRef._kinogoTried = false;
@@ -8509,6 +8737,7 @@
     localStorage.setItem(NOT_INTERESTED_KEY, JSON.stringify(map));
     forYouItems = forYouItems.filter(x => getTitleKey(x) !== k);
     renderForYouRail();
+    renderHomeRails();
     if (queryState.collection === 'forYou') {
       displayedItems = displayedItems.filter(x => getTitleKey(x) !== k);
       renderMovieCards(displayedItems);
@@ -8857,11 +9086,11 @@
     }
   }
 
-  function openRatingsBrowser() {
+  function openRatingsBrowser(onCancel) {
     if (els.settingsDialog && els.settingsDialog.open) els.settingsDialog.close();
     if (window.TvNav) window.TvNav.rememberFocus();
     const stats = imdb.computeRatingStats(loadRatingsMap(), new Date().getFullYear());
-    activeSheetCancel = null;
+    activeSheetCancel = typeof onCancel === 'function' ? onCancel : null;
     els.sheetTitle.textContent = t('ratingsBrowserOpen');
     els.sheetList.textContent = '';
     const grid = document.createElement('div');
@@ -9003,7 +9232,6 @@
   setTimeout(() => {
     loadReleaseRadar();
     loadPersonalizedRecommendations();
-    loadDirectorPicks(false);
     // Pull edits made to MOVIES.md on the PC, then push ratings made while offline.
     if (settings.mdSyncEnabled && getMdSyncInfo().linked) {
       importFromLinkedMarkdown(false).then(() => flushPendingMdRatings()).catch(() => {});
@@ -9101,7 +9329,6 @@
   };
   if (isTvMode) {
     document.body.classList.add('is-tv');
-    pushTvSnapshotToNative();
     const tvBtns = {
       home: document.getElementById('tvNavHome'),
       series: document.getElementById('tvNavSeries'),
@@ -9201,9 +9428,11 @@
     if (tvBtns.mylist) tvBtns.mylist.addEventListener('click', () => activateTvSection('mylist', true));
     if (tvBtns.history) tvBtns.history.addEventListener('click', () => activateTvSection('history', true));
     if (tvBtns.ratings) tvBtns.ratings.addEventListener('click', () => {
-      currentTvSection = 'ratings';
+      const prevSection = currentTvSection;
       setTvNavActive('ratings');
-      openRatingsBrowser();
+      openRatingsBrowser(() => {
+        setTvNavActive(prevSection);
+      });
     });
     if (tvBtns.settings) tvBtns.settings.addEventListener('click', () => {
       if (window.TvNav) window.TvNav.rememberFocus();

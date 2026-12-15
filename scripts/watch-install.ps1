@@ -58,6 +58,9 @@ do {
                     $lastInstalledHash = $hash
                     Write-Host 'Installed. App data was preserved.'
                 } else {
+                    if ($Once) {
+                        throw 'Install failed. Check the ADB connection and signing key.'
+                    }
                     Write-Warning 'Install failed. Check the ADB connection and signing key.'
                 }
             }

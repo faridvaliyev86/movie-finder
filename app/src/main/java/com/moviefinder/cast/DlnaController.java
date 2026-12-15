@@ -80,6 +80,7 @@ public final class DlnaController {
     private volatile int consecutivePollFailures = 0;
     private final Map<String, DlnaDevice> knownDevices = new java.util.concurrent.ConcurrentHashMap<>();
     private volatile long seekGuardUntilMs = 0L;
+    private volatile long volumeGuardUntilMs = 0L;
     private volatile double pendingSeekTargetSec = -1.0;
     private volatile int seekSeq = 0;
     private volatile int pollTick = 0;
@@ -98,7 +99,7 @@ public final class DlnaController {
         public void run() {
             if (!polling || activeDevice == null) return;
             if (pollInFlight.compareAndSet(false, true)) {
-                workers.execute(() -> {
+                safeExec(workers, () -> {
                     try {
                         pollDeviceState();
                         emitState();
@@ -642,13 +643,21 @@ public final class DlnaController {
         Log.e(TAG, "DLNA Seek failed across all modes: " + (lastErr != null ? lastErr.getMessage() : "unknown"));
     }
 
+    private static void safeExec(ExecutorService exec, Runnable task) {
+        if (exec == null || exec.isShutdown()) return;
+        try {
+            exec.execute(task);
+        } catch (java.util.concurrent.RejectedExecutionException ignored) {}
+    }
+
     public void setVolume(double level) {
         DlnaDevice dev = activeDevice;
         if (dev == null || dev.renderingControlUrl.isEmpty()) return;
         double clamped = Math.max(0.0, Math.min(1.0, level));
         volume = clamped;
+        volumeGuardUntilMs = System.currentTimeMillis() + 2500L;
         emitState();
-        controlExecutor.execute(() -> {
+        safeExec(controlExecutor, () -> {
             try {
                 int vol100 = (int) Math.round(clamped * 100.0);
                 String args = "<InstanceID>0</InstanceID><Channel>Master</Channel><DesiredVolume>" + vol100 + "</DesiredVolume>";
@@ -658,6 +667,18 @@ public final class DlnaController {
     }
 
     public void adjustVolume(double delta) {
+        DlnaDevice dev = activeDevice;
+        if (dev == null || dev.renderingControlUrl.isEmpty()) return;
+        if (muted) {
+            muted = false;
+            volumeGuardUntilMs = System.currentTimeMillis() + 2500L;
+            safeExec(controlExecutor, () -> {
+                try {
+                    String args = "<InstanceID>0</InstanceID><Channel>Master</Channel><DesiredMute>0</DesiredMute>";
+                    soapCall(dev.renderingControlUrl, RENDERING_CONTROL_TYPE, "SetMute", args);
+                } catch (Exception ignored) {}
+            });
+        }
         setVolume(volume + delta);
     }
 
@@ -666,8 +687,9 @@ public final class DlnaController {
         if (dev == null || dev.renderingControlUrl.isEmpty()) return;
         boolean next = !muted;
         muted = next;
+        volumeGuardUntilMs = System.currentTimeMillis() + 2500L;
         emitState();
-        controlExecutor.execute(() -> {
+        safeExec(controlExecutor, () -> {
             try {
                 String args = "<InstanceID>0</InstanceID><Channel>Master</Channel><DesiredMute>" + (next ? "1" : "0") + "</DesiredMute>";
                 soapCall(dev.renderingControlUrl, RENDERING_CONTROL_TYPE, "SetMute", args);
@@ -788,18 +810,20 @@ public final class DlnaController {
         }
 
         // Poll volume & mute only on connect and every 5th tick (~10s) to avoid throttling Samsung's UPnP daemon
-        if (activeDevice == dev && castGen.get() == myGen && !dev.renderingControlUrl.isEmpty() && (tick == 0 || tick % 5 == 0)) {
+        if (activeDevice == dev && castGen.get() == myGen && !dev.renderingControlUrl.isEmpty()
+            && System.currentTimeMillis() >= volumeGuardUntilMs
+            && (tick == 0 || tick % 5 == 0)) {
             try {
                 String vResp = soapCall(dev.renderingControlUrl, RENDERING_CONTROL_TYPE, "GetVolume",
                     "<InstanceID>0</InstanceID><Channel>Master</Channel>");
-                if (activeDevice != dev || castGen.get() != myGen) return;
+                if (activeDevice != dev || castGen.get() != myGen || System.currentTimeMillis() < volumeGuardUntilMs) return;
                 String volStr = extractXmlTag(vResp, "CurrentVolume");
                 if (volStr != null && !volStr.isEmpty()) {
                     volume = Math.max(0.0, Math.min(1.0, Integer.parseInt(volStr.trim()) / 100.0));
                 }
                 String mResp = soapCall(dev.renderingControlUrl, RENDERING_CONTROL_TYPE, "GetMute",
                     "<InstanceID>0</InstanceID><Channel>Master</Channel>");
-                if (activeDevice != dev || castGen.get() != myGen) return;
+                if (activeDevice != dev || castGen.get() != myGen || System.currentTimeMillis() < volumeGuardUntilMs) return;
                 String muteStr = extractXmlTag(mResp, "CurrentMute");
                 if (muteStr != null && !muteStr.isEmpty()) {
                     String mLow = muteStr.trim().toLowerCase(Locale.ROOT);

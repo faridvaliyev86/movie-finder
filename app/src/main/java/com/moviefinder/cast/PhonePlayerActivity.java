@@ -302,7 +302,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
     private boolean isSeeking = false;
     private boolean controlsVisible = true;
     private boolean swallowNextCenterKeyUp = false;
-    private boolean pickerDialogOpen = false;
+    private int openPickerCount = 0;
     private boolean screenLocked = false;
     private boolean speedBoostActive = false;
     private long lastSpeedBoostEndMs = 0L;
@@ -571,15 +571,15 @@ public final class PhonePlayerActivity extends AppCompatActivity {
     private void showPickerMenu(String titleText, String[] items, int selectedIdx, PickerCallback onPick) {
         handler.removeCallbacks(hideControlsTask);
         if (!isTvDevice || tvDrawerBackdrop == null || tvDrawerList == null) {
-            pickerDialogOpen = true;
+            openPickerCount++;
             new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
                 .setTitle(titleText)
                 .setItems(items, (d, which) -> {
                     onPick.onPick(which);
                 })
                 .setOnDismissListener(d -> {
-                    pickerDialogOpen = false;
-                    scheduleHideControls();
+                    openPickerCount = Math.max(0, openPickerCount - 1);
+                    if (openPickerCount == 0) scheduleHideControls();
                 })
                 .show();
             return;
@@ -646,7 +646,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
     @Override
     public boolean dispatchTouchEvent(MotionEvent ev) {
         boolean handled = super.dispatchTouchEvent(ev);
-        if (!isTvDevice && controlsVisible && !isSeeking && !pickerDialogOpen && !speedBoostActive) {
+        if (!isTvDevice && controlsVisible && !isSeeking && openPickerCount == 0 && !speedBoostActive) {
             int act = ev.getActionMasked();
             if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) {
                 scheduleHideControls();
@@ -671,7 +671,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
                 return true;
             }
             if (code == android.view.KeyEvent.KEYCODE_MEDIA_PLAY) {
-                if (player != null) { player.play(); updatePlayPauseLabel(); showHud(tr("Playing", "Воспроизведение")); }
+                if (player != null) { playOrReplay(); updatePlayPauseLabel(); showHud(tr("Playing", "Воспроизведение")); }
                 return true;
             }
             if (code == android.view.KeyEvent.KEYCODE_MEDIA_PAUSE) {
@@ -1562,11 +1562,11 @@ public final class PhonePlayerActivity extends AppCompatActivity {
 
     private void applyDesiredTrackSelections() {
         if (player == null) return;
-        if (desiredAudioIdx < 0 && desiredAudioName.isEmpty() && desiredVideoHeight <= 0) return;
         Tracks tracks = player.getCurrentTracks();
         if (tracks == null) return;
 
         TrackSelectionParameters curParams = player.getTrackSelectionParameters();
+        if (desiredAudioIdx < 0 && desiredAudioName.isEmpty() && desiredVideoHeight <= 0 && curParams.overrides.isEmpty()) return;
         TrackSelectionParameters.Builder builder = curParams.buildUpon();
         boolean changed = false;
 
@@ -1653,6 +1653,18 @@ public final class PhonePlayerActivity extends AppCompatActivity {
                 builder.addOverride(new TrackSelectionOverride(bestGroup.getMediaTrackGroup(), bestTrackIdx));
                 changed = true;
             }
+        } else {
+            boolean hasVideoOverride = false;
+            for (TrackSelectionOverride ov : curParams.overrides.values()) {
+                if (ov.getType() == C.TRACK_TYPE_VIDEO) {
+                    hasVideoOverride = true;
+                    break;
+                }
+            }
+            if (hasVideoOverride) {
+                builder.clearOverridesOfType(C.TRACK_TYPE_VIDEO);
+                changed = true;
+            }
         }
 
         if (changed) {
@@ -1714,7 +1726,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
             public void onPlay() {
                 runOnUiThread(() -> {
                     if (player != null) {
-                        player.play();
+                        playOrReplay();
                         syncPlaybackNotification();
                     }
                 });
@@ -2004,12 +2016,9 @@ public final class PhonePlayerActivity extends AppCompatActivity {
             }
             fallbackUrl = p.optString("fallbackUrl", "");
             if (p.has("referer")) {
-                String nextRef = p.optString("referer", "");
-                if (!nextRef.isEmpty()) {
-                    referer = nextRef;
-                }
-                updateHttpDataSourceHeaders(nextUrl);
+                referer = p.optString("referer", "");
             }
+            updateHttpDataSourceHeaders(nextUrl);
             String nextTitle = p.optString("title", "");
             if (!nextTitle.isEmpty()) {
                 title = nextTitle;
@@ -2189,10 +2198,18 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         handler.postDelayed(hideHudTask, 1000L);
     }
 
+    private void playOrReplay() {
+        if (player == null) return;
+        if (player.getPlaybackState() == Player.STATE_ENDED) {
+            player.seekTo(0L);
+        }
+        player.play();
+    }
+
     private void togglePlayPause() {
         if (player == null) return;
         if (player.isPlaying()) player.pause();
-        else player.play();
+        else playOrReplay();
         updatePlayPauseLabel();
         if (controlsVisible) scheduleHideControls();
     }
@@ -2226,7 +2243,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         handler.removeCallbacks(hideControlsTask);
         boolean tvDrawerOpen = tvDrawerBackdrop != null && tvDrawerBackdrop.getVisibility() == View.VISIBLE;
         boolean ended = player != null && player.getPlaybackState() == Player.STATE_ENDED;
-        if (controlsVisible && !inPipMode && !screenLocked && !isSeeking && !pickerDialogOpen && !tvDrawerOpen && !speedBoostActive && !ended) {
+        if (controlsVisible && !inPipMode && !screenLocked && !isSeeking && openPickerCount == 0 && !tvDrawerOpen && !speedBoostActive && !ended) {
             handler.postDelayed(hideControlsTask, isTvDevice ? 5500L : 5000L);
         }
     }
@@ -2880,7 +2897,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
     @SuppressLint("SourceLockedOrientationActivity")
     private void restoreLandscapeAfterPip(boolean forceImmediate) {
         if (isTvDevice || isFinishing() || isDestroyed()) return;
-        boolean pipActive = inPipMode || (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isInPictureInPictureMode());
+        boolean pipActive = inPipMode || isInPictureInPictureMode();
         if (pipActive || !pendingLandscapeRestoreAfterPip) return;
         long now = System.currentTimeMillis();
         // Do NOT early-clear on the synchronous callback right as PiP ends, because the 16:9 PiP
@@ -2970,7 +2987,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
 
     private void updateRotateButtonLabel() {
         boolean landscape = isCurrentlyLandscape();
-        boolean pipActive = inPipMode || (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isInPictureInPictureMode());
+        boolean pipActive = inPipMode || isInPictureInPictureMode();
         if (!pipActive && !pendingLandscapeRestoreAfterPip && System.currentTimeMillis() >= pipExitGuardUntilMs) {
             wasLandscapeBeforePip = landscape;
         }
@@ -3085,7 +3102,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
     @Override
     public void onConfigurationChanged(@NonNull Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
-        boolean pipActive = inPipMode || (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isInPictureInPictureMode());
+        boolean pipActive = inPipMode || isInPictureInPictureMode();
         if (!pipActive) {
             if (pendingLandscapeRestoreAfterPip) {
                 if (newConfig.orientation == Configuration.ORIENTATION_PORTRAIT) {

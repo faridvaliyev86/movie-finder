@@ -90,4 +90,33 @@ public class KinoGoClientTest {
     public void userAgent_matchesSharedPlaybackUserAgent() {
         assertEquals(LocalStreamProxy.DEFAULT_USER_AGENT, KinoGoClient.USER_AGENT);
     }
+
+    @Test
+    public void parseEmbedHtml_rejectsBlockedEmbedAndSkipsFalseMarkerInTitle() throws Exception {
+        String blocked = "<script>makePlayer({ blocked: true, source: { hls: \"https://cdn.example.com/a.m3u8\" } });</script>";
+        assertEquals(null, KinoGoClient.parseEmbedHtml(blocked, "https://api.datavex.ws/embed/movie/1"));
+
+        String trickyTitle = "<script>makePlayer({\n"
+            + "  blocked: false,\n"
+            + "  title: \"Movie audio: special edition\",\n"
+            + "  source: {\n"
+            + "    hls: \"https://cdn.example.com/master.m3u8\",\n"
+            + "    audio: {\"names\":[\"Eng.Original\"]}\n"
+            + "  }\n"
+            + "});</script>";
+        JSONObject res = KinoGoClient.parseEmbedHtml(trickyTitle, "https://api.datavex.ws/embed/movie/2");
+        assertNotNull(res);
+        assertEquals("Eng.Original", res.getJSONArray("audioNames").getString(0));
+    }
+
+    @Test
+    public void pickBestHit_prefersTitleMatchOverWrongTitleSameYear() {
+        List<KinoGoClient.SearchHit> hits = java.util.Arrays.asList(
+            new KinoGoClient.SearchHit("https://lv.kinogo.ec/1.html", "Completely Different Film (2010)", 2010, false),
+            new KinoGoClient.SearchHit("https://lv.kinogo.ec/2.html", "Inception (2010)", 2010, false)
+        );
+        KinoGoClient.SearchHit best = KinoGoClient.pickBestHit(hits, "Inception", 2010, false);
+        assertNotNull(best);
+        assertEquals("https://lv.kinogo.ec/2.html", best.url);
+    }
 }

@@ -225,6 +225,12 @@
   function longPressFocused() {
     if (!isTvActive()) return;
     if (!currentEl || !isVisible(currentEl)) return;
+    if (typeof currentEl.__tvLongPressFn === 'function') {
+      try {
+        currentEl.__tvLongPressFn();
+        return;
+      } catch (_) {}
+    }
     if (currentEl.__tvItem && window.__onTvLongPressItem) {
       try {
         window.__onTvLongPressItem(currentEl.__tvItem);
@@ -246,6 +252,8 @@
     const ae = document.activeElement;
     if (isTextInputEl(ae)) {
       if (dir === 'down' || dir === 'up') {
+        ae.blur();
+      } else if (dir === 'left' && (ae.selectionStart == null || ae.selectionStart === 0)) {
         ae.blur();
       } else if (dir === 'enter') {
         if (ae.form && ae.form.dispatchEvent) {
@@ -271,17 +279,42 @@
     },
     rememberFocus: () => {
       if (!isTvActive() || !currentEl) return;
-      focusStack.push(currentEl);
+      const tvKey = (currentEl.dataset && currentEl.dataset.tvKey) || '';
+      const rail = currentEl.closest ? currentEl.closest('.nf-rail') : null;
+      const railHeading = rail && rail.previousElementSibling ? String(rail.previousElementSibling.textContent || '') : '';
+      focusStack.push({ el: currentEl, tvKey, railHeading });
       if (focusStack.length > 8) focusStack.shift();
     },
     restoreFocus: (fallbackContainer) => {
       if (!isTvActive()) return;
       setTimeout(() => {
         while (focusStack.length > 0) {
-          const prev = focusStack.pop();
+          const entry = focusStack.pop();
+          const prev = entry && entry.el ? entry.el : entry;
           if (prev && isVisible(prev)) {
             setFocus(prev, true);
             return;
+          }
+          const key = entry && entry.tvKey;
+          if (key) {
+            const cands = getCandidates();
+            const exact = cands.find(c => c.dataset && c.dataset.tvKey === key);
+            if (exact) {
+              setFocus(exact, true);
+              return;
+            }
+          }
+          const railHeading = entry && entry.railHeading;
+          if (railHeading) {
+            const cands = getCandidates();
+            const inSameRail = cands.find(c => {
+              const r = c.closest && c.closest('.nf-rail');
+              return r && r.previousElementSibling && String(r.previousElementSibling.textContent || '') === railHeading;
+            });
+            if (inSameRail) {
+              setFocus(inSameRail, true);
+              return;
+            }
           }
         }
         focusFirstIn(fallbackContainer || null);

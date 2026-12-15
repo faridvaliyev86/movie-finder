@@ -273,9 +273,12 @@
       item.durationSec = dur;
       item.updatedAt = ts;
 
+      const epGroupKey = isSer && item.season && item.episode
+        ? (k + '#s' + item.season + 'e' + item.episode)
+        : k;
       if (mKey) {
-        if (!allMediaKeysByGroup.has(k)) allMediaKeysByGroup.set(k, new Set());
-        allMediaKeysByGroup.get(k).add(mKey);
+        if (!allMediaKeysByGroup.has(epGroupKey)) allMediaKeysByGroup.set(epGroupKey, new Set());
+        allMediaKeysByGroup.get(epGroupKey).add(mKey);
       }
 
       const prev = byKey.get(k);
@@ -322,7 +325,11 @@
       }
       out.push(it);
       if (it.positionSec > 0) {
-        const keys = allMediaKeysByGroup.get(k) || new Set();
+        const isSerIt = Boolean(it.isSeries || (it.season && it.episode));
+        const epKey = isSerIt && it.season && it.episode
+          ? (k + '#s' + it.season + 'e' + it.episode)
+          : k;
+        const keys = new Set(allMediaKeysByGroup.get(epKey) || []);
         if (it.mediaKey) keys.add(it.mediaKey);
         for (const mk of keys) {
           progressUpdates.push({

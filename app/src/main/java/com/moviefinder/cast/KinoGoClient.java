@@ -187,11 +187,27 @@ public final class KinoGoClient {
 
     static SearchHit pickBestHit(List<SearchHit> hits, String queryTitle, int year, boolean isSeries) {
         if (hits == null || hits.isEmpty()) return null;
+        String normQ = normalizeTitleForMatch(queryTitle);
+        String[] qTokens = normQ.isEmpty() ? new String[0] : normQ.split(" ");
         SearchHit best = null;
         int bestScore = Integer.MIN_VALUE;
         for (int i = 0; i < hits.size(); i++) {
             SearchHit h = hits.get(i);
             int score = Math.max(0, 20 - i * 3); // lightsearch already ranks best match first
+            if (!normQ.isEmpty()) {
+                String normH = normalizeTitleForMatch(h.title);
+                if (normH.equals(normQ)) {
+                    score += 45;
+                } else if (normH.contains(normQ) || normQ.contains(normH)) {
+                    score += 25;
+                } else if (qTokens.length > 0) {
+                    int matched = 0;
+                    for (String tok : qTokens) {
+                        if (tok.length() >= 2 && normH.contains(tok)) matched++;
+                    }
+                    score += (matched * 20) / qTokens.length;
+                }
+            }
             if (year > 1900 && h.year > 1900) {
                 int diff = Math.abs(h.year - year);
                 if (diff == 0) score += 50;
@@ -211,6 +227,14 @@ public final class KinoGoClient {
         return best;
     }
 
+    private static String normalizeTitleForMatch(String s) {
+        if (s == null) return "";
+        return s.toLowerCase(Locale.ROOT)
+            .replaceAll("\\([^)]*\\)", " ")
+            .replaceAll("[^a-z0-9\\u0400-\\u04ff]+", " ")
+            .trim();
+    }
+
     static String extractDatavexEmbedUrl(String kinogoPageHtml) {
         if (kinogoPageHtml == null || kinogoPageHtml.isEmpty()) return "";
         Matcher m = DATAVEX_EMBED_PATTERN.matcher(kinogoPageHtml);
@@ -225,6 +249,9 @@ public final class KinoGoClient {
         int mpIdx = html.indexOf("makePlayer(");
         if (mpIdx < 0) return null;
         String block = html.substring(mpIdx);
+        if (block.matches("(?s).*\\bblocked\\s*:\\s*true\\b.*")) {
+            return null;
+        }
 
         // Series check: playlist: { ... seasons: [...] }
         String seasonsArrStr = extractJsonContainerAfter(block, "seasons:", '[', ']');
@@ -348,39 +375,46 @@ public final class KinoGoClient {
      */
     static String extractJsonContainerAfter(String text, String marker, char openChar, char closeChar) {
         if (text == null || marker == null) return null;
-        int idx = text.indexOf(marker);
-        if (idx < 0) return null;
-        int i = idx + marker.length();
         int len = text.length();
-        while (i < len && Character.isWhitespace(text.charAt(i))) i++;
-        if (i >= len || text.charAt(i) != openChar) return null;
+        int searchFrom = 0;
+        while (searchFrom < len) {
+            int idx = text.indexOf(marker, searchFrom);
+            if (idx < 0) return null;
+            int i = idx + marker.length();
+            while (i < len && Character.isWhitespace(text.charAt(i))) i++;
+            if (i >= len || text.charAt(i) != openChar) {
+                searchFrom = idx + marker.length();
+                continue;
+            }
 
-        int depth = 0;
-        boolean inStr = false;
-        boolean escaped = false;
-        int start = i;
-        for (; i < len; i++) {
-            char c = text.charAt(i);
-            if (inStr) {
-                if (escaped) {
-                    escaped = false;
-                } else if (c == '\\') {
-                    escaped = true;
-                } else if (c == '"') {
-                    inStr = false;
-                }
-            } else {
-                if (c == '"') {
-                    inStr = true;
-                } else if (c == openChar) {
-                    depth++;
-                } else if (c == closeChar) {
-                    depth--;
-                    if (depth == 0) {
-                        return text.substring(start, i + 1);
+            int depth = 0;
+            boolean inStr = false;
+            boolean escaped = false;
+            int start = i;
+            for (; i < len; i++) {
+                char c = text.charAt(i);
+                if (inStr) {
+                    if (escaped) {
+                        escaped = false;
+                    } else if (c == '\\') {
+                        escaped = true;
+                    } else if (c == '"') {
+                        inStr = false;
+                    }
+                } else {
+                    if (c == '"') {
+                        inStr = true;
+                    } else if (c == openChar) {
+                        depth++;
+                    } else if (c == closeChar) {
+                        depth--;
+                        if (depth == 0) {
+                            return text.substring(start, i + 1);
+                        }
                     }
                 }
             }
+            return null;
         }
         return null;
     }
@@ -438,13 +472,18 @@ public final class KinoGoClient {
         }
     }
 
+    private static final int MAX_HTTP_BYTES = 4 * 1024 * 1024;
+
     private static String readStream(InputStream in) throws Exception {
         if (in == null) return "";
         try (InputStream is = in) {
             ByteArrayOutputStream bos = new ByteArrayOutputStream();
             byte[] buf = new byte[8192];
             int n;
+            int total = 0;
             while ((n = is.read(buf)) != -1) {
+                total += n;
+                if (total > MAX_HTTP_BYTES) break;
                 bos.write(buf, 0, n);
             }
             return bos.toString("UTF-8");

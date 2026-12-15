@@ -1,12 +1,13 @@
 # Movie Finder Design System
 
-Netflix-inspired mobile UI architecture. Every screen and new feature composes tokens from `tokens.css` and primitives from `components.css`.
+Netflix-inspired mobile and Google TV UI architecture. Every screen and new feature composes tokens from `tokens.css` and primitives from `components.css`.
 
-## Architecture (3 CSS layers)
-`app/src/main/assets/style.css` imports three files in order:
+## Architecture (4 CSS layers)
+`app/src/main/assets/style.css` imports four files in order:
 1. `tokens.css` - Single source of truth for colors, spacing, radii, type scale, motion, and z-index (`--nf-*`, `--sp-*`, `--r-*`, `--fs-*`).
 2. `components.css` - Reusable UI primitives prefixed with `.nf-*`.
 3. `screens.css` - Screen-specific layouts composed strictly from tokens and `.nf-*` classes.
+4. `tv.css` - Google TV 10-foot layout, left sidebar navigation, and D-pad `.tv-focus` states (`body.is-tv`).
 
 ## Design Rules
 - Never hardcode hex colors, pixel radii, or arbitrary font sizes in `screens.css` or inline styles. Always reference `--nf-*`, `--sp-*`, `--r-*`, or `--fs-*`.
@@ -17,12 +18,12 @@ Netflix-inspired mobile UI architecture. Every screen and new feature composes t
 - Render remote catalog text with `textContent`, never `innerHTML`.
 
 ## Tokens (`tokens.css`)
-- **Surfaces**: `--nf-bg` (`#000000`), `--nf-surface` (`#141414`), `--nf-surface-2` (`#222222`), `--nf-surface-3` (`#2f2f2f`), `--nf-overlay` (`rgba(0,0,0,0.78)`).
+- **Surfaces**: `--nf-bg`, `--nf-surface`, `--nf-surface-2`, `--nf-surface-3`, `--nf-overlay`.
 - **Accents**: `--nf-red` (`#e50914`), `--nf-white` (`#ffffff`), `--nf-green` (`#46d369`), `--nf-gold` (`#f5c518`), `--nf-danger` (`#f87171`).
-- **Text**: `--nf-text` (`#ffffff`), `--nf-text-2` (`#b3b3b3`), `--nf-text-3` (`#737373`).
+- **Text**: `--nf-text`, `--nf-text-2`, `--nf-text-3`.
 - **Spacing (4px grid)**: `--sp-1` (4px) through `--sp-8` (32px).
 - **Radii**: `--r-xs` (4px), `--r-sm` (6px), `--r-md` (10px), `--r-lg` (14px), `--r-sheet` (18px), `--r-pill` (999px).
-- **Type scale**: `--fs-hero` (26px), `--fs-title` (22px), `--fs-section` (17px), `--fs-body` (14px), `--fs-sub` (13px), `--fs-meta` (12px), `--fs-micro` (10.5px).
+- **Type scale**: `--fs-hero`, `--fs-title`, `--fs-section`, `--fs-body`, `--fs-sub`, `--fs-meta`, `--fs-micro`.
 
 ## Standardized Primitives (`components.css`)
 - **Buttons**: `.nf-btn` + variant (`--white`, `--dark`, `--red`, `--outline`, `--danger`) + size (`--block`, `--sm`, `--xs`).
@@ -35,11 +36,11 @@ Netflix-inspired mobile UI architecture. Every screen and new feature composes t
 - **Progress & scrubbers**: `.nf-progress` + `.nf-progress-fill`, `.nf-slider` (uses `--pct` CSS variable).
 - **States & overlays**: `.nf-skeleton`, `.nf-empty`, `.nf-section` + `.nf-section-head`, `.nf-live-dot`, `.nf-sheet-backdrop` + `.nf-sheet` + `.nf-sheet-option`, `.nf-switch-row`, `.nf-toast`.
 
-## Screen Patterns (`screens.css`)
-- **Home**: Minimal sticky top bar (`M` logo, Cast, Search, Settings) -> Row 1 Scope (`Movies`, `TV Shows`, `My List`, curated `Lists ▾`, `🎲 Surprise`) -> Row 2 Refine (`Genre ▾`, `Year ▾`, `★ 8.0+ ▾`, `Sort ▾`, `Reset`, hidden on `My List`) -> portrait 3:4 Hero Billboard (`Play` + `+ My List`) -> `Continue Watching` rail -> `New Episodes` rail -> 3-column `.nf-grid-3` catalog.
-- **Themes**: Dark (OLED Night, default) and Light (Day, `#f6f6f7` / `#ffffff` surfaces, high-contrast `#111111` primary Play button), controlled via `data-theme="dark"|"light"` and synced automatically with Android system dark mode when set to `Auto`.
-- **Localization**: Full English (`en`) and Russian (`ru`) UI strings live in `i18n.js` and switch live via `data-i18n` + `AppI18n.t()`.
-- **Search**: Dedicated screen triggered by the top-right magnifying glass, with back button, full-width dark search bar, recent search pills, and 3-column poster grid.
-- **Movie / Series Details** (top bar hidden): 16:9 widescreen backdrop (overlay Back, Cast, Trailer chip) -> Title + inline metadata (`IMDb ★`, year, runtime, `HD`, `CC`) -> full-width white `Play` + dark `Download` -> 1-line compact stream options strip (Quality / Audio / CC / Season / Episode) -> collapsible synopsis + inline Starring/Director -> 4-icon `.nf-action-bar` (`My List`, `Rate`, `Share`, `Watched`) -> red-bar `.nf-tabs` (`Episodes` | `More Like This` | `Details`).
-- **Downloads & TV Remote**: Reuse `.nf-btn`, `.nf-progress`, `.nf-slider`, `.nf-badge`, `.nf-empty`, and `.nf-sheet`.
-- **Bottom Navigation**: Flat `#121212` `.nf-bottom-nav` bar with 4 items (`Home`, `Downloads`, `Remote`, `Browser`).
+## Screen Patterns (`screens.css` & `tv.css`)
+- **Home**: Sticky top bar (`M` logo, Surprise, Cast, Search, Settings) -> Scope tabs (`Movies`, `TV Shows`, `My List`) -> Refine filter row (`Genre`, `Year`, `Rating`, `Hide seen`, `Reset`) -> clickable Hero Banner -> `Continue Watching` rail -> Official IMDb rails, `Picked for You`, and Genre rails.
+- **Themes**: Dark (OLED Night, default) and Light (Day), controlled via `data-theme="dark"|"light"` and synced with Android system dark mode when set to `Auto`.
+- **Localization**: Full English (`en`) and Russian (`ru`) UI strings in `i18n.js`, switched live via `data-i18n` + `AppI18n.t()`.
+- **Search**: Dedicated screen with instant search bar, recent search pills, and 3-column poster grid.
+- **Movie / Series Details** (top bar hidden): 16:9 widescreen backdrop (overlay Back, Cast, Trailer chip) -> Title + inline metadata (`IMDb ★`, year, runtime or season count, genres, quality) -> full-width white `Play` + dark `Download` -> compact stream options strip (Quality / unified Audio / CC / Season / Episode) -> synopsis + Starring/Director -> `.nf-action-bar` (`My List`, `Rate`, `Share`, `TV App`) -> red-bar `.nf-tabs` (`Episodes` | `More Like This` | `Details`).
+- **History, Downloads & TV Remote**: Reuse `.nf-btn`, `.nf-progress`, `.nf-slider`, `.nf-badge`, `.nf-empty`, and `.nf-sheet`. Remote volume bar uses `−` / `Mute` / `+` buttons.
+- **Bottom Navigation (Phone)**: Flat `.nf-bottom-nav` bar with 4 items (`Home`, `History`, `Downloads`, `Remote`). On Google TV, replaced by the left `.tv-sidebar`.

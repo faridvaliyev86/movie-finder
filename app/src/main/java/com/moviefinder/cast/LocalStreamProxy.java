@@ -127,9 +127,31 @@ public final class LocalStreamProxy {
         }
     }
 
+    private static final class PrefetchTask implements Runnable {
+        final String urlKey;
+        final java.util.concurrent.CompletableFuture<PrefetchedSegment> future;
+        final java.util.concurrent.atomic.AtomicBoolean cancelled = new java.util.concurrent.atomic.AtomicBoolean(false);
+        final Runnable body;
+
+        PrefetchTask(String urlKey, java.util.concurrent.CompletableFuture<PrefetchedSegment> future, Runnable body) {
+            this.urlKey = urlKey;
+            this.future = future;
+            this.body = body;
+        }
+
+        @Override
+        public void run() {
+            if (cancelled.get()) {
+                future.complete(null);
+                return;
+            }
+            body.run();
+        }
+    }
+
     private final Map<String, CachedDns> dnsGuardCache = new java.util.concurrent.ConcurrentHashMap<>();
     private final Map<String, java.util.Set<String>> allowedSegmentUrls = new java.util.concurrent.ConcurrentHashMap<>();
-    private final Map<String, List<String>> segmentOrderByToken = new java.util.concurrent.ConcurrentHashMap<>();
+    private final Map<String, Map<String, List<String>>> nextSegmentsByToken = new java.util.concurrent.ConcurrentHashMap<>();
     private final Map<String, java.util.concurrent.CompletableFuture<PrefetchedSegment>> prefetchCache =
         Collections.synchronizedMap(
             new LinkedHashMap<String, java.util.concurrent.CompletableFuture<PrefetchedSegment>>(8, 0.75f, true) {
@@ -139,11 +161,42 @@ public final class LocalStreamProxy {
                 }
             }
         );
-    private final ExecutorService prefetchPool = new java.util.concurrent.ThreadPoolExecutor(
-        0, 2, 30L, java.util.concurrent.TimeUnit.SECONDS,
-        new java.util.concurrent.LinkedBlockingQueue<>(8),
-        new java.util.concurrent.ThreadPoolExecutor.DiscardOldestPolicy()
-    );
+    private final java.util.concurrent.ThreadPoolExecutor prefetchPool = createPrefetchPool();
+
+    private java.util.concurrent.ThreadPoolExecutor createPrefetchPool() {
+        java.util.concurrent.ThreadPoolExecutor pool = new java.util.concurrent.ThreadPoolExecutor(
+            2, 2, 30L, java.util.concurrent.TimeUnit.SECONDS,
+            new java.util.concurrent.LinkedBlockingQueue<>(8),
+            (rejected, executor) -> {
+                if (executor.isShutdown()) {
+                    if (rejected instanceof PrefetchTask) {
+                        PrefetchTask pt = (PrefetchTask) rejected;
+                        prefetchCache.remove(pt.urlKey, pt.future);
+                        pt.future.complete(null);
+                    }
+                    return;
+                }
+                Runnable oldest = executor.getQueue().poll();
+                if (oldest instanceof PrefetchTask) {
+                    PrefetchTask pt = (PrefetchTask) oldest;
+                    pt.cancelled.set(true);
+                    prefetchCache.remove(pt.urlKey, pt.future);
+                    pt.future.complete(null);
+                }
+                if (!executor.getQueue().offer(rejected)) {
+                    if (rejected instanceof PrefetchTask) {
+                        PrefetchTask pt = (PrefetchTask) rejected;
+                        pt.cancelled.set(true);
+                        prefetchCache.remove(pt.urlKey, pt.future);
+                        pt.future.complete(null);
+                    }
+                }
+            }
+        );
+        pool.allowCoreThreadTimeOut(true);
+        return pool;
+    }
+
     private final Map<String, StreamConfig> sessions = Collections.synchronizedMap(
         new LinkedHashMap<String, StreamConfig>(32, 0.75f, true) {
             @Override
@@ -151,7 +204,7 @@ public final class LocalStreamProxy {
                 if (size() > MAX_SESSIONS) {
                     if (eldest != null && eldest.getKey() != null) {
                         allowedSegmentUrls.remove(eldest.getKey());
-                        segmentOrderByToken.remove(eldest.getKey());
+                        nextSegmentsByToken.remove(eldest.getKey());
                     }
                     return true;
                 }
@@ -333,8 +386,13 @@ public final class LocalStreamProxy {
         lastClientRequestAtMs = 0L;
         sessions.clear();
         allowedSegmentUrls.clear();
-        segmentOrderByToken.clear();
-        prefetchCache.clear();
+        nextSegmentsByToken.clear();
+        synchronized (prefetchCache) {
+            for (java.util.concurrent.CompletableFuture<PrefetchedSegment> fut : prefetchCache.values()) {
+                if (fut != null) fut.complete(null);
+            }
+            prefetchCache.clear();
+        }
         if (serverSocket != null) {
             try {
                 serverSocket.close();
@@ -1200,24 +1258,23 @@ public final class LocalStreamProxy {
 
     private void scheduleLookaheadPrefetch(String token, String currentUrl, StreamConfig cfg) {
         if (token == null || currentUrl == null || cfg == null) return;
-        List<String> order = segmentOrderByToken.get(token);
-        if (order == null || order.isEmpty()) return;
-        int idx = order.indexOf(currentUrl);
-        if (idx < 0) return;
-        int limit = Math.min(order.size(), idx + 1 + LOOKAHEAD_COUNT);
-        for (int i = idx + 1; i < limit; i++) {
-            final String nextUrl = order.get(i);
+        Map<String, List<String>> nextMap = nextSegmentsByToken.get(token);
+        if (nextMap == null || nextMap.isEmpty()) return;
+        List<String> nextList = nextMap.get(currentUrl);
+        if (nextList == null || nextList.isEmpty()) return;
+        for (final String nextUrl : nextList) {
             synchronized (prefetchCache) {
                 if (prefetchCache.containsKey(nextUrl)) continue;
                 java.util.concurrent.CompletableFuture<PrefetchedSegment> fut = new java.util.concurrent.CompletableFuture<>();
                 prefetchCache.put(nextUrl, fut);
-                prefetchPool.execute(() -> {
+                PrefetchTask task = new PrefetchTask(nextUrl, fut, () -> {
                     PrefetchedSegment result = fetchSegmentForPrefetch(nextUrl, cfg);
                     if (result == null) {
                         prefetchCache.remove(nextUrl, fut);
                     }
                     fut.complete(result);
                 });
+                prefetchPool.execute(task);
             }
         }
     }
@@ -1280,7 +1337,20 @@ public final class LocalStreamProxy {
         java.util.Set<String> allowed = allowedSegmentUrls.computeIfAbsent(token, k -> java.util.concurrent.ConcurrentHashMap.newKeySet());
         List<String> mediaSegs = extractMediaSegmentsFromPlaylist(playlist, baseUrl);
         if (!mediaSegs.isEmpty()) {
-            segmentOrderByToken.put(token, mediaSegs);
+            // Index per-segment lookahead so video & audio media playlists under the same token coexist cleanly
+            Map<String, List<String>> nextMap = nextSegmentsByToken.computeIfAbsent(
+                token, k -> new java.util.concurrent.ConcurrentHashMap<>()
+            );
+            for (int i = 0; i < mediaSegs.size(); i++) {
+                int end = Math.min(mediaSegs.size(), i + 1 + LOOKAHEAD_COUNT);
+                if (i + 1 < end) {
+                    List<String> following = new ArrayList<>(end - (i + 1));
+                    for (int j = i + 1; j < end; j++) {
+                        following.add(mediaSegs.get(j));
+                    }
+                    nextMap.put(mediaSegs.get(i), following);
+                }
+            }
         }
         StringBuilder out = new StringBuilder(playlist.length() + 512);
         String[] lines = playlist.split("\\r?\\n");
