@@ -823,3 +823,27 @@ test('v7.21.0 audit fixes: guessLangCode export, episode-isolated Continue merge
   assert.equal(imdb.matchPreferredAudio(tracks, 'russian').id, '3');
   assert.equal(imdb.matchPreferredAudio([tracks[0], tracks[1]], 'russian'), null);
 });
+
+test('v7.24.0 Kids age limit filtering and curated Kids collection', () => {
+  assert.ok(Array.isArray(imdb.KIDS_COLLECTION) && imdb.KIDS_COLLECTION.length >= 20);
+  const gMovie = imdb.normalizeYtsMovie({ id: 1, imdb_code: 'tt0114709', title_english: 'Toy Story', year: 1995, rating: 8.3, genres: ['Animation', 'Adventure'], mpa_rating: 'G' });
+  const pgMovie = imdb.normalizeYtsMovie({ id: 2, imdb_code: 'tt2096673', title_english: 'Inside Out', year: 2015, rating: 8.1, genres: ['Animation', 'Comedy'], mpa_rating: 'PG' });
+  const pg13Movie = imdb.normalizeYtsMovie({ id: 3, imdb_code: 'tt4633694', title_english: 'Spider-Man: Into the Spider-Verse', year: 2018, rating: 8.4, genres: ['Animation', 'Action'], mpa_rating: 'PG-13' });
+  const rMovie = imdb.normalizeYtsMovie({ id: 4, imdb_code: 'tt1700841', title_english: 'Sausage Party', year: 2016, rating: 6.1, genres: ['Animation', 'Comedy'], mpa_rating: 'R' });
+  const southPark = { imdbId: 'tt0121955', title: 'South Park', year: 1997, rating: 8.7, genres: ['Animation', 'Comedy'], type: 'series' };
+
+  assert.equal(imdb.isAllowedForKidsAge(gMovie, '6'), true);
+  assert.equal(imdb.isAllowedForKidsAge(pgMovie, '6'), false);
+  assert.equal(imdb.isAllowedForKidsAge(pgMovie, '9'), true);
+  assert.equal(imdb.isAllowedForKidsAge(pg13Movie, '9'), false);
+  assert.equal(imdb.isAllowedForKidsAge(pg13Movie, '12'), true);
+  assert.equal(imdb.isAllowedForKidsAge(rMovie, '0'), false);
+  assert.equal(imdb.isAllowedForKidsAge(southPark, '0'), false);
+
+  const age6Curated = imdb.filterKidsItems(imdb.KIDS_COLLECTION, '6');
+  const age12Curated = imdb.filterKidsItems(imdb.KIDS_COLLECTION, '12');
+  assert.ok(age6Curated.some(x => x.title === 'Bluey'));
+  assert.ok(!age6Curated.some(x => x.title === 'Home Alone'));
+  assert.ok(age12Curated.some(x => x.title === 'Home Alone'));
+  assert.ok(age12Curated.length > age6Curated.length);
+});

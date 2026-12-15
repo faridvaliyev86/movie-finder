@@ -91,6 +91,137 @@
     };
   }
 
+  function makeKidsItem(imdbId, title, year, rating, genres, type, ageTier) {
+    const it = makeCuratedItem(imdbId, title, year, rating, genres, type);
+    it.ageTier = Number(ageTier) || 9;
+    it.mpaRating = it.ageTier <= 6 ? 'G' : (it.ageTier <= 9 ? 'PG' : 'PG-13');
+    return it;
+  }
+
+  const KIDS_COLLECTION = [
+    makeKidsItem('tt0114709', 'Toy Story', 1995, 8.3, ['Animation', 'Adventure', 'Comedy'], 'movie', 6),
+    makeKidsItem('tt0266543', 'Finding Nemo', 2003, 8.2, ['Animation', 'Adventure', 'Comedy'], 'movie', 6),
+    makeKidsItem('tt0096283', 'My Neighbor Totoro', 1988, 8.1, ['Animation', 'Comedy', 'Family'], 'movie', 6),
+    makeKidsItem('tt0110357', 'The Lion King', 1994, 8.5, ['Animation', 'Adventure', 'Drama'], 'movie', 6),
+    makeKidsItem('tt0198781', 'Monsters, Inc.', 2001, 8.1, ['Animation', 'Adventure', 'Comedy'], 'movie', 6),
+    makeKidsItem('tt0910970', 'WALL-E', 2008, 8.4, ['Animation', 'Adventure', 'Family'], 'movie', 6),
+    makeKidsItem('tt4468740', 'Paddington 2', 2017, 7.8, ['Adventure', 'Comedy', 'Family'], 'movie', 6),
+    makeKidsItem('tt0382932', 'Ratatouille', 2007, 8.1, ['Animation', 'Adventure', 'Comedy'], 'movie', 6),
+    makeKidsItem('tt29623480', 'The Wild Robot', 2024, 8.2, ['Animation', 'Sci-Fi'], 'movie', 6),
+    makeKidsItem('tt7678620', 'Bluey', 2018, 9.3, ['Animation', 'Family'], 'series', 6),
+    makeKidsItem('tt0983983', 'Shaun the Sheep', 2007, 8.2, ['Animation', 'Comedy', 'Family'], 'series', 6),
+    makeKidsItem('tt0426769', 'Peppa Pig', 2004, 6.4, ['Animation', 'Family'], 'series', 6),
+    makeKidsItem('tt1884856', 'Masha and the Bear', 2009, 7.5, ['Animation', 'Comedy', 'Family'], 'series', 6),
+    makeKidsItem('tt0435761', 'Toy Story 3', 2010, 8.3, ['Animation', 'Adventure', 'Comedy'], 'movie', 9),
+    makeKidsItem('tt2096673', 'Inside Out', 2015, 8.1, ['Animation', 'Adventure', 'Comedy'], 'movie', 9),
+    makeKidsItem('tt2380307', 'Coco', 2017, 8.4, ['Animation', 'Adventure', 'Family'], 'movie', 9),
+    makeKidsItem('tt1049413', 'Up', 2009, 8.3, ['Animation', 'Adventure', 'Comedy'], 'movie', 9),
+    makeKidsItem('tt0892769', 'How to Train Your Dragon', 2010, 8.1, ['Animation', 'Action', 'Adventure'], 'movie', 9),
+    makeKidsItem('tt2948356', 'Zootopia', 2016, 8.0, ['Animation', 'Adventure', 'Comedy'], 'movie', 9),
+    makeKidsItem('tt0317705', 'The Incredibles', 2004, 8.0, ['Animation', 'Action', 'Adventure'], 'movie', 9),
+    makeKidsItem('tt0441773', 'Kung Fu Panda', 2008, 7.6, ['Animation', 'Action', 'Adventure'], 'movie', 9),
+    makeKidsItem('tt0099785', 'Home Alone', 1990, 7.7, ['Comedy', 'Family'], 'movie', 9),
+    makeKidsItem('tt4772188', 'Flow', 2024, 7.9, ['Animation', 'Adventure', 'Family'], 'movie', 9),
+    makeKidsItem('tt0245429', 'Spirited Away', 2001, 8.6, ['Animation', 'Adventure', 'Family'], 'movie', 9),
+    makeKidsItem('tt0417299', 'Avatar: The Last Airbender', 2005, 9.3, ['Animation', 'Action', 'Adventure'], 'series', 9),
+    makeKidsItem('tt1865718', 'Gravity Falls', 2012, 8.9, ['Animation', 'Adventure', 'Comedy'], 'series', 9),
+    makeKidsItem('tt5531466', 'DuckTales', 2017, 8.3, ['Animation', 'Action', 'Adventure'], 'series', 9),
+    makeKidsItem('tt3718778', 'Over the Garden Wall', 2014, 8.7, ['Animation', 'Adventure', 'Drama'], 'series', 9),
+    makeKidsItem('tt4633694', 'Spider-Man: Into the Spider-Verse', 2018, 8.4, ['Animation', 'Action', 'Adventure'], 'movie', 12),
+    makeKidsItem('tt0241527', "Harry Potter and the Sorcerer's Stone", 2001, 7.7, ['Adventure', 'Family', 'Fantasy'], 'movie', 12),
+    makeKidsItem('tt7979580', 'The Mitchells vs. the Machines', 2021, 7.6, ['Animation', 'Adventure', 'Comedy'], 'movie', 12),
+    makeKidsItem('tt0126029', 'Shrek', 2001, 7.9, ['Animation', 'Adventure', 'Comedy'], 'movie', 12),
+    makeKidsItem('tt0083866', 'E.T. the Extra-Terrestrial', 1982, 7.9, ['Adventure', 'Family', 'Sci-Fi'], 'movie', 12),
+    makeKidsItem('tt0088763', 'Back to the Future', 1985, 8.5, ['Adventure', 'Comedy', 'Sci-Fi'], 'movie', 12),
+    makeKidsItem('tt0325980', 'Pirates of the Caribbean: The Curse of the Black Pearl', 2003, 8.1, ['Action', 'Adventure', 'Fantasy'], 'movie', 12),
+    makeKidsItem('tt1305826', 'Adventure Time', 2010, 8.6, ['Animation', 'Action', 'Adventure'], 'series', 12),
+    makeKidsItem('tt8050756', 'The Owl House', 2020, 8.5, ['Animation', 'Action', 'Adventure'], 'series', 12),
+    makeKidsItem('tt0343314', 'Teen Titans', 2003, 7.9, ['Animation', 'Action', 'Adventure'], 'series', 12)
+  ];
+
+  const ADULT_ANIMATION_BLOCKLIST = [
+    'south park', 'rick and morty', 'bojack horseman', 'family guy', 'american dad',
+    'big mouth', 'sausage party', 'hazbin hotel', 'helluva boss', 'invincible',
+    'attack on titan', 'chainsaw man', 'tokyo ghoul', 'berserk', 'death note',
+    'demon slayer', 'jujutsu kaisen', 'love, death', 'love death', 'blue eye samurai',
+    'vox machina', 'castlevania', 'archer', 'aqua teen', 'beavis and butt-head',
+    'robot chicken', 'harley quinn', 'peacemaker', 'creature commandos', 'smiling friends',
+    'happy tree friends', 'fritz the cat', 'heavy metal', 'akira', 'perfect blue',
+    'paprika', 'grave of the fireflies', 'watership down', 'plague dogs', 'felidae',
+    'anomalisa', 'mad god', 'when the wind blows', 'neon genesis evangelion',
+    'made in abyss', 'elfen lied', 'devilman', 'goblin slayer', 'arcane',
+    'deadpool', 'logan', 'joker', 'the boys', 'euphoria', 'game of thrones',
+    'house of the dragon', 'breaking bad', 'dexter'
+  ];
+
+  const TEEN_ANIMATION_LIST = ['the simpsons', 'futurama', "bob's burgers"];
+
+  function parseKidsAgeLimit(kidsAge) {
+    const raw = String(kidsAge == null ? '9' : kidsAge).trim().toLowerCase();
+    if (raw === '0' || raw === 'all') return 13;
+    if (raw === '6') return 6;
+    if (raw === '12') return 12;
+    return 9;
+  }
+
+  function isAllowedForKidsAge(item, kidsAge) {
+    if (!item || !item.title) return false;
+    const maxAge = parseKidsAgeLimit(kidsAge);
+    const titleLower = String(item.title || '').toLowerCase();
+    for (let i = 0; i < ADULT_ANIMATION_BLOCKLIST.length; i++) {
+      if (titleLower.includes(ADULT_ANIMATION_BLOCKLIST[i])) return false;
+    }
+    if (maxAge < 12) {
+      for (let i = 0; i < TEEN_ANIMATION_LIST.length; i++) {
+        if (titleLower.includes(TEEN_ANIMATION_LIST[i])) return false;
+      }
+    }
+    if (Number(item.ageTier) > 0 && Number(item.ageTier) > maxAge) return false;
+
+    const genres = (Array.isArray(item.genres) ? item.genres : []).map(g => String(g).toLowerCase());
+    const hasAnimation = genres.includes('animation');
+    const hasFamily = genres.includes('family');
+    const alwaysUnsafeGenres = ['horror', 'thriller', 'crime', 'war', 'adult', 'erotic', 'film-noir'];
+    for (let i = 0; i < alwaysUnsafeGenres.length; i++) {
+      if (genres.includes(alwaysUnsafeGenres[i])) return false;
+    }
+    if (maxAge <= 9) {
+      if (genres.includes('mystery')) return false;
+      if ((genres.includes('action') || genres.includes('sci-fi')) && !hasAnimation && !hasFamily) return false;
+    }
+    if (maxAge <= 6 && !Number(item.ageTier)) {
+      if (genres.includes('action') || genres.includes('drama')) return false;
+    }
+
+    const mpa = String(item.mpaRating || '').trim().toUpperCase();
+    if (mpa) {
+      if (mpa === 'R' || mpa === 'NC-17' || mpa === 'TV-MA' || mpa === 'X' || mpa === '18'
+          || mpa === '16' || mpa === '15' || mpa === 'UNRATED' || mpa === 'NOT RATED') {
+        return false;
+      }
+      if ((mpa === 'PG-13' || mpa === 'TV-14' || mpa === '12' || mpa === '12A') && maxAge < 12) return false;
+      if ((mpa === 'PG' || mpa === 'TV-PG' || mpa === 'TV-Y7' || mpa === 'TV-Y7-FV') && maxAge <= 6) return false;
+    }
+
+    if (!Number(item.ageTier) && !hasAnimation && !hasFamily) return false;
+    return true;
+  }
+
+  function filterKidsItems(items, kidsAge) {
+    const out = [];
+    const seen = new Set();
+    const list = Array.isArray(items) ? items : [];
+    for (let i = 0; i < list.length; i++) {
+      const it = list[i];
+      if (!isAllowedForKidsAge(it, kidsAge)) continue;
+      const k = it.imdbId || (String(it.title).toLowerCase() + ':' + (it.year || 0));
+      if (seen.has(k)) continue;
+      seen.add(k);
+      out.push(it);
+    }
+    return out;
+  }
+
   const CURATED_COLLECTIONS = {
     oscar: [
       makeCuratedItem('tt28607951', 'Anora', 2024, 7.5, ['Comedy', 'Drama', 'Romance']),
@@ -301,6 +432,7 @@
       backdropUrl: hdBackdropUrl(imdbId, m.background_image_original || m.background_image || ''),
       description: m.synopsis || m.summary || '',
       runtimeMin: parseRuntimeMinutes(m.runtime),
+      mpaRating: m.mpa_rating ? String(m.mpa_rating).trim() : '',
       popularity: (Number(m.like_count) || 0) + (Number(m.download_count) || 0) * 0.01
     };
   }
@@ -1347,6 +1479,9 @@
     GENRES,
     YEARS,
     CURATED_COLLECTIONS,
+    KIDS_COLLECTION,
+    isAllowedForKidsAge,
+    filterKidsItems,
     hdPosterUrl,
     hdBackdropUrl,
     matchesYearFilter,

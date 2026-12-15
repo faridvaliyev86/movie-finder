@@ -500,7 +500,7 @@
     isWebApp: function () { return true; },
     isIosApp: function () { return true; },
     isTvMode: function () { return false; },
-    getAppVersion: function () { return '7.23.2'; },
+    getAppVersion: function () { return '7.24.0'; },
     isSystemDarkTheme: function () {
       return Boolean(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
     },

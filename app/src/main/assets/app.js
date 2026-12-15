@@ -150,6 +150,7 @@
     homeNavPills: document.getElementById('homeNavPills'),
     pillMovies: document.getElementById('pillMovies'),
     pillSeries: document.getElementById('pillSeries'),
+    pillKids: document.getElementById('pillKids'),
     watchlistPresetBtn: document.getElementById('watchlistPresetBtn'),
     filtersRow: document.getElementById('filtersRow'),
     wifiOnlyDlCheck: document.getElementById('wifiOnlyDlCheck'),
@@ -312,6 +313,7 @@
     sheetList: document.getElementById('sheetList'),
     settingsDialog: document.getElementById('settingsDialog'),
     themeModeSelect: document.getElementById('themeModeSelect'),
+    kidsAgeSelect: document.getElementById('kidsAgeSelect'),
     appLangSelect: document.getElementById('appLangSelect'),
     prefAudioSelect: document.getElementById('prefAudioSelect'),
     prefQualitySelect: document.getElementById('prefQualitySelect'),
@@ -365,6 +367,7 @@
           : imdb.defaultPrefAudioForLang(lang),
         prefQuality: saved.prefQuality || 'best',
         prefSub: saved.prefSub || 'off',
+        kidsAge: ['6', '9', '12', '0'].includes(String(saved.kidsAge || '')) ? String(saved.kidsAge) : '9',
         theme: (saved.theme === 'light' || saved.theme === 'dark') ? saved.theme : 'auto',
         lang: lang
       };
@@ -383,6 +386,7 @@
         prefAudio: imdb.defaultPrefAudioForLang('en'),
         prefQuality: 'best',
         prefSub: 'off',
+        kidsAge: '9',
         theme: 'auto',
         lang: 'en'
       };
@@ -1102,17 +1106,18 @@
     const ni = loadNotInterested();
     const wantSeries = queryState.scope === 'series';
     const wantMovies = queryState.scope === 'movies';
-    const matchesScope = (x) => wantSeries ? isSeriesItem(x) : (wantMovies ? !isSeriesItem(x) : true);
+    const wantKids = queryState.scope === 'kids';
+    const matchesScope = (x) => wantKids
+      ? (imdb.isAllowedForKidsAge ? imdb.isAllowedForKidsAge(x, settings.kidsAge) : false)
+      : (wantSeries ? isSeriesItem(x) : (wantMovies ? !isSeriesItem(x) : true));
 
-    // When Personal ML sync is active, roll from top 45 unwatched ML picks for this tab first.
-    if (getActiveMlData()) {
+    // When Personal ML sync is active, roll from top 45 unwatched ML picks for this tab first (never on Kids).
+    if (!wantKids && getActiveMlData()) {
       const mlPool = getMlItemsForCurrentLibrary(wantSeries ? 'series' : (wantMovies ? 'movie' : ''))
         .filter(x => matchesScope(x) && !isItemSeen(x) && !ni[getTitleKey(x)])
         .slice(0, 45);
       if (mlPool.length > 0) {
         const picked = mlPool[Math.floor(Math.random() * mlPool.length)];
-        const rText = picked.ratingText ? (' (★ ' + picked.ratingText + ')') : '';
-        showToast(t('toastPicked', { title: picked.title + rText }));
         openMovieDetails(picked);
         return;
       }
@@ -1130,16 +1135,21 @@
         rawPool.push(it);
       }
     };
-    pushAll(displayedItems);
-    pushAll(forYouItems);
-    pushAll(cachedDefaultPopular);
-    pushAll(loadWatchlist());
-    if (typeof genreRailCache !== 'undefined') {
-      for (const arr of genreRailCache.values()) pushAll(arr);
-    }
-    for (const colKey of Object.keys(imdb.CURATED_COLLECTIONS || {})) {
-      if (colKey === 'bottom') continue;
-      pushAll(imdb.CURATED_COLLECTIONS[colKey]);
+    if (wantKids) {
+      pushAll(imdb.KIDS_COLLECTION);
+      pushAll(displayedItems);
+    } else {
+      pushAll(displayedItems);
+      pushAll(forYouItems);
+      pushAll(cachedDefaultPopular);
+      pushAll(loadWatchlist());
+      if (typeof genreRailCache !== 'undefined') {
+        for (const arr of genreRailCache.values()) pushAll(arr);
+      }
+      for (const colKey of Object.keys(imdb.CURATED_COLLECTIONS || {})) {
+        if (colKey === 'bottom') continue;
+        pushAll(imdb.CURATED_COLLECTIONS[colKey]);
+      }
     }
     let pool = rawPool.filter(x =>
       matchesScope(x)
@@ -1158,8 +1168,6 @@
       return;
     }
     const picked = pool[Math.floor(Math.random() * pool.length)];
-    const rText = picked.ratingText ? (' (★ ' + picked.ratingText + ')') : '';
-    showToast(t('toastPicked', { title: picked.title + rText }));
     openMovieDetails(picked);
   }
 
@@ -1572,7 +1580,7 @@
         renderHomeRails();
         renderForYouRail();
         if (queryState.scope === 'watchlist') runImdbQuery(false);
-        else if (displayedItems.length > 0 && !isDefaultHomeView() && !isDefaultSeriesView()) renderMovieCards(displayedItems);
+        else if (displayedItems.length > 0 && !isDefaultHomeView() && !isDefaultSeriesView() && !isDefaultKidsView()) renderMovieCards(displayedItems);
       }
       if (currentMovie && (uiDirty || playbackChanged)) renderMovieHeader();
       return newRatings;
@@ -6085,6 +6093,11 @@
       queryState.type = '';
       queryState.minRating = '';
       queryState.sort = 'popular';
+    } else if (scope === 'kids') {
+      queryState.collection = '';
+      queryState.type = '';
+      queryState.minRating = '';
+      queryState.sort = 'popular';
     } else if (scope === 'series') {
       queryState.collection = '';
       queryState.type = 'series';
@@ -6137,6 +6150,17 @@
 
   function isDefaultSeriesView() {
     return queryState.scope === 'series'
+      && !queryState.person
+      && !queryState.runtime
+      && !queryState.query
+      && !queryState.genre
+      && !queryState.year
+      && !queryState.minRating
+      && queryState.sort === 'popular';
+  }
+
+  function isDefaultKidsView() {
+    return queryState.scope === 'kids'
       && !queryState.person
       && !queryState.runtime
       && !queryState.query
@@ -6240,7 +6264,7 @@
     // Hide Refine row on My List so My List stays clean
     els.filtersRow.hidden = queryState.scope === 'watchlist' || Boolean(queryState.person);
     if (els.mainResultsSection) {
-      els.mainResultsSection.hidden = isDefaultHomeView() || isDefaultSeriesView();
+      els.mainResultsSection.hidden = isDefaultHomeView() || isDefaultSeriesView() || isDefaultKidsView();
     }
     syncHideWatchedButtons();
     renderMyListFiltersRow();
@@ -6756,7 +6780,8 @@
     if (!els.homeRailsContainer) return;
     const onMovies = isDefaultHomeView();
     const onSeries = isDefaultSeriesView();
-    if (!onMovies && !onSeries) {
+    const onKids = isDefaultKidsView();
+    if (!onMovies && !onSeries && !onKids) {
       genreRailsSeq++;
       els.homeRailsContainer.hidden = true;
       return;
@@ -6784,6 +6809,79 @@
       }
     });
     els.homeRailsContainer.textContent = '';
+
+    if (onKids) {
+      const kidsAge = settings.kidsAge || '9';
+      const kidsVisible = (arr) => (imdb.filterKidsItems ? imdb.filterKidsItems(arr, kidsAge) : (arr || []))
+        .filter(x => !ni[getTitleKey(x)] && (!settings.hideWatched || !isItemSeen(x)));
+      const baseKids = kidsVisible(imdb.KIDS_COLLECTION || []);
+      const kidsMovies = baseKids.filter(x => !isSeriesItem(x));
+      const kidsSeries = baseKids.filter(x => isSeriesItem(x));
+      const kidsAdventure = baseKids.filter(x => Array.isArray(x.genres) && (x.genres.includes('Adventure') || x.genres.includes('Fantasy')));
+      if (baseKids.length) els.homeRailsContainer.appendChild(buildRailSection(t('kidsRailTopPicks'), baseKids));
+      const moviesSlot = document.createElement('div');
+      moviesSlot.className = 'nf-genre-slot';
+      els.homeRailsContainer.appendChild(moviesSlot);
+      if (kidsMovies.length) moviesSlot.appendChild(buildRailSection(t('kidsRailMovies'), kidsMovies));
+      const seriesSlot = document.createElement('div');
+      seriesSlot.className = 'nf-genre-slot';
+      els.homeRailsContainer.appendChild(seriesSlot);
+      if (kidsSeries.length) seriesSlot.appendChild(buildRailSection(t('kidsRailSeries'), kidsSeries));
+      if (kidsAdventure.length) els.homeRailsContainer.appendChild(buildRailSection(t('kidsRailAdventure'), kidsAdventure));
+      els.homeRailsContainer.hidden = false;
+
+      const cacheKey = 'kids:' + kidsAge;
+      const cachedExtra = genreRailCache.get(cacheKey);
+      if (cachedExtra && cachedExtra.length) {
+        const visExtra = kidsVisible(cachedExtra);
+        const mergedMovies = imdb.filterKidsItems(kidsMovies.concat(visExtra.filter(x => !isSeriesItem(x))), kidsAge);
+        const mergedSeries = imdb.filterKidsItems(kidsSeries.concat(visExtra.filter(x => isSeriesItem(x))), kidsAge);
+        if (mergedMovies.length > kidsMovies.length) {
+          moviesSlot.textContent = '';
+          moviesSlot.appendChild(buildRailSection(t('kidsRailMovies'), mergedMovies));
+        }
+        if (mergedSeries.length > kidsSeries.length) {
+          seriesSlot.textContent = '';
+          seriesSlot.appendChild(buildRailSection(t('kidsRailSeries'), mergedSeries));
+        }
+      } else if (imdb.filterKidsItems) {
+        Promise.all([
+          fetchJsonSafe(imdb.buildYtsUrl({ type: 'movie', genre: 'Animation', sort: 'rating', page: 1 })),
+          fetchJsonSafe(imdb.buildYtsUrl({ type: 'movie', genre: 'Family', sort: 'popular', page: 1 })),
+          fetchJsonSafe(imdb.buildCinemetaUrls({ type: 'series', genre: 'Animation', sort: 'popular', page: 1 })[0])
+        ]).then(([yAnim, yFam, cAnim]) => {
+          if (seq !== genreRailsSeq) return;
+          const extra = [];
+          if (yAnim && yAnim.data && Array.isArray(yAnim.data.movies)) {
+            for (const m of yAnim.data.movies) extra.push(imdb.normalizeYtsMovie(m));
+          }
+          if (yFam && yFam.data && Array.isArray(yFam.data.movies)) {
+            for (const m of yFam.data.movies) extra.push(imdb.normalizeYtsMovie(m));
+          }
+          if (cAnim && Array.isArray(cAnim.metas)) {
+            for (const m of cAnim.metas) extra.push(imdb.normalizeCinemetaItem(m, 'series'));
+          }
+          const safeExtra = imdb.filterKidsItems(extra, kidsAge);
+          genreRailCache.set(cacheKey, safeExtra);
+          const visExtra = safeExtra.filter(x => !ni[getTitleKey(x)] && (!settings.hideWatched || !isItemSeen(x)));
+          if (moviesSlot.isConnected) {
+            const mergedMovies = imdb.filterKidsItems(kidsMovies.concat(visExtra.filter(x => !isSeriesItem(x))), kidsAge);
+            if (mergedMovies.length) {
+              moviesSlot.textContent = '';
+              moviesSlot.appendChild(buildRailSection(t('kidsRailMovies'), mergedMovies));
+            }
+          }
+          if (seriesSlot.isConnected) {
+            const mergedSeries = imdb.filterKidsItems(kidsSeries.concat(visExtra.filter(x => isSeriesItem(x))), kidsAge);
+            if (mergedSeries.length) {
+              seriesSlot.textContent = '';
+              seriesSlot.appendChild(buildRailSection(t('kidsRailSeries'), mergedSeries));
+            }
+          }
+        }).catch(() => {});
+      }
+      return;
+    }
 
     // 1. Official IMDb Lists only (zero made-up lists)
     const imdbSpecs = onSeries
@@ -6880,7 +6978,7 @@
     }
     const base = queryState.scope === 'collection' && COLLECTION_CONFIGS[queryState.collectionKey]
       ? t(COLLECTION_CONFIGS[queryState.collectionKey].shortKey)
-      : (queryState.scope === 'series' ? t('scopeSeries') : t('scopeMovies'));
+      : (queryState.scope === 'kids' ? t('scopeKids') : (queryState.scope === 'series' ? t('scopeSeries') : t('scopeMovies')));
     const extras = [];
     if (queryState.genre) extras.push(i18n ? i18n.translateGenre(queryState.genre) : queryState.genre);
     if (queryState.year) {
@@ -6940,7 +7038,7 @@
       zeroVisibleAppendPages = 0;
     }
     syncFilterUI();
-    const railsOnlyView = isDefaultHomeView() || isDefaultSeriesView();
+    const railsOnlyView = isDefaultHomeView() || isDefaultSeriesView() || isDefaultKidsView();
     if (railsOnlyView && append) return;
     if (els.mainResultsSection) els.mainResultsSection.hidden = railsOnlyView;
     els.loadMoreBtn.disabled = true;
@@ -6954,9 +7052,20 @@
       els.loadMoreBtn.hidden = true;
     }
 
+    if (isDefaultKidsView() && imdb.filterKidsItems) {
+      const ni = loadNotInterested();
+      const kidsHero = imdb.filterKidsItems(imdb.KIDS_COLLECTION || [], settings.kidsAge)
+        .filter(x => !ni[getTitleKey(x)] && (!settings.hideWatched || !isItemSeen(x)));
+      displayedItems = kidsHero.length ? kidsHero : imdb.filterKidsItems(imdb.KIDS_COLLECTION || [], settings.kidsAge);
+      renderFeaturedHero(displayedItems);
+      canLoadMoreCatalog = false;
+      els.loadMoreBtn.hidden = true;
+      return;
+    }
+
     // On default Movies/TV Shows views with Personal ML already synced, render the ML Hero immediately
     // without waiting for or rendering a redundant generic "Popular Movies/TV Shows" bottom grid.
-    if (railsOnlyView && getActiveMlData()) {
+    if (railsOnlyView && !isDefaultKidsView() && getActiveMlData()) {
       const mlHeroItems = getMlItemsForCurrentLibrary(queryState.scope === 'series' ? 'series' : 'movie').slice(0, 24);
       if (mlHeroItems.length > 0) {
         displayedItems = mlHeroItems;
@@ -7077,40 +7186,66 @@
 
       const rawItems = [];
       let anyNetworkOk = false;
-      if (queryState.type === 'movie' || queryState.query) {
-        const ytsData = await fetchJsonSafe(imdb.buildYtsUrl(queryState));
-        if (ytsData !== null) anyNetworkOk = true;
-        if (ytsData && ytsData.data && Array.isArray(ytsData.data.movies)) {
-          for (const m of ytsData.data.movies) rawItems.push(imdb.normalizeYtsMovie(m));
-        }
-      }
-
-      // Always pull Cinemeta for Series, Search, Comics, any Year/Decade/Classics filter, or if YTS returned few matches
-      const needCinemeta = queryState.type === 'series'
-        || Boolean(queryState.query)
-        || Boolean(queryState.year)
-        || String(queryState.genre || '').toLowerCase() === 'comics'
-        || rawItems.length < 16;
-
-      if (needCinemeta) {
-        const isTwoPageSeries = queryState.type === 'series' && !queryState.query && (queryState.minRating || queryState.year);
-        let urls;
-        if (isTwoPageSeries) {
-          const p1 = (queryState.page - 1) * 2 + 1;
-          const p2 = p1 + 1;
-          const u1 = imdb.buildCinemetaUrls(Object.assign({}, queryState, { page: p1 }));
-          const u2 = imdb.buildCinemetaUrls(Object.assign({}, queryState, { page: p2 }));
-          urls = Array.from(new Set(u1.concat(u2)));
-        } else {
-          urls = imdb.buildCinemetaUrls(queryState);
-        }
-        const results = await Promise.all(urls.map(fetchJsonSafe));
+      const wantKidsScope = queryState.scope === 'kids';
+      if (wantKidsScope) {
+        if (imdb.KIDS_COLLECTION) rawItems.push(...imdb.KIDS_COLLECTION);
+        anyNetworkOk = true;
+        const kidsGenre = queryState.genre || 'Animation';
+        const ytsKidsUrl = imdb.buildYtsUrl(Object.assign({}, queryState, { type: 'movie', genre: kidsGenre }));
+        const cineMovieUrls = imdb.buildCinemetaUrls(Object.assign({}, queryState, { type: 'movie', genre: kidsGenre }));
+        const cineSeriesUrls = imdb.buildCinemetaUrls(Object.assign({}, queryState, { type: 'series', genre: kidsGenre }));
+        const [ytsKids, ...cineKidsRes] = await Promise.all([
+          fetchJsonSafe(ytsKidsUrl),
+          ...cineMovieUrls.map(fetchJsonSafe),
+          ...cineSeriesUrls.map(fetchJsonSafe)
+        ]);
         if (seq !== querySeq) return;
-        for (const res of results) {
-          if (res !== null) anyNetworkOk = true;
+        if (ytsKids && ytsKids.data && Array.isArray(ytsKids.data.movies)) {
+          for (const m of ytsKids.data.movies) rawItems.push(imdb.normalizeYtsMovie(m));
+        }
+        for (let ci = 0; ci < cineKidsRes.length; ci++) {
+          const res = cineKidsRes[ci];
+          const itemType = ci < cineMovieUrls.length ? 'movie' : 'series';
           if (res && Array.isArray(res.metas)) {
-            for (const m of res.metas) {
-              rawItems.push(imdb.normalizeCinemetaItem(m, queryState.type));
+            for (const m of res.metas) rawItems.push(imdb.normalizeCinemetaItem(m, itemType));
+          }
+        }
+      } else {
+        if (queryState.type === 'movie' || queryState.query) {
+          const ytsData = await fetchJsonSafe(imdb.buildYtsUrl(queryState));
+          if (ytsData !== null) anyNetworkOk = true;
+          if (ytsData && ytsData.data && Array.isArray(ytsData.data.movies)) {
+            for (const m of ytsData.data.movies) rawItems.push(imdb.normalizeYtsMovie(m));
+          }
+        }
+
+        // Always pull Cinemeta for Series, Search, Comics, any Year/Decade/Classics filter, or if YTS returned few matches
+        const needCinemeta = queryState.type === 'series'
+          || Boolean(queryState.query)
+          || Boolean(queryState.year)
+          || String(queryState.genre || '').toLowerCase() === 'comics'
+          || rawItems.length < 16;
+
+        if (needCinemeta) {
+          const isTwoPageSeries = queryState.type === 'series' && !queryState.query && (queryState.minRating || queryState.year);
+          let urls;
+          if (isTwoPageSeries) {
+            const p1 = (queryState.page - 1) * 2 + 1;
+            const p2 = p1 + 1;
+            const u1 = imdb.buildCinemetaUrls(Object.assign({}, queryState, { page: p1 }));
+            const u2 = imdb.buildCinemetaUrls(Object.assign({}, queryState, { page: p2 }));
+            urls = Array.from(new Set(u1.concat(u2)));
+          } else {
+            urls = imdb.buildCinemetaUrls(queryState);
+          }
+          const results = await Promise.all(urls.map(fetchJsonSafe));
+          if (seq !== querySeq) return;
+          for (const res of results) {
+            if (res !== null) anyNetworkOk = true;
+            if (res && Array.isArray(res.metas)) {
+              for (const m of res.metas) {
+                rawItems.push(imdb.normalizeCinemetaItem(m, queryState.type));
+              }
             }
           }
         }
@@ -7129,7 +7264,10 @@
       const prevVisibleCount = (settings.hideWatched && queryState.scope !== 'watchlist')
         ? displayedItems.filter(x => !isItemWatched(x)).length
         : displayedItems.length;
-      const filtered = imdb.applyFiltersAndSort(rawItems, queryState);
+      const scopedRawItems = (wantKidsScope && imdb.filterKidsItems)
+        ? imdb.filterKidsItems(rawItems, settings.kidsAge)
+        : rawItems;
+      const filtered = imdb.applyFiltersAndSort(scopedRawItems, queryState);
       let addedCount = filtered.length;
       if (append) {
         addedCount = 0;
@@ -7154,7 +7292,7 @@
       consecutiveEmptyAppendPages = (append && addedCount === 0) ? (consecutiveEmptyAppendPages + 1) : 0;
       zeroVisibleAppendPages = (append && nextVisibleCount <= prevVisibleCount) ? (zeroVisibleAppendPages + 1) : 0;
 
-      const isRailsOnly = isDefaultHomeView() || isDefaultSeriesView();
+      const isRailsOnly = isDefaultHomeView() || isDefaultSeriesView() || isDefaultKidsView();
       if (isRailsOnly) {
         canLoadMoreCatalog = false;
         els.loadMoreBtn.hidden = true;
@@ -7170,7 +7308,7 @@
       if (displayedItems.length === 0) {
         canLoadMoreCatalog = false;
         els.searchSummary.hidden = false;
-        els.searchSummary.textContent = t('emptyFilterHint');
+        els.searchSummary.textContent = wantKidsScope ? t('emptyKidsHint') : t('emptyFilterHint');
         renderFallbackEmpty(t('clearFiltersHint'), '');
         els.loadMoreBtn.hidden = true;
       } else {
@@ -7397,7 +7535,7 @@
         showToast(t('toastRated', { s }));
         if (currentMovie && getTitleKey(currentMovie) === key) renderMovieHeader();
         if (queryState.scope === 'watchlist') runImdbQuery(false);
-        else if (displayedItems.length > 0 && !isDefaultHomeView() && !isDefaultSeriesView()) renderMovieCards(displayedItems);
+        else if (displayedItems.length > 0 && !isDefaultHomeView() && !isDefaultSeriesView() && !isDefaultKidsView()) renderMovieCards(displayedItems);
         renderHomeRails();
         renderForYouRail();
         if (lastSearchItems.length > 0) renderSearchGrid(lastSearchItems);
@@ -7458,7 +7596,7 @@
         savePersonalRating(key, 0, '', item);
         showToast(t('toastRatingCleared'));
         if (currentMovie && getTitleKey(currentMovie) === key) renderMovieHeader();
-        if (displayedItems.length > 0 && !isDefaultHomeView() && !isDefaultSeriesView()) renderMovieCards(displayedItems);
+        if (displayedItems.length > 0 && !isDefaultHomeView() && !isDefaultSeriesView() && !isDefaultKidsView()) renderMovieCards(displayedItems);
         renderHomeRails();
         renderForYouRail();
         if (lastSearchItems.length > 0) renderSearchGrid(lastSearchItems);
@@ -8310,6 +8448,16 @@
     }
   }
 
+  function buildLivePlayerUrl(s) {
+    if (!s || !s.url) return '';
+    const frags = [];
+    if (s.userAgent) frags.push('mf_ua=' + encodeURIComponent(s.userAgent));
+    if (s.referer) frags.push('mf_ref=' + encodeURIComponent(s.referer));
+    if (!frags.length) return s.url;
+    const sep = s.url.includes('#') ? '&' : '#';
+    return s.url + sep + frags.join('&');
+  }
+
   async function launchLiveChannel(ch) {
     if (!ch || !Array.isArray(ch.streams) || !ch.streams.length) return;
     let chosen = ch.streams.find(s => liveState.healthMap[s.url] !== 'dead') || ch.streams[0];
@@ -8350,11 +8498,11 @@
     if (native && native.playOnPhoneV5) {
       const streamList = ch.streams.map((s, idx) => ({
         quality: ch.streams.length > 1 ? ('Stream ' + (idx + 1)) : 'Live',
-        url: s.url,
+        url: buildLivePlayerUrl(s),
         mp4Url: ''
       }));
       native.playOnPhoneV5(
-        chosen.url,
+        buildLivePlayerUrl(chosen),
         '',
         ch.name,
         chosen.referer || '',
@@ -8719,7 +8867,7 @@
   });
   els.filterResetBtn.addEventListener('click', () => {
     if (queryState.scope === 'collection' && queryState.collectionKey) selectCollection(queryState.collectionKey);
-    else selectScope(queryState.scope === 'series' ? 'series' : 'movies');
+    else selectScope(queryState.scope === 'kids' ? 'kids' : (queryState.scope === 'series' ? 'series' : 'movies'));
   });
   function triggerLoadMoreCatalog() {
     if (activeTab !== 'find' || !canLoadMoreCatalog || isLoadingMoreCatalog || els.loadMoreBtn.hidden) return;
@@ -8996,8 +9144,10 @@
     const prevLang = settings.lang;
     const prevPrefAudio = settings.prefAudio;
     const prevMl = Boolean(settings.mlSyncEnabled);
+    const prevKidsAge = settings.kidsAge || '9';
     const nextVals = {
       theme: els.themeModeSelect.value,
+      kidsAge: els.kidsAgeSelect ? els.kidsAgeSelect.value : (settings.kidsAge || '9'),
       lang: els.appLangSelect.value,
       prefAudio: els.prefAudioSelect.value,
       prefQuality: els.prefQualitySelect.value,
@@ -9038,10 +9188,15 @@
       clearSavedAudioLocksForPrefChange();
       reapplyPreferredAudioToCurrentMovie();
     }
+    if (prevKidsAge !== (settings.kidsAge || '9') && queryState.scope === 'kids') {
+      renderHomeRails();
+      runImdbQuery(false);
+    }
   }
 
   els.settingsButton.addEventListener('click', () => {
     els.themeModeSelect.value = settings.theme;
+    if (els.kidsAgeSelect) els.kidsAgeSelect.value = settings.kidsAge || '9';
     els.appLangSelect.value = settings.lang;
     els.prefAudioSelect.value = settings.prefAudio;
     els.prefQualitySelect.value = settings.prefQuality;
@@ -9077,6 +9232,7 @@
   }
   [
     els.themeModeSelect,
+    els.kidsAgeSelect,
     els.appLangSelect,
     els.prefAudioSelect,
     els.prefQualitySelect,
@@ -9168,7 +9324,6 @@
       return;
     }
     const picked = pool[Math.floor(Math.random() * pool.length)];
-    showToast(t('toastPicked', { title: picked.title }));
     openMovieDetails(picked);
   }
 
@@ -9763,6 +9918,7 @@
     const tvBtns = {
       home: document.getElementById('tvNavHome'),
       series: document.getElementById('tvNavSeries'),
+      kids: document.getElementById('tvNavKids'),
       search: document.getElementById('tvNavSearch'),
       mylist: document.getElementById('tvNavMyList'),
       live: document.getElementById('tvNavLive'),
@@ -9781,6 +9937,7 @@
     const tvSectionIdToKey = {
       tvNavHome: 'home',
       tvNavSeries: 'series',
+      tvNavKids: 'kids',
       tvNavMyList: 'mylist',
       tvNavLive: 'live',
       tvNavSearch: 'search',
@@ -9807,6 +9964,12 @@
         if (changed || activeTab !== 'find' || queryState.scope !== 'series' || Boolean(queryState.person)) {
           switchTab('find', { skipTvFocus: !focusContent });
           selectScope('series');
+        }
+        if (focusContent && window.TvNav) window.TvNav.focusFirst(els.viewFind);
+      } else if (key === 'kids') {
+        if (changed || activeTab !== 'find' || queryState.scope !== 'kids' || Boolean(queryState.person)) {
+          switchTab('find', { skipTvFocus: !focusContent });
+          selectScope('kids');
         }
         if (focusContent && window.TvNav) window.TvNav.focusFirst(els.viewFind);
       } else if (key === 'mylist') {
@@ -9859,6 +10022,7 @@
     };
     if (tvBtns.home) tvBtns.home.addEventListener('click', () => activateTvSection('home', true));
     if (tvBtns.series) tvBtns.series.addEventListener('click', () => activateTvSection('series', true));
+    if (tvBtns.kids) tvBtns.kids.addEventListener('click', () => activateTvSection('kids', true));
     if (tvBtns.tonight) tvBtns.tonight.addEventListener('click', () => {
       if (els.surpriseMeBtn) els.surpriseMeBtn.click();
     });

@@ -53,8 +53,12 @@
     if (existing) {
       if (!existing.logo && entry.logo) existing.logo = entry.logo;
       if (!existing.group && entry.group) existing.group = entry.group;
-      if (!existing.streams.some(s => s.url === entry.url)) {
-        existing.streams.push({ url: entry.url, referer: entry.referer || '' });
+      const existingStream = existing.streams.find(s => s.url === entry.url);
+      if (existingStream) {
+        if (!existingStream.referer && entry.referer) existingStream.referer = entry.referer;
+        if (!existingStream.userAgent && entry.userAgent) existingStream.userAgent = entry.userAgent;
+      } else {
+        existing.streams.push({ url: entry.url, referer: entry.referer || '', userAgent: entry.userAgent || '' });
       }
       return;
     }
@@ -64,7 +68,7 @@
       logo: entry.logo || '',
       group: entry.group || '',
       sourceId: entry.sourceId || '',
-      streams: [{ url: entry.url, referer: entry.referer || '' }]
+      streams: [{ url: entry.url, referer: entry.referer || '', userAgent: entry.userAgent || '' }]
     };
     byKey.set(key, ch);
     out.push(ch);
@@ -77,6 +81,7 @@
     let pending = null;
     let pendingGroup = '';
     let pendingReferer = '';
+    let pendingUa = '';
 
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i].trim();
@@ -96,9 +101,11 @@
           logo: isSafeStreamUrl(logo) ? logo : '',
           group: cleanDisplayName(group),
           referer: pendingReferer,
+          userAgent: pendingUa,
           sourceId: sourceId || ''
         };
         pendingReferer = '';
+        pendingUa = '';
         continue;
       }
       if (line.startsWith('#EXTGRP:')) {
@@ -108,9 +115,15 @@
         continue;
       }
       if (/^#EXTVLCOPT:http-referrer=/i.test(line)) {
-        const ref = line.split('=')[1] ? line.slice(line.indexOf('=') + 1).trim() : '';
+        const ref = line.slice(line.indexOf('=') + 1).trim();
         if (pending) pending.referer = ref;
         else pendingReferer = ref;
+        continue;
+      }
+      if (/^#EXTVLCOPT:http-user-agent=/i.test(line)) {
+        const ua = line.slice(line.indexOf('=') + 1).trim();
+        if (pending) pending.userAgent = ua;
+        else pendingUa = ua;
         continue;
       }
       if (line.startsWith('#')) continue;
@@ -122,6 +135,7 @@
           logo: '',
           group: pendingGroup,
           referer: pendingReferer,
+          userAgent: pendingUa,
           sourceId: sourceId || ''
         };
         entry.url = line;
@@ -129,6 +143,7 @@
       }
       pending = null;
       pendingReferer = '';
+      pendingUa = '';
     }
     return out;
   }

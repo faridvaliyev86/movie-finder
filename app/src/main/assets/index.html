@@ -47,6 +47,10 @@
       <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="14" rx="2"/><path d="M8 21h8M12 18v3"/></svg>
       <span data-i18n="scopeSeries">TV Shows</span>
     </button>
+    <button id="tvNavKids" class="tv-nav-btn" type="button" aria-selected="false">
+      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M8.5 14.5a4 4 0 0 0 7 0"/><line x1="9" y1="9.5" x2="9.01" y2="9.5"/><line x1="15" y1="9.5" x2="15.01" y2="9.5"/></svg>
+      <span data-i18n="scopeKids">Kids</span>
+    </button>
     <button id="tvNavLive" class="tv-nav-btn" type="button" aria-selected="false">
       <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="20" height="14" rx="2"/><polyline points="8 2 12 6 16 2"/></svg>
       <span data-i18n="navLive">Live TV</span>
@@ -112,6 +116,7 @@
       <div class="home-scope-tabs" id="homeNavPills" role="tablist">
         <button type="button" class="home-scope-tab" id="pillMovies" data-scope="movies" data-i18n="scopeMovies">Movies</button>
         <button type="button" class="home-scope-tab" id="pillSeries" data-scope="series" data-i18n="scopeSeries">TV Shows</button>
+        <button type="button" class="home-scope-tab" id="pillKids" data-scope="kids" data-i18n="scopeKids">Kids</button>
         <button type="button" class="home-scope-tab" id="watchlistPresetBtn" data-scope="watchlist" data-i18n="scopeMyList">My List</button>
       </div>
 
@@ -598,6 +603,14 @@
         <option value="auto" data-i18n="themeAuto">Auto (Follow device)</option>
         <option value="dark" data-i18n="themeDark">Dark (Night)</option>
         <option value="light" data-i18n="themeLight">Light (Day)</option>
+      </select>
+
+      <label for="kidsAgeSelect" data-i18n="settingsKidsAge">Kids age limit</label>
+      <select id="kidsAgeSelect" class="settings-select">
+        <option value="6" data-i18n="kidsAge6">Up to 6 (Little kids)</option>
+        <option value="9" data-i18n="kidsAge9">Up to 9 (Younger kids)</option>
+        <option value="12" data-i18n="kidsAge12">Up to 12 (Older kids)</option>
+        <option value="0" data-i18n="kidsAgeAll">All family</option>
       </select>
 
       <h3 data-i18n="settingsPlayback">Playback</h3>

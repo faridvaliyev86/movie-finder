@@ -274,6 +274,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
     private int desiredVideoHeight = 0;
     private String fallbackUrl = "";
     private boolean triedFallback = false;
+    private final java.util.Set<Integer> triedStreamIndices = new java.util.HashSet<>();
     private String title = "Movie";
     private String referer = "";
     private String userAgent = "";
@@ -1566,6 +1567,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
             return;
         }
         activeCleanStreamUrl = cleanUrl;
+        updateHttpDataSourceHeaders(url);
         player.setTrackSelectionParameters(
             player.getTrackSelectionParameters().buildUpon()
                 .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
@@ -1742,12 +1744,19 @@ public final class PhonePlayerActivity extends AppCompatActivity {
 
     private void updateHttpDataSourceHeaders(String targetUrl) {
         if (httpDataSourceFactory == null) return;
+        String perStreamUa = LocalStreamProxy.parseFragmentStringParam(targetUrl, "mf_ua");
+        String activeUa = !perStreamUa.isEmpty() ? perStreamUa : userAgent;
+        if (!activeUa.isEmpty()) {
+            httpDataSourceFactory.setUserAgent(activeUa);
+        }
+        String perStreamRef = LocalStreamProxy.parseFragmentStringParam(targetUrl, "mf_ref");
+        String activeRef = !perStreamRef.isEmpty() ? perStreamRef : referer;
         Map<String, String> headers = new HashMap<>();
-        if (!referer.isEmpty()) headers.put("Referer", referer);
-        if (!cookie.isEmpty() && !referer.isEmpty() && targetUrl != null && !targetUrl.isEmpty()) {
+        if (!activeRef.isEmpty()) headers.put("Referer", activeRef);
+        if (!cookie.isEmpty() && !activeRef.isEmpty() && targetUrl != null && !targetUrl.isEmpty()) {
             try {
                 String streamHost = new URL(LocalStreamProxy.stripUrlFragment(targetUrl)).getHost();
-                String refHost = new URL(referer).getHost();
+                String refHost = new URL(activeRef).getHost();
                 if (sameDomainHost(streamHost, refHost)) {
                     headers.put("Cookie", cookie);
                 }
@@ -1853,6 +1862,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
                     spinner.setVisibility(View.VISIBLE);
                 } else if (state == Player.STATE_READY) {
                     spinner.setVisibility(View.GONE);
+                    triedStreamIndices.clear();
                     scheduleHideControls();
                 } else if (state == Player.STATE_ENDED) {
                     spinner.setVisibility(View.GONE);
@@ -1921,10 +1931,29 @@ public final class PhonePlayerActivity extends AppCompatActivity {
                     triedFallback = true;
                     return;
                 }
+                if (isLiveStream && streams.size() > 1 && player != null) {
+                    triedStreamIndices.add(currentQualityIndex);
+                    for (int i = 0; i < streams.size(); i++) {
+                        if (i == currentQualityIndex || triedStreamIndices.contains(i)) continue;
+                        StreamVariant backup = streams.get(i);
+                        if (backup == null || backup.url == null || backup.url.isEmpty()) continue;
+                        triedStreamIndices.add(i);
+                        currentQualityIndex = i;
+                        if (qualityBtn != null) qualityBtn.setText(getQualityButtonLabel());
+                        showHud(tr("Trying backup channel stream...", "Пробуем запасной поток канала..."));
+                        spinner.setVisibility(View.VISIBLE);
+                        activeCleanStreamUrl = "";
+                        loadMediaIntoPlayer(backup.url, 0L);
+                        return;
+                    }
+                }
                 spinner.setVisibility(View.GONE);
                 String msg = formatPlaybackError(error);
                 android.util.Log.w("PhonePlayer", "Playback error: " + msg, error);
-                Toast.makeText(PhonePlayerActivity.this, tr("Playback failed: ", "Ошибка воспроизведения: ") + msg, Toast.LENGTH_LONG).show();
+                String toastMsg = isLiveStream
+                    ? formatFriendlyLiveError(error)
+                    : (tr("Playback failed: ", "Ошибка воспроизведения: ") + msg);
+                Toast.makeText(PhonePlayerActivity.this, toastMsg, Toast.LENGTH_LONG).show();
                 setControlsVisible(true);
                 updateKeepScreenOn();
             }
@@ -1937,6 +1966,30 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         }
         syncPlaybackNotification();
         handler.post(tickTask);
+    }
+
+    private String formatFriendlyLiveError(PlaybackException error) {
+        if (error != null) {
+            Throwable cause = error.getCause();
+            while (cause != null) {
+                if (cause instanceof HttpDataSource.InvalidResponseCodeException) {
+                    int code = ((HttpDataSource.InvalidResponseCodeException) cause).responseCode;
+                    if (code == 401 || code == 403 || code == 404 || code == 410 || code == 451) {
+                        return tr(
+                            "This channel is offline or blocked by the broadcaster",
+                            "Канал сейчас отключён или заблокирован вещателем"
+                        );
+                    }
+                    break;
+                }
+                if (cause.getCause() == null) break;
+                cause = cause.getCause();
+            }
+        }
+        return tr(
+            "Channel unavailable right now. Try another channel",
+            "Канал сейчас недоступен. Попробуйте другой канал"
+        );
     }
 
     private static String formatPlaybackError(PlaybackException error) {
@@ -1996,6 +2049,8 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         }
         StreamVariant v = streams.get(newIdx);
         currentQualityIndex = newIdx;
+        triedStreamIndices.clear();
+        triedStreamIndices.add(newIdx);
         long pos = Math.max(0L, player.getCurrentPosition());
         fallbackUrl = v.mp4Url;
         spinner.setVisibility(View.VISIBLE);

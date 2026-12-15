@@ -589,11 +589,16 @@ public final class MainActivity extends AppCompatActivity {
                 if (uiWebView != null) {
                     uiWebView.evaluateJavascript("window.__handleBack ? window.__handleBack() : false", value -> {
                         if (!"true".equals(value)) {
-                            finish();
+                            if (isTvDevice) {
+                                confirmExitTvApp();
+                            } else {
+                                finish();
+                            }
                         }
                     });
                 } else {
-                    finish();
+                    if (isTvDevice) confirmExitTvApp();
+                    else finish();
                 }
             }
         });
@@ -647,6 +652,33 @@ public final class MainActivity extends AppCompatActivity {
             } else {
                 pendingDeepLinkImdbId = imdbId;
             }
+        }
+    }
+
+    private AlertDialog exitConfirmDialog = null;
+
+    private void confirmExitTvApp() {
+        if (isFinishing() || isDestroyed()) return;
+        if (exitConfirmDialog != null && exitConfirmDialog.isShowing()) return;
+        AlertDialog dialog = new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("Exit Movie Finder?")
+            .setMessage("Are you sure you want to close the app?")
+            .setPositiveButton("Stay", null)
+            .setNegativeButton("Exit", (d, w) -> finish())
+            .setOnDismissListener(d -> {
+                if (exitConfirmDialog == d) exitConfirmDialog = null;
+            })
+            .create();
+        dialog.setOnShowListener(d -> {
+            Button stayBtn = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+            if (stayBtn != null) stayBtn.requestFocus();
+        });
+        exitConfirmDialog = dialog;
+        try {
+            dialog.show();
+        } catch (Exception e) {
+            exitConfirmDialog = null;
+            finish();
         }
     }
 

@@ -2,11 +2,12 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const Iptv = require('../app/src/main/assets/iptv.js');
 
-test('IptvEngine.parseM3u parses metadata, logos, referers, and merges backup streams', () => {
+test('IptvEngine.parseM3u parses metadata, logos, referers, user agents, and merges backup streams', () => {
   const m3u = [
     '#EXTM3U',
     '#EXTINF:-1 tvg-id="az1" tvg-logo="https://example.com/az1.png" group-title="News",AzTV HD',
     '#EXTVLCOPT:http-referrer=https://example.com/',
+    '#EXTVLCOPT:http-user-agent=CustomTVAgent/1.0',
     'https://stream1.example.com/live/az1.m3u8',
     '#EXTINF:-1 tvg-id="az1",AzTV Backup',
     'https://stream2.example.com/live/az1.m3u8',
@@ -24,6 +25,7 @@ test('IptvEngine.parseM3u parses metadata, logos, referers, and merges backup st
   assert.equal(channels[0].group, 'News');
   assert.equal(channels[0].streams.length, 2);
   assert.equal(channels[0].streams[0].referer, 'https://example.com/');
+  assert.equal(channels[0].streams[0].userAgent, 'CustomTVAgent/1.0');
   assert.equal(channels[0].streams[1].url, 'https://stream2.example.com/live/az1.m3u8');
   assert.equal(channels[1].name, 'Cinema Live');
 });
