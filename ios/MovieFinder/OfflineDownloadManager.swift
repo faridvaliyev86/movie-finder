@@ -254,11 +254,18 @@ final class OfflineDownloadManager {
         return true
     }
 
+    private func withLock(_ body: () -> Void) {
+        lock.lock()
+        defer { lock.unlock() }
+        body()
+    }
+
     private func launchWorker(for id: String) {
         lock.lock()
         activeTasks[id]?.cancel()
-        let task = Task { [weak self] in
-            await self?.runDownload(id: id)
+        let task: Task<Void, Never> = Task { [weak self] in
+            guard let self else { return }
+            await self.runDownload(id: id)
         }
         activeTasks[id] = task
         lock.unlock()
@@ -295,32 +302,32 @@ final class OfflineDownloadManager {
                 try await downloadDirectFile(item: item)
             }
             if Task.isCancelled { return }
-            lock.lock()
-            if var cur = items[id] {
-                let finalSize = (try? FileManager.default.attributesOfItem(atPath: cur.videoPath)[.size] as? NSNumber)?.int64Value ?? cur.bytesDownloaded
-                cur.status = "COMPLETED"
-                cur.progressPct = 100
-                cur.bytesDownloaded = finalSize
-                cur.totalBytes = max(finalSize, cur.totalBytes)
-                cur.errorMessage = ""
-                items[id] = cur
-                saveToDiskLocked()
+            withLock {
+                if var cur = items[id] {
+                    let finalSize = (try? FileManager.default.attributesOfItem(atPath: cur.videoPath)[.size] as? NSNumber)?.int64Value ?? cur.bytesDownloaded
+                    cur.status = "COMPLETED"
+                    cur.progressPct = 100
+                    cur.bytesDownloaded = finalSize
+                    cur.totalBytes = max(finalSize, cur.totalBytes)
+                    cur.errorMessage = ""
+                    items[id] = cur
+                    saveToDiskLocked()
+                }
+                activeTasks.removeValue(forKey: id)
             }
-            activeTasks.removeValue(forKey: id)
-            lock.unlock()
             notifyUpdate()
         } catch is CancellationError {
             return
         } catch {
-            lock.lock()
-            if var cur = items[id], cur.status == "DOWNLOADING" {
-                cur.status = "FAILED"
-                cur.errorMessage = error.localizedDescription
-                items[id] = cur
-                saveToDiskLocked()
+            withLock {
+                if var cur = items[id], cur.status == "DOWNLOADING" {
+                    cur.status = "FAILED"
+                    cur.errorMessage = error.localizedDescription
+                    items[id] = cur
+                    saveToDiskLocked()
+                }
+                activeTasks.removeValue(forKey: id)
             }
-            activeTasks.removeValue(forKey: id)
-            lock.unlock()
             notifyUpdate()
         }
     }
@@ -418,13 +425,13 @@ final class OfflineDownloadManager {
             try fh.write(contentsOf: data)
             totalBytes += Int64(data.count)
             let pct = Int((Double(idx + 1) / Double(segments.count)) * 100.0)
-            lock.lock()
-            if var cur = items[item.id] {
-                cur.progressPct = min(99, max(0, pct))
-                cur.bytesDownloaded = totalBytes
-                items[item.id] = cur
+            withLock {
+                if var cur = items[item.id] {
+                    cur.progressPct = min(99, max(0, pct))
+                    cur.bytesDownloaded = totalBytes
+                    items[item.id] = cur
+                }
             }
-            lock.unlock()
             if idx % 3 == 0 || idx == segments.count - 1 {
                 notifyUpdate()
             }
