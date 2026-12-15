@@ -1,0 +1,335 @@
+import Foundation
+
+enum KinoGoClient {
+    static let baseHost = "https://lv.kinogo.ec"
+    static let embedImdbBase = "https://api.datavex.ws/embed/imdb/"
+    static let streamReferer = "https://api.datavex.ws/"
+
+    struct SearchHit {
+        let url: String
+        let title: String
+        let year: Int
+        let isSeries: Bool
+    }
+
+    private static let session: URLSession = {
+        let cfg = URLSessionConfiguration.default
+        cfg.timeoutIntervalForRequest = 14
+        cfg.timeoutIntervalForResource = 20
+        return URLSession(configuration: cfg)
+    }()
+
+    static func resolveAndLoad(imdbId: String, title: String, year: Int, isSeries: Bool) async -> String {
+        let cleanId = imdbId.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let notFound = "{\"found\":false}"
+
+        if !cleanId.isEmpty && cleanId.hasPrefix("tt") {
+            let digits = String(cleanId.dropFirst(2))
+            if !digits.isEmpty, let res = await fetchAndParseEmbed(embedImdbBase + digits, referer: baseHost + "/") {
+                return res
+            }
+            if let res = await fetchAndParseEmbed(embedImdbBase + cleanId, referer: baseHost + "/") {
+                return res
+            }
+        }
+
+        let q = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty else { return notFound }
+        guard let searchHtml = await httpPostForm(
+            urlStr: "\(baseHost)/index.php?do=lightsearch",
+            formBody: "query=" + (q.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? q),
+            referer: "\(baseHost)/"
+        ) else { return notFound }
+
+        let hits = parseLightsearchHtml(searchHtml)
+        guard let best = pickBestHit(hits: hits, queryTitle: q, year: year, isSeries: isSeries) else {
+            return notFound
+        }
+        guard let pageHtml = await httpGet(urlStr: best.url, referer: "\(baseHost)/") else {
+            return notFound
+        }
+        let embedUrl = extractDatavexEmbedUrl(pageHtml)
+        guard !embedUrl.isEmpty else { return notFound }
+        return await fetchAndParseEmbed(embedUrl, referer: best.url) ?? notFound
+    }
+
+    private static func fetchAndParseEmbed(_ embedUrl: String, referer: String) async -> String? {
+        guard let html = await httpGet(urlStr: embedUrl, referer: referer) else { return nil }
+        guard let dict = parseEmbedHtml(html, embedUrl: embedUrl) else { return nil }
+        guard let data = try? JSONSerialization.data(withJSONObject: dict),
+              let str = String(data: data, encoding: .utf8) else { return nil }
+        return str
+    }
+
+    static func parseLightsearchHtml(_ html: String) -> [SearchHit] {
+        guard !html.isEmpty,
+              let itemRe = try? NSRegularExpression(pattern: "<a\\s+href=\"([^\"]+)\"[^>]*class=\"[^\"]*lightsearch__item[^\"]*\"[^>]*>(.*?)</a>", options: [.dotMatchesLineSeparators, .caseInsensitive]),
+              let titleRe = try? NSRegularExpression(pattern: "lightsearch__itemTitle[^>]*>(.*?)</div>", options: [.dotMatchesLineSeparators, .caseInsensitive]),
+              let yearRe = try? NSRegularExpression(pattern: "\\((19\\d{2}|20\\d{2})(?:\\s*-|\\))") else {
+            return []
+        }
+        let ns = html as NSString
+        var out: [SearchHit] = []
+        for m in itemRe.matches(in: html, range: NSRange(location: 0, length: ns.length)) {
+            var href = ns.substring(with: m.range(at: 1)).trimmingCharacters(in: .whitespacesAndNewlines)
+            if href.hasPrefix("/") { href = baseHost + href }
+            if href.isEmpty { continue }
+            let body = ns.substring(with: m.range(at: 2))
+            var title = ""
+            let bodyNs = body as NSString
+            if let tm = titleRe.firstMatch(in: body, range: NSRange(location: 0, length: bodyNs.length)) {
+                title = bodyNs.substring(with: tm.range(at: 1))
+                    .replacingOccurrences(of: "<[^>]+>", with: " ", options: .regularExpression)
+                    .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            var yr = 0
+            let tNs = title as NSString
+            if let ym = yearRe.firstMatch(in: title, range: NSRange(location: 0, length: tNs.length)) {
+                yr = Int(tNs.substring(with: ym.range(at: 1))) ?? 0
+            }
+            let lower = (title + " " + href).lowercased()
+            let isSer = lower.contains("сезон") || lower.contains("сериал") || lower.contains("-serial")
+            out.append(SearchHit(url: href, title: title, year: yr, isSeries: isSer))
+        }
+        return out
+    }
+
+    static func pickBestHit(hits: [SearchHit], queryTitle: String, year: Int, isSeries: Bool) -> SearchHit? {
+        guard !hits.isEmpty else { return nil }
+        let normQ = normalizeTitle(queryTitle)
+        let qTokens = normQ.isEmpty ? [] : normQ.split(separator: " ").map(String.init)
+        var best: SearchHit?
+        var bestScore = Int.min
+        for (i, h) in hits.enumerated() {
+            var score = max(0, 20 - i * 3)
+            if !normQ.isEmpty {
+                let normH = normalizeTitle(h.title)
+                if normH == normQ {
+                    score += 45
+                } else if normH.contains(normQ) || normQ.contains(normH) {
+                    score += 25
+                } else if !qTokens.isEmpty {
+                    let matched = qTokens.filter { $0.count >= 2 && normH.contains($0) }.count
+                    score += (matched * 20) / qTokens.count
+                }
+            }
+            if year > 1900 && h.year > 1900 {
+                let diff = abs(h.year - year)
+                if diff == 0 { score += 50 }
+                else if diff == 1 { score += 20 }
+                else { score -= 35 }
+            }
+            score += (h.isSeries == isSeries) ? 25 : -20
+            if score > bestScore {
+                bestScore = score
+                best = h
+            }
+        }
+        return best
+    }
+
+    private static func normalizeTitle(_ s: String) -> String {
+        return s.lowercased()
+            .replacingOccurrences(of: "\\([^)]*\\)", with: " ", options: .regularExpression)
+            .replacingOccurrences(of: "[^a-z0-9\\u0400-\\u04ff]+", with: " ", options: .regularExpression)
+            .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    static func extractDatavexEmbedUrl(_ html: String) -> String {
+        guard let re = try? NSRegularExpression(pattern: "https://api\\.datavex\\.ws/embed/[^\"'\\s<>]+") else { return "" }
+        let ns = html as NSString
+        guard let m = re.firstMatch(in: html, range: NSRange(location: 0, length: ns.length)) else { return "" }
+        return ns.substring(with: m.range).replacingOccurrences(of: "&amp;", with: "&")
+    }
+
+    static func parseEmbedHtml(_ html: String, embedUrl: String) -> [String: Any]? {
+        guard let mpRange = html.range(of: "makePlayer(") else { return nil }
+        let block = String(html[mpRange.lowerBound...])
+        if block.range(of: "\\bblocked\\s*:\\s*true\\b", options: .regularExpression) != nil {
+            return nil
+        }
+
+        if let seasonsStr = extractJsonContainerAfter(block, marker: "seasons:", openChar: "[", closeChar: "]"),
+           let data = seasonsStr.data(using: .utf8),
+           let seasonsArr = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]],
+           !seasonsArr.isEmpty {
+            let sortedSeasons = seasonsArr.sorted { a, b in
+                let na = Int(String(describing: a["season"] ?? "0")) ?? 0
+                let nb = Int(String(describing: b["season"] ?? "0")) ?? 0
+                if na != nb { return na < nb }
+                return String(describing: a["season"] ?? "") < String(describing: b["season"] ?? "")
+            }
+            var outSeasons: [[String: Any]] = []
+            for s in sortedSeasons {
+                let sNum = String(describing: s["season"] ?? "1")
+                let eps = (s["episodes"] as? [[String: Any]]) ?? []
+                let sortedEps = eps.sorted { a, b in
+                    let na = Int(String(describing: a["episode"] ?? "0")) ?? 0
+                    let nb = Int(String(describing: b["episode"] ?? "0")) ?? 0
+                    if na != nb { return na < nb }
+                    return String(describing: a["episode"] ?? "") < String(describing: b["episode"] ?? "")
+                }
+                var outEps: [[String: Any]] = []
+                for ep in sortedEps {
+                    let hls = (ep["hls"] as? String) ?? ""
+                    let dash = (ep["dash"] as? String) ?? ""
+                    if hls.isEmpty && dash.isEmpty { continue }
+                    let audioNames = ((ep["audio"] as? [String: Any])?["names"] as? [String]) ?? []
+                    let cc = (ep["cc"] as? [[String: Any]]) ?? []
+                    outEps.append([
+                        "episode": String(describing: ep["episode"] ?? "1"),
+                        "title": (ep["title"] as? String) ?? "",
+                        "dash": dash,
+                        "hls": hls,
+                        "audioNames": audioNames,
+                        "cc": cc
+                    ])
+                }
+                if !outEps.isEmpty {
+                    outSeasons.append(["season": sNum, "episodes": outEps])
+                }
+            }
+            if !outSeasons.isEmpty {
+                return [
+                    "found": true,
+                    "provider": "kinogo",
+                    "isSeries": true,
+                    "title": matchJsString(field: "title", in: block),
+                    "pageUrl": embedUrl,
+                    "referer": streamReferer,
+                    "seasons": outSeasons
+                ]
+            }
+        }
+
+        let srcBlock: String
+        if let srcRange = block.range(of: "source:") {
+            srcBlock = String(block[srcRange.lowerBound...])
+        } else {
+            srcBlock = block
+        }
+        let hls = matchJsString(field: "hls", in: srcBlock)
+        let dash = matchJsString(field: "dash", in: srcBlock)
+        if hls.isEmpty && dash.isEmpty { return nil }
+
+        var audioNames: [String] = []
+        if let audioStr = extractJsonContainerAfter(srcBlock, marker: "audio:", openChar: "{", closeChar: "}"),
+           let data = audioStr.data(using: .utf8),
+           let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+           let names = obj["names"] as? [String] {
+            audioNames = names
+        }
+        var cc: [[String: Any]] = []
+        if let ccStr = extractJsonContainerAfter(srcBlock, marker: "cc:", openChar: "[", closeChar: "]"),
+           let data = ccStr.data(using: .utf8),
+           let arr = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]] {
+            cc = arr
+        }
+        return [
+            "found": true,
+            "provider": "kinogo",
+            "isSeries": false,
+            "title": matchJsString(field: "title", in: block),
+            "pageUrl": embedUrl,
+            "referer": streamReferer,
+            "dash": dash,
+            "hls": hls,
+            "audioNames": audioNames,
+            "cc": cc
+        ]
+    }
+
+    private static func matchJsString(field: String, in text: String) -> String {
+        guard let re = try? NSRegularExpression(pattern: "\\b\(field)\\s*:\\s*\"((?:\\\\.|[^\"\\\\])*)\"") else { return "" }
+        let ns = text as NSString
+        guard let m = re.firstMatch(in: text, range: NSRange(location: 0, length: ns.length)) else { return "" }
+        let raw = ns.substring(with: m.range(at: 1))
+        if let data = "[\"\(raw)\"]".data(using: .utf8),
+           let arr = (try? JSONSerialization.jsonObject(with: data)) as? [String],
+           let first = arr.first {
+            return first
+        }
+        return raw.replacingOccurrences(of: "\\/", with: "/")
+    }
+
+    static func extractJsonContainerAfter(_ text: String, marker: String, openChar: Character, closeChar: Character) -> String? {
+        var searchFrom = text.startIndex
+        while searchFrom < text.endIndex {
+            guard let r = text.range(of: marker, range: searchFrom..<text.endIndex) else { return nil }
+            var idx = r.upperBound
+            while idx < text.endIndex && text[idx].isWhitespace {
+                idx = text.index(after: idx)
+            }
+            if idx >= text.endIndex || text[idx] != openChar {
+                searchFrom = r.upperBound
+                continue
+            }
+            let start = idx
+            var depth = 0
+            var inStr = false
+            var escaped = false
+            while idx < text.endIndex {
+                let c = text[idx]
+                if inStr {
+                    if escaped {
+                        escaped = false
+                    } else if c == "\\" {
+                        escaped = true
+                    } else if c == "\"" {
+                        inStr = false
+                    }
+                } else {
+                    if c == "\"" {
+                        inStr = true
+                    } else if c == openChar {
+                        depth += 1
+                    } else if c == closeChar {
+                        depth -= 1
+                        if depth == 0 {
+                            return String(text[start...idx])
+                        }
+                    }
+                }
+                idx = text.index(after: idx)
+            }
+            return nil
+        }
+        return nil
+    }
+
+    private static func httpGet(urlStr: String, referer: String) async -> String? {
+        guard let url = URL(string: urlStr) else { return nil }
+        var req = URLRequest(url: url)
+        req.httpMethod = "GET"
+        req.setValue(LocalStreamProxy.defaultUserAgent, forHTTPHeaderField: "User-Agent")
+        req.setValue("ru-RU,ru;q=0.9,en-US;q=0.8,en;q=0.7", forHTTPHeaderField: "Accept-Language")
+        if !referer.isEmpty { req.setValue(referer, forHTTPHeaderField: "Referer") }
+        do {
+            let (data, resp) = try await session.data(for: req)
+            guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { return nil }
+            return String(data: data, encoding: .utf8)
+        } catch {
+            return nil
+        }
+    }
+
+    private static func httpPostForm(urlStr: String, formBody: String, referer: String) async -> String? {
+        guard let url = URL(string: urlStr) else { return nil }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("application/x-www-form-urlencoded; charset=UTF-8", forHTTPHeaderField: "Content-Type")
+        req.setValue("XMLHttpRequest", forHTTPHeaderField: "X-Requested-With")
+        req.setValue(LocalStreamProxy.defaultUserAgent, forHTTPHeaderField: "User-Agent")
+        if !referer.isEmpty { req.setValue(referer, forHTTPHeaderField: "Referer") }
+        req.httpBody = Data(formBody.utf8)
+        do {
+            let (data, resp) = try await session.data(for: req)
+            guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { return nil }
+            return String(data: data, encoding: .utf8)
+        } catch {
+            return nil
+        }
+    }
+}

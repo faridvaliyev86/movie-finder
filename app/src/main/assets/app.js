@@ -1271,6 +1271,7 @@
 
   let silentTvSyncTimer = null;
   function scheduleSilentTvSync() {
+    if (document.body && document.body.classList.contains('is-ios')) return;
     pushTvSnapshotToNative();
     if (silentTvSyncTimer) clearTimeout(silentTvSyncTimer);
     silentTvSyncTimer = setTimeout(() => {
@@ -2522,7 +2523,7 @@
 
         const castBtn = document.createElement('button');
         castBtn.type = 'button';
-        castBtn.className = 'nf-btn nf-btn--xs nf-btn--dark';
+        castBtn.className = 'nf-btn nf-btn--xs nf-btn--dark' + (document.body.classList.contains('is-ios') ? ' ios-hide' : '');
         castBtn.textContent = t('castTv');
         castBtn.addEventListener('click', (e) => {
           e.stopPropagation();
@@ -2701,6 +2702,7 @@
   window.__onAppResumed = () => {
     syncNativeProgressToLibrary();
     refreshDownloadsFromNative();
+    if (document.body && document.body.classList.contains('is-ios')) return;
     pushTvSnapshotToNative();
     if (Date.now() - lastResumeTvSyncMs > 8000) {
       lastResumeTvSyncMs = Date.now();
@@ -9211,7 +9213,20 @@
 
   // Init
   const isTvMode = Boolean((native && native.isTvMode && native.isTvMode()) || /[?&]tv=1/.test(location.search));
+  const isIosMode = Boolean(native && native.isIosApp && native.isIosApp());
   if (isTvMode) document.body.classList.add('is-tv');
+  if (isIosMode) {
+    document.body.classList.add('is-ios');
+    ['tabRemote', 'castHeaderBtn', 'detailCastBtn', 'detailOpenOnTvBtn', 'sendSearchToTvBtn', 'tvVoiceSearchBtn'].forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) el.classList.add('ios-hide');
+    });
+    ['syncToTvBtn', 'mlSyncEnabledCheck', 'mdSyncPickBtn', 'autoPauseCallCheck'].forEach((id) => {
+      const el = document.getElementById(id);
+      const group = el && (el.closest('.settings-group') || el.closest('.nf-switch-row'));
+      if (group) group.classList.add('ios-hide');
+    });
+  }
   const version = native && native.getAppVersion ? native.getAppVersion() : '6.0.0';
   els.appVersion.textContent = 'Movie Finder v' + version;
   applyTheme(isTvMode ? 'dark' : settings.theme);
@@ -9311,12 +9326,14 @@
     els.settingsButton.addEventListener('click', refreshTvAddr);
   }
   // Symmetric direct Wi-Fi sync between Phone and TV (no PC needed)
-  pushTvSnapshotToNative();
-  setTimeout(() => syncLibraryToTvNow(true), 1500);
-  setInterval(() => {
+  if (!isIosMode) {
     pushTvSnapshotToNative();
-    if (!document.hidden) syncLibraryToTvNow(true);
-  }, 45000);
+    setTimeout(() => syncLibraryToTvNow(true), 1500);
+    setInterval(() => {
+      pushTvSnapshotToNative();
+      if (!document.hidden) syncLibraryToTvNow(true);
+    }, 45000);
+  }
   let tvHeroPreviewTimer = null;
   window.__onTvFocusItem = (item) => {
     if (!isTvMode || !item || !els.featuredHero || els.featuredHero.hidden) return;

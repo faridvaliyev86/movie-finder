@@ -1,0 +1,71 @@
+name: Build iOS (.ipa)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+    paths:
+      - 'ios/**'
+      - 'app/src/main/assets/**'
+      - '.github/workflows/build-ios.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  build-ipa:
+    runs-on: macos-15
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        working-directory: ios
+        run: xcodegen generate
+
+      - name: Build unsigned Release app for iOS (iPhone & iPad)
+        working-directory: ios
+        run: |
+          xcodebuild \
+            -project MovieFinder.xcodeproj \
+            -scheme MovieFinder \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: Package MovieFinder.ipa
+        run: |
+          VERSION=$(grep 'MARKETING_VERSION:' ios/project.yml | head -1 | sed -E 's/.*"([^"]+)".*/\1/')
+          APP_PATH="ios/build/Build/Products/Release-iphoneos/Movie Finder.app"
+          mkdir -p out/Payload
+          cp -R "$APP_PATH" out/Payload/
+          cd out
+          zip -qry "../MovieFinder-iOS-v${VERSION}.ipa" Payload
+          cd ..
+          ls -lh "MovieFinder-iOS-v${VERSION}.ipa"
+          echo "IPA_NAME=MovieFinder-iOS-v${VERSION}.ipa" >> "$GITHUB_ENV"
+          echo "VERSION=${VERSION}" >> "$GITHUB_ENV"
+
+      - name: Upload .ipa workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.IPA_NAME }}
+          path: ${{ env.IPA_NAME }}
+          retention-days: 90
+
+      - name: Publish GitHub Release with .ipa
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ env.VERSION }}-ios
+          name: Movie Finder iOS v${{ env.VERSION }}
+          files: ${{ env.IPA_NAME }}
+          draft: false
+          prerelease: false

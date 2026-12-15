@@ -1,0 +1,45 @@
+name: MovieFinder
+options:
+  bundleIdPrefix: com.moviefinder.cast
+  deploymentTarget:
+    iOS: "16.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "5.9"
+    TARGETED_DEVICE_FAMILY: "1,2"
+    MARKETING_VERSION: "7.22.1"
+    CURRENT_PROJECT_VERSION: "112"
+    PRODUCT_NAME: "Movie Finder"
+    IPHONEOS_DEPLOYMENT_TARGET: "16.0"
+targets:
+  MovieFinder:
+    type: application
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources:
+      - path: MovieFinder
+        excludes:
+          - "Info.plist"
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.moviefinder.cast.ios
+        INFOPLIST_FILE: MovieFinder/Info.plist
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        GENERATE_INFOPLIST_FILE: NO
+        SUPPORTS_MACCATALYST: NO
+    postBuildScripts:
+      - name: Bundle Shared Web Assets
+        script: |
+          DEST="${BUILT_PRODUCTS_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/web"
+          rm -rf "$DEST"
+          mkdir -p "$DEST"
+          cp -R "${SRCROOT}/../app/src/main/assets/." "$DEST/"
+        basedOnDependencyAnalysis: false
+    dependencies:
+      - sdk: WebKit.framework
+      - sdk: AVFoundation.framework
+      - sdk: AVKit.framework
+      - sdk: MediaPlayer.framework
+      - sdk: Network.framework
+      - sdk: UniformTypeIdentifiers.framework

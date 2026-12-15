@@ -1865,3 +1865,50 @@ dialog::backdrop {
   margin: 2px 0 0;
   text-align: center;
 }
+
+/* ---- iOS SAFE AREAS & iPAD RESPONSIVE LAYOUT ---- */
+body.is-ios .nf-topbar {
+  padding-top: max(10px, env(safe-area-inset-top));
+}
+
+body.is-ios .nf-bottom-nav {
+  height: calc(var(--nav-h) + env(safe-area-inset-bottom));
+  padding-bottom: env(safe-area-inset-bottom);
+}
+
+body.is-ios .nf-shell {
+  padding-bottom: calc(var(--nav-h) + 28px + env(safe-area-inset-bottom));
+}
+
+body.is-ios .ios-hide {
+  display: none !important;
+}
+
+@media (min-width: 720px) {
+  body:not(.is-tv) .nf-shell {
+    width: min(100%, 1080px);
+    padding-left: 24px;
+    padding-right: 24px;
+  }
+
+  body:not(.is-tv) .nf-grid-3 {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 12px;
+  }
+
+  body:not(.is-tv) .nf-hero {
+    aspect-ratio: 16 / 9;
+    max-height: 440px;
+  }
+
+  body:not(.is-tv) .nf-poster-rail .rail-poster {
+    flex: 0 0 148px;
+  }
+}
+
+@media (min-width: 960px) {
+  body:not(.is-tv) .nf-grid-3 {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 14px;
+  }
+}

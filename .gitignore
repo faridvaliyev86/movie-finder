@@ -16,3 +16,6 @@ ml/.venv/
 ml/cache/
 ml/models/
 ml/__pycache__/
+ios/build/
+ios/MovieFinder.xcodeproj/
+*.ipa
