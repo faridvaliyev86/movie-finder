@@ -729,16 +729,30 @@
           </div>
         </div>
 
-        <h3 data-i18n="settingsBackupSection">Library backup & restore</h3>
-        <div class="inline-row">
-          <button id="exportBackupBtn" type="button" class="nf-btn nf-btn--sm nf-btn--dark" style="flex:1" data-i18n="exportJson">Export JSON</button>
-          <button id="importBackupBtn" type="button" class="nf-btn nf-btn--sm nf-btn--dark" style="flex:1" data-i18n="importJson">Import JSON</button>
+        <div class="phone-only-setting settings-group">
+          <h3 data-i18n="settingsBackupSection">Library backup & restore</h3>
+          <div class="inline-row">
+            <button id="exportBackupBtn" type="button" class="nf-btn nf-btn--sm nf-btn--dark" style="flex:1" data-i18n="exportJson">Export JSON</button>
+            <button id="importBackupBtn" type="button" class="nf-btn nf-btn--sm nf-btn--dark" style="flex:1" data-i18n="importJson">Import JSON</button>
+          </div>
+          <p class="hint" data-i18n="settingsBackupHint">Saves My List, Watched history, Ratings, Continue Watching, and Settings.</p>
         </div>
-        <p class="hint" data-i18n="settingsBackupHint">Saves My List, Watched history, Ratings, Continue Watching, and Settings.</p>
       </div>
 
       <p id="appVersion" class="version-label"></p>
     </form>
+  </dialog>
+
+  <dialog id="tvSelectDialog" class="tv-select-dialog">
+    <div class="settings-card">
+      <div class="nf-section-head">
+        <h2 id="tvSelectTitle">Choose</h2>
+        <button id="tvSelectCloseBtn" type="button" class="nf-icon-btn nf-icon-btn--sm" aria-label="Close">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+      <div id="tvSelectList" class="nf-sheet-list"></div>
+    </div>
   </dialog>
 
   <!-- IN-APP INPUT MODAL (replaces window.prompt which doesn't show in Android WebView) -->

@@ -37,11 +37,29 @@
   }
 
   function getActiveContainer() {
-    const dlg = document.querySelector('dialog[open]');
-    if (dlg && isVisible(dlg)) return dlg;
+    const liveLoader = document.getElementById('liveLoadingOverlay');
+    if (liveLoader && !liveLoader.hidden && isVisible(liveLoader)) return liveLoader;
+    const dlgs = Array.from(document.querySelectorAll('dialog[open]')).filter(isVisible);
+    if (dlgs.length > 0) return dlgs[dlgs.length - 1];
     const sheet = document.getElementById('sheetBackdrop');
     if (sheet && !sheet.hidden && isVisible(sheet)) return sheet;
     return document.body;
+  }
+
+  function getRailHeadingText(rail) {
+    if (!rail) return '';
+    const sec = rail.closest ? rail.closest('.nf-section') : null;
+    const h = sec ? sec.querySelector('.nf-section-head h2, h2') : null;
+    if (h && h.textContent) return String(h.textContent).trim();
+    return rail.previousElementSibling ? String(rail.previousElementSibling.textContent || '').trim() : '';
+  }
+
+  function isDeprioritizedControl(el) {
+    if (!el) return false;
+    const id = el.id || '';
+    if (id === 'sheetCloseBtn' || id === 'inputDialogCloseBtn' || id === 'clearWatchHistoryBtn') return true;
+    if (el.tagName === 'BUTTON' && el.getAttribute('value') === 'cancel') return true;
+    return false;
   }
 
   function getCandidates() {
@@ -99,24 +117,35 @@
   function focusFirstIn(containerEl) {
     if (!isTvActive()) return;
     const root = containerEl || getActiveContainer();
-    // Prefer primary hero/details CTA if visible in this container
-    const preferredIds = ['featuredPlayBtn', 'detailPlayBtn', 'searchInput'];
-    for (const id of preferredIds) {
-      const p = root.querySelector('#' + id);
+    if (root && root.id === 'liveLoadingOverlay') return;
+    // Context-aware priority targets so modals never focus X Close and History never focuses Clear All
+    const preferredSelectors = root.id === 'viewLive'
+      ? ['.live-card', '.live-cats-row .nf-pill.is-active', '#liveSearchInput']
+      : root.id === 'viewHistory'
+        ? ['.hist-card', '#historyFilterInput']
+        : (root.id === 'sheetBackdrop' || root.tagName === 'DIALOG')
+          ? ['.nf-sheet-option.active', '.nf-rate-cell.active', '.nf-sheet-option', '.nf-rate-cell', '#inputDialogField', '.settings-select']
+          : ['#featuredPlayBtn', '#detailPlayBtn', '#searchInput'];
+    for (const sel of preferredSelectors) {
+      const p = root.querySelector(sel);
       if (p && isVisible(p)) {
-        setFocus(p, true);
-        return;
+        const hiddenParent = p.closest('[hidden], .view[hidden]');
+        if (!(hiddenParent && root.contains(hiddenParent))) {
+          setFocus(p, true);
+          return;
+        }
       }
     }
     const list = Array.from(root.querySelectorAll(FOCUS_SELECTOR)).filter(el => {
       if (!isVisible(el)) return false;
       if (root === document.body && el.closest('.tv-sidebar')) return false;
       if (el.classList.contains('cw-more-btn') || el.classList.contains('cw-play-badge') || el.classList.contains('hist-play-badge') || el.classList.contains('live-fav-btn')) return false;
-      const hiddenParent = el.closest('[hidden]');
+      const hiddenParent = el.closest('[hidden], .view[hidden]');
       return !(hiddenParent && root.contains(hiddenParent));
     });
-    if (list.length > 0) {
-      setFocus(list[0], true);
+    const primary = list.find(el => !isDeprioritizedControl(el)) || list[0];
+    if (primary) {
+      setFocus(primary, true);
     }
   }
 
@@ -215,9 +244,21 @@
       focusFirstIn(null);
       return;
     }
-    if (currentEl.tagName === 'INPUT' || currentEl.tagName === 'SELECT') {
+    if (currentEl.tagName === 'SELECT') {
+      if (window.__openTvSelectPicker) {
+        window.__openTvSelectPicker(currentEl);
+        return;
+      }
       currentEl.focus();
       currentEl.click();
+      return;
+    }
+    if (currentEl.tagName === 'INPUT') {
+      currentEl.focus();
+      currentEl.click();
+      if (isTextInputEl(currentEl) && window.AndroidBridge && window.AndroidBridge.showSoftKeyboard) {
+        try { window.AndroidBridge.showSoftKeyboard(); } catch (_) {}
+      }
       return;
     }
     currentEl.click();
@@ -252,9 +293,7 @@
     if (!isTvActive()) return;
     const ae = document.activeElement;
     if (isTextInputEl(ae)) {
-      if (dir === 'down' || dir === 'up') {
-        ae.blur();
-      } else if (dir === 'left' && (ae.selectionStart == null || ae.selectionStart === 0)) {
+      if (dir === 'down' || dir === 'up' || dir === 'left' || dir === 'right') {
         ae.blur();
       } else if (dir === 'enter') {
         if (ae.form && ae.form.dispatchEvent) {
@@ -272,7 +311,7 @@
   };
 
   window.TvNav = {
-    focusElement: (el) => isTvActive() && setFocus(el, true),
+    focusElement: (el, shouldScroll) => isTvActive() && setFocus(el, shouldScroll !== false),
     clearLastContent: () => { lastContentEl = null; },
     focusFirst: (container) => {
       if (!isTvActive()) return;
@@ -282,7 +321,7 @@
       if (!isTvActive() || !currentEl) return;
       const tvKey = (currentEl.dataset && currentEl.dataset.tvKey) || '';
       const rail = currentEl.closest ? currentEl.closest('.nf-rail') : null;
-      const railHeading = rail && rail.previousElementSibling ? String(rail.previousElementSibling.textContent || '') : '';
+      const railHeading = getRailHeadingText(rail);
       focusStack.push({ el: currentEl, tvKey, railHeading });
       if (focusStack.length > 8) focusStack.shift();
     },
@@ -310,7 +349,7 @@
             const cands = getCandidates();
             const inSameRail = cands.find(c => {
               const r = c.closest && c.closest('.nf-rail');
-              return r && r.previousElementSibling && String(r.previousElementSibling.textContent || '') === railHeading;
+              return r && getRailHeadingText(r) === railHeading;
             });
             if (inSameRail) {
               setFocus(inSameRail, true);

@@ -504,6 +504,9 @@
         : imdb.defaultPrefAudioForLang(lang),
       prefQuality: next.prefQuality || 'best',
       prefSub: next.prefSub || 'off',
+      kidsAge: ['6', '9', '12', '0'].includes(String(next.kidsAge != null ? next.kidsAge : (settings.kidsAge || '9')))
+        ? String(next.kidsAge != null ? next.kidsAge : (settings.kidsAge || '9'))
+        : '9',
       theme: (next.theme === 'light' || next.theme === 'dark') ? next.theme : 'auto',
       lang: lang
     };
@@ -1045,7 +1048,7 @@
         setKeyWatched(key, true);
         showToast(t('toastRated', { s }));
         if (movie === currentMovie) renderMovieHeader();
-        if (displayedItems.length > 0) renderMovieCards(displayedItems);
+        if (displayedItems.length > 0 && !isDefaultHomeView() && !isDefaultSeriesView() && !isDefaultKidsView()) renderMovieCards(displayedItems);
         renderHomeRails();
         if (lastSearchItems.length > 0) renderSearchGrid(lastSearchItems);
         if (window.TvNav) window.TvNav.restoreFocus();
@@ -1092,7 +1095,7 @@
         savePersonalRating(key, 0, '', movie);
         showToast(t('toastRatingCleared'));
         if (movie === currentMovie) renderMovieHeader();
-        if (displayedItems.length > 0) renderMovieCards(displayedItems);
+        if (displayedItems.length > 0 && !isDefaultHomeView() && !isDefaultSeriesView() && !isDefaultKidsView()) renderMovieCards(displayedItems);
         renderHomeRails();
         if (lastSearchItems.length > 0) renderSearchGrid(lastSearchItems);
         if (window.TvNav) window.TvNav.restoreFocus();
@@ -2375,7 +2378,20 @@
 
   window.__openRemoteTab = () => switchTab('remote');
 
+  let syncTvSidebarState = () => {};
+
   window.__handleBack = () => {
+    const tvSelDlg = document.getElementById('tvSelectDialog');
+    if (tvSelDlg && tvSelDlg.open) {
+      tvSelDlg.close();
+      return true;
+    }
+    if (els.liveLoadingOverlay && !els.liveLoadingOverlay.hidden) {
+      liveState.launchSeq = (liveState.launchSeq || 0) + 1;
+      liveState.launchInFlight = false;
+      hideLiveLoading();
+      return true;
+    }
     if (els.inputDialog && els.inputDialog.open) {
       closeInputModal();
       return true;
@@ -2390,13 +2406,15 @@
       return true;
     }
     if (activeTab === 'movie') {
-      const targetTab = (prevTab === 'search' || prevTab === 'downloads' || prevTab === 'history' || prevTab === 'remote') ? prevTab : 'find';
+      const targetTab = (prevTab === 'search' || prevTab === 'downloads' || prevTab === 'history' || prevTab === 'remote' || prevTab === 'live') ? prevTab : 'find';
       switchTab(targetTab, { skipTvFocus: true });
-      const fb = targetTab === 'search' ? els.viewSearch : (targetTab === 'history' ? els.viewHistory : els.viewFind);
+      const fb = targetTab === 'search'
+        ? els.viewSearch
+        : (targetTab === 'history' ? els.viewHistory : (targetTab === 'live' ? els.viewLive : els.viewFind));
       if (window.TvNav) window.TvNav.restoreFocus(fb);
       return true;
     }
-    if (activeTab === 'search' || activeTab === 'history' || activeTab === 'remote' || activeTab === 'downloads') {
+    if (activeTab === 'search' || activeTab === 'history' || activeTab === 'remote' || activeTab === 'downloads' || activeTab === 'live') {
       if (activeTab === 'search') {
         if (searchDebounceTimer) {
           clearTimeout(searchDebounceTimer);
@@ -2405,6 +2423,14 @@
         searchSeq++;
       }
       switchTab('find');
+      return true;
+    }
+    if (activeTab === 'find' && queryState.person) {
+      queryState.person = '';
+      queryState.personKind = '';
+      if (els.filtersRow) els.filtersRow.hidden = false;
+      selectScope(queryState.scope === 'series' ? 'series' : (queryState.scope === 'kids' ? 'kids' : 'movies'));
+      if (window.TvNav) window.TvNav.focusFirst(els.viewFind);
       return true;
     }
     // On TV Home, first Back jumps to the left sidebar (like Netflix/YouTube TV); second Back exits
@@ -3877,9 +3903,12 @@
     if (tab === 'history') renderWatchHistory();
     if (tab === 'remote') syncRemoteMovieControls();
     if (tab === 'downloads') refreshDownloadsFromNative();
+    syncTvSidebarState();
     if (!skipTvFocus && window.TvNav) {
       if (tab === 'movie') window.TvNav.focusFirst(els.viewMovie);
       else if (tab === 'live') window.TvNav.focusFirst(els.viewLive);
+      else if (tab === 'history') window.TvNav.focusFirst(els.viewHistory);
+      else if (tab === 'search') window.TvNav.focusFirst(els.viewSearch);
       else if (tab === 'find' && !window.TvNav.isInSidebar()) window.TvNav.focusFirst(els.viewFind);
     }
     updateMiniPlayerVisibility();
@@ -4342,6 +4371,8 @@
     queryState.collection = '';
     queryState.query = '';
     queryState.person = clean;
+    queryState.personKind = 'person';
+    syncTvSidebarState();
     syncFilterUI();
     if (els.filtersRow) els.filtersRow.hidden = true;
     if (els.featuredHero) els.featuredHero.hidden = true;
@@ -4502,10 +4533,16 @@
         card.appendChild(ov);
       }
 
+      card.dataset.ep = String(ep.episode);
       card.addEventListener('click', () => {
+        const pickedEp = String(ep.episode);
         currentMovie.selectedEpisode = ep.episode;
         renderRichEpisodesList();
         renderMovieHeader();
+        if (isTvMode && window.TvNav) {
+          const nextCard = els.episodesList.querySelector('.ep-card[data-ep="' + CSS.escape(pickedEp) + '"]');
+          if (nextCard) window.TvNav.focusElement(nextCard, false);
+        }
         refreshStreamsForSelection(lastCastState.connected ? 'castResume' : 'phoneResume');
       });
       els.episodesList.appendChild(card);
@@ -4588,17 +4625,19 @@
       info.appendChild(sm);
       card.appendChild(info);
 
+      const radarMovieObj = {
+        imdbId: item.series.imdbId,
+        title: item.meta.name || item.series.title,
+        url: item.series.pageUrl || item.series.url || '',
+        posterUrl: item.series.posterUrl || imdb.hdPosterUrl(item.series.imdbId, ''),
+        backdropUrl: item.series.backdropUrl || imdb.hdBackdropUrl(item.series.imdbId, ''),
+        type: 'series',
+        savedSeason: String(item.ep.season),
+        savedEpisode: String(item.ep.episode)
+      };
+      card.__tvItem = radarMovieObj;
       card.addEventListener('click', () => {
-        openMovieDetails({
-          imdbId: item.series.imdbId,
-          title: item.meta.name || item.series.title,
-          url: item.series.pageUrl || item.series.url || '',
-          posterUrl: item.series.posterUrl || imdb.hdPosterUrl(item.series.imdbId, ''),
-          backdropUrl: item.series.backdropUrl || imdb.hdBackdropUrl(item.series.imdbId, ''),
-          type: 'series',
-          savedSeason: String(item.ep.season),
-          savedEpisode: String(item.ep.episode)
-        });
+        openMovieDetails(radarMovieObj);
       });
       els.radarList.appendChild(card);
     }
@@ -5661,11 +5700,15 @@
         els.detailStatus.hidden = true;
       }
     } else {
+      const playWasFocused = isTvMode && els.detailPlayBtn.classList.contains('tv-focus');
       els.detailPlayLabel.textContent = t('streamUnavailable');
       els.detailPlayBtn.disabled = true;
       els.detailDownloadBtn.disabled = true;
       els.detailStatus.hidden = false;
       els.detailStatus.textContent = t('noDirectStream');
+      if (playWasFocused && window.TvNav) {
+        window.TvNav.focusElement(els.detailWatchlistBtn || els.detailBackBtn);
+      }
     }
   }
 
@@ -6117,6 +6160,7 @@
       queryState.minRating = '';
       queryState.sort = 'popular';
     }
+    syncTvSidebarState();
     runImdbQuery(false);
   }
 
@@ -7034,6 +7078,7 @@
       // Leaving a filmography page: put the Home chrome back.
       if (append) return;
       queryState.person = '';
+      queryState.personKind = '';
       if (els.filtersRow) els.filtersRow.hidden = false;
     }
     const seq = ++querySeq;
@@ -8451,10 +8496,20 @@
 
   function renderLiveCategoryChips() {
     if (!els.liveCategoriesRow || !iptv) return;
+    const existing = els.liveCategoriesRow.querySelectorAll('button[data-live-src]');
+    if (existing.length === iptv.PLAYLIST_SOURCES.length) {
+      existing.forEach((btn, idx) => {
+        const src = iptv.PLAYLIST_SOURCES[idx];
+        btn.classList.toggle('is-active', liveState.sourceId === src.id);
+        btn.textContent = t(src.labelKey);
+      });
+      return;
+    }
     els.liveCategoriesRow.textContent = '';
     for (const src of iptv.PLAYLIST_SOURCES) {
       const btn = document.createElement('button');
       btn.type = 'button';
+      btn.dataset.liveSrc = src.id;
       btn.className = 'nf-pill' + (liveState.sourceId === src.id ? ' is-active' : '');
       btn.textContent = t(src.labelKey);
       btn.addEventListener('click', () => {
@@ -8554,21 +8609,26 @@
 
   async function launchLiveChannel(ch) {
     if (!ch || !Array.isArray(ch.streams) || !ch.streams.length || liveState.launchInFlight) return;
+    const mySeq = (liveState.launchSeq || 0) + 1;
+    liveState.launchSeq = mySeq;
     liveState.launchInFlight = true;
     showLiveLoading(ch.name, t('liveConnecting'));
     let chosen = null;
     try {
       const limit = Math.min(ch.streams.length, 4);
       for (let i = 0; i < limit; i++) {
+        if (liveState.launchSeq !== mySeq) return;
         const cand = ch.streams[i];
         if (!cand || !cand.url) continue;
         if (liveState.healthMap[cand.url] === 'dead') continue;
         if (i > 0) showLiveLoading(ch.name, t('liveTryingBackup'));
         if (liveState.healthMap[cand.url] === 'ok' || await probeLiveUrl(cand.url)) {
+          if (liveState.launchSeq !== mySeq) return;
           chosen = cand;
           break;
         }
       }
+      if (liveState.launchSeq !== mySeq) return;
       if (!chosen) {
         hideLiveLoading();
         showToast(t('liveStreamFailed'));
@@ -8655,7 +8715,7 @@
     if (els.liveStatusMsg) {
       els.liveStatusMsg.hidden = false;
       els.liveStatusMsg.textContent = filtered.length > 0
-        ? t('liveChannelCount', { n: filtered.length })
+        ? (t('liveChannelCount', { n: filtered.length }) + (isTvMode ? ('  ·  ' + t('liveTvFavHint')) : ''))
         : (liveState.sourceId === 'custom' && !getCustomIptvUrl()
             ? t('liveCustomEmpty')
             : (liveState.sourceId === 'favorites' ? t('liveFavEmpty') : t('liveEmpty')));
@@ -8732,8 +8792,9 @@
     }
     if (focusedChId && isTvMode && activeTab === 'live' && window.TvNav) {
       const match = els.liveChannelGrid.querySelector('.live-card[data-live-id="' + CSS.escape(focusedChId) + '"]')
-        || els.liveChannelGrid.querySelector('.live-card');
-      if (match) window.TvNav.focusElement(match);
+        || els.liveChannelGrid.querySelector('.live-card')
+        || els.liveCategoriesRow.querySelector('.nf-pill.is-active');
+      if (match) window.TvNav.focusElement(match, false);
     }
   }
 
@@ -8750,13 +8811,35 @@
     for (let i = 0; i < unchecked.length; i += 6) {
       if (seq !== liveState.autoVerifySeq || liveState.sourceId !== sourceId || activeTab !== 'live') return;
       const batch = unchecked.slice(i, i + 6);
-      let anyDead = false;
+      const deadIds = [];
       await Promise.all(batch.map(async (ch) => {
         const ok = await probeChannelAlive(ch);
-        if (!ok) anyDead = true;
+        if (!ok && ch.id) deadIds.push(ch.id);
       }));
-      if (anyDead && seq === liveState.autoVerifySeq && liveState.sourceId === sourceId && activeTab === 'live') {
-        renderLiveChannels();
+      if (deadIds.length && seq === liveState.autoVerifySeq && liveState.sourceId === sourceId && activeTab === 'live' && els.liveChannelGrid) {
+        let removedFocused = false;
+        let neighbor = null;
+        for (const id of deadIds) {
+          const card = els.liveChannelGrid.querySelector('.live-card[data-live-id="' + CSS.escape(id) + '"]');
+          if (!card) continue;
+          if (card.classList.contains('tv-focus')) {
+            removedFocused = true;
+            neighbor = card.nextElementSibling || card.previousElementSibling;
+          }
+          card.remove();
+        }
+        const rem = els.liveChannelGrid.querySelectorAll('.live-card').length;
+        if (els.liveStatusMsg) {
+          els.liveStatusMsg.textContent = rem > 0
+            ? (t('liveChannelCount', { n: rem }) + (isTvMode ? ('  ·  ' + t('liveTvFavHint')) : ''))
+            : t('liveEmpty');
+        }
+        if (removedFocused && isTvMode && window.TvNav) {
+          const fb = (neighbor && neighbor.isConnected)
+            ? neighbor
+            : (els.liveChannelGrid.querySelector('.live-card') || els.liveCategoriesRow.querySelector('.nf-pill.is-active'));
+          if (fb) window.TvNav.focusElement(fb, false);
+        }
       }
     }
   }
@@ -8802,7 +8885,12 @@
     }).slice(0, 36);
     if (!candidates.length) return;
     liveState.isChecking = true;
-    if (els.liveCheckBtn) els.liveCheckBtn.disabled = true;
+    if (els.liveCheckBtn) {
+      if (isTvMode && els.liveCheckBtn.classList.contains('tv-focus') && window.TvNav) {
+        window.TvNav.focusElement(els.liveCustomUrlBtn || els.liveChannelGrid.querySelector('.live-card'), false);
+      }
+      els.liveCheckBtn.disabled = true;
+    }
     if (els.liveStatusMsg) {
       els.liveStatusMsg.hidden = false;
       els.liveStatusMsg.textContent = t('liveCheckingStreams', { n: candidates.length });
@@ -8866,6 +8954,7 @@
     historyUiState.query = '';
     els.historyFilterClearBtn.hidden = true;
     renderWatchHistory();
+    if (isTvMode && window.TvNav) window.TvNav.focusElement(els.historyFilterInput, false);
   });
   els.historyControlsRow.querySelectorAll('[data-htype]').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -8937,7 +9026,8 @@
     els.searchInput.value = '';
     els.searchClearBtn.hidden = true;
     renderSearchTopSuggestions();
-    try { els.searchInput.focus(); } catch (_) {}
+    if (isTvMode && window.TvNav) window.TvNav.focusElement(els.searchInput, false);
+    else { try { els.searchInput.focus(); } catch (_) {} }
   });
 
   els.featuredHero.addEventListener('click', () => {
@@ -9002,6 +9092,7 @@
   els.filterResetBtn.addEventListener('click', () => {
     if (queryState.scope === 'collection' && queryState.collectionKey) selectCollection(queryState.collectionKey);
     else selectScope(queryState.scope === 'kids' ? 'kids' : (queryState.scope === 'series' ? 'series' : 'movies'));
+    if (isTvMode && window.TvNav) window.TvNav.focusFirst(els.viewFind);
   });
   function triggerLoadMoreCatalog() {
     if (activeTab !== 'find' || !canLoadMoreCatalog || isLoadingMoreCatalog || els.loadMoreBtn.hidden) return;
@@ -9750,7 +9841,9 @@
     ++querySeq;
     canLoadMoreCatalog = false;
     queryState.person = label;
+    queryState.personKind = 'ratings';
     syncFilterUI();
+    syncTvSidebarState();
     if (els.filtersRow) els.filtersRow.hidden = true;
     if (els.featuredHero) els.featuredHero.hidden = true;
     if (els.homeRailsContainer) els.homeRailsContainer.hidden = true;
@@ -9838,7 +9931,7 @@
       }
       openSheet(t('ratingsByGenre'), genreOpts, '', (g) => {
         showRatingsList(t('ratingsGenreTitle', { g: i18n ? i18n.translateGenre(g, g) : g }), stats.entries.filter(r => (r.genres || []).includes(g)));
-      });
+      }, onCancel);
     });
     addOpt(t('ratingsByDecade'), () => {
       const decades = Array.from(new Set(stats.entries.map(r => Math.floor((Number(r.year) || 0) / 10) * 10).filter(d => d >= 1900))).sort((a, b) => b - a);
@@ -9850,7 +9943,7 @@
       openSheet(t('ratingsByDecade'), decades.map(d => ({ value: String(d), label: d + 's' })), '', (d) => {
         const dn = Number(d);
         showRatingsList(t('ratingsDecadeTitle', { d: dn + 's' }), stats.entries.filter(r => Math.floor((Number(r.year) || 0) / 10) * 10 === dn));
-      });
+      }, onCancel);
     });
     els.sheetBackdrop.hidden = false;
     if (window.TvNav) window.TvNav.focusFirst(els.sheetBackdrop);
@@ -9944,8 +10037,21 @@
   renderContinueList();
   // Main grid first; the rails (Release Radar, Picked for You) fan out to many requests,
   // so start them a moment later instead of competing with the first screen.
-  const markUiReady = () => document.body && document.body.classList.add('mf-ready');
-  setTimeout(markUiReady, 450);
+  let initialTvFocusDone = false;
+  const markUiReady = () => {
+    if (document.body) document.body.classList.add('mf-ready');
+    if (isTvMode && !initialTvFocusDone && activeTab === 'find' && window.TvNav && els.featuredHero && !els.featuredHero.hidden) {
+      initialTvFocusDone = true;
+      window.TvNav.focusFirst(els.viewFind);
+    }
+  };
+  setTimeout(() => {
+    if (document.body) document.body.classList.add('mf-ready');
+    if (isTvMode && !initialTvFocusDone && activeTab === 'find' && window.TvNav) {
+      initialTvFocusDone = true;
+      window.TvNav.focusFirst(els.viewFind);
+    }
+  }, 600);
   runImdbQuery(false).then(markUiReady, markUiReady);
   setTimeout(() => {
     loadReleaseRadar();
@@ -10040,12 +10146,54 @@
   let tvHeroPreviewTimer = null;
   window.__onTvFocusItem = (item) => {
     if (!isTvMode || !item || !els.featuredHero || els.featuredHero.hidden) return;
+    if (els.featuredHero.getBoundingClientRect().bottom <= 0) return;
     if (tvHeroPreviewTimer) clearTimeout(tvHeroPreviewTimer);
     tvHeroPreviewTimer = setTimeout(() => {
       tvHeroPreviewTimer = null;
       if (!els.viewFind || els.viewFind.hidden) return;
+      if (els.featuredHero.getBoundingClientRect().bottom <= 0) return;
       renderFeaturedHero([item]);
     }, 140);
+  };
+  const tvSelectDialog = document.getElementById('tvSelectDialog');
+  const tvSelectTitle = document.getElementById('tvSelectTitle');
+  const tvSelectList = document.getElementById('tvSelectList');
+  const tvSelectCloseBtn = document.getElementById('tvSelectCloseBtn');
+  let activeTvSelectEl = null;
+  if (tvSelectDialog && tvSelectCloseBtn) {
+    tvSelectCloseBtn.addEventListener('click', () => tvSelectDialog.close());
+    tvSelectDialog.addEventListener('close', () => {
+      const target = activeTvSelectEl;
+      activeTvSelectEl = null;
+      if (target && window.TvNav) {
+        setTimeout(() => window.TvNav.focusElement(target, false), 40);
+      }
+    });
+    tvSelectDialog.addEventListener('click', (e) => {
+      if (e.target === tvSelectDialog) tvSelectDialog.close();
+    });
+  }
+  window.__openTvSelectPicker = (selectEl) => {
+    if (!selectEl || !tvSelectDialog || !tvSelectList) return;
+    activeTvSelectEl = selectEl;
+    const lbl = selectEl.id ? document.querySelector('label[for="' + CSS.escape(selectEl.id) + '"]') : null;
+    if (tvSelectTitle) tvSelectTitle.textContent = lbl ? lbl.textContent : t('choose');
+    tvSelectList.textContent = '';
+    const curVal = selectEl.value;
+    Array.from(selectEl.options || []).forEach((opt) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'nf-sheet-option' + (opt.value === curVal ? ' active' : '');
+      b.textContent = opt.textContent || opt.value;
+      b.addEventListener('click', () => {
+        selectEl.value = opt.value;
+        selectEl.dispatchEvent(new Event('change', { bubbles: true }));
+        tvSelectDialog.close();
+      });
+      tvSelectList.appendChild(b);
+    });
+    tvSelectDialog.showModal();
+    if (window.TvNav) window.TvNav.focusFirst(tvSelectDialog);
   };
   if (isTvMode) {
     document.body.classList.add('is-tv');
@@ -10067,6 +10215,22 @@
       Object.entries(tvBtns).forEach(([k, b]) => {
         if (b) b.setAttribute('aria-selected', String(k === key));
       });
+    };
+    syncTvSidebarState = () => {
+      let nextKey = currentTvSection;
+      if (activeTab === 'live') nextKey = 'live';
+      else if (activeTab === 'search') nextKey = 'search';
+      else if (activeTab === 'history') nextKey = 'history';
+      else if (activeTab === 'find') {
+        if (queryState.person && queryState.personKind === 'ratings') nextKey = 'ratings';
+        else if (queryState.person) nextKey = 'search';
+        else if (queryState.scope === 'series') nextKey = 'series';
+        else if (queryState.scope === 'kids') nextKey = 'kids';
+        else if (queryState.scope === 'watchlist') nextKey = 'mylist';
+        else nextKey = 'home';
+      }
+      currentTvSection = nextKey;
+      setTvNavActive(nextKey);
     };
     const tvSectionIdToKey = {
       tvNavHome: 'home',
@@ -10179,8 +10343,5 @@
       els.settingsButton.click();
       if (window.TvNav) window.TvNav.focusFirst(els.settingsDialog);
     });
-    if (window.TvNav) {
-      setTimeout(() => window.TvNav.focusFirst(els.viewFind), 350);
-    }
   }
 })();

@@ -197,6 +197,8 @@ public final class MainActivity extends AppCompatActivity {
     private static final String KEY_MD_WRITABLE = "writable";
     private String pendingBackupPayload = "";
     private String pendingPeerSyncPayload = "";
+    private String pendingTvHandoffMovieJson = "";
+    private String pendingTvHandoffQuery = "";
     private String pendingDeepLinkImdbId = "";
     private boolean pendingOpenRemote = false;
     private boolean pendingEnableMlSync = false;
@@ -209,7 +211,8 @@ public final class MainActivity extends AppCompatActivity {
     private final Runnable tvEnterLongPressRunnable = new Runnable() {
         @Override
         public void run() {
-            if (!tvEnterDown || isDestroyed()) return;
+            if (!tvEnterDown || isDestroyed() || activityStopped
+                || (siteContainer != null && siteContainer.getVisibility() == View.VISIBLE)) return;
             tvEnterLongPressed = true;
             if (MainActivity.this.uiWebView != null) {
                 MainActivity.this.uiWebView.evaluateJavascript("window.__tvKey && window.__tvKey('longpress')", null);
@@ -457,8 +460,10 @@ public final class MainActivity extends AppCompatActivity {
             }
         };
 
-        castController = new CastController(this, castStateListener);
-        dlnaController = new DlnaController(this, dlnaStateListener);
+        if (!isTvDevice) {
+            castController = new CastController(this, castStateListener);
+            dlnaController = new DlnaController(this, dlnaStateListener);
+        }
         downloadManager = OfflineDownloadManager.getInstance(this);
         downloadManager.setListener(this::emitDownloadsToUi);
 
@@ -482,17 +487,31 @@ public final class MainActivity extends AppCompatActivity {
             public void onOpenMovie(String movieJson) {
                 if (!isTvDevice) return;
                 runOnUiThread(() -> {
+                    if (isDestroyed()) return;
+                    if (exitConfirmDialog != null) {
+                        try { exitConfirmDialog.dismiss(); } catch (Exception ignored) {}
+                        exitConfirmDialog = null;
+                    }
+                    if (siteContainer != null && siteContainer.getVisibility() == View.VISIBLE) {
+                        closeSiteOverlay(false);
+                    }
                     PhonePlayerActivity.closeIfActive();
                     try {
                         Intent bringFront = new Intent(MainActivity.this, MainActivity.class);
                         bringFront.addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT | Intent.FLAG_ACTIVITY_SINGLE_TOP);
                         startActivity(bringFront);
                     } catch (Exception ignored) {}
-                    if (uiWebView != null && !isDestroyed()) {
-                        uiWebView.evaluateJavascript(
-                            "window.__openTvHandoff && window.__openTvHandoff(" + JSONObject.quote(movieJson) + ")",
-                            null
-                        );
+                    if (uiReady && uiWebView != null) {
+                        uiWebView.postDelayed(() -> {
+                            if (!isDestroyed() && uiWebView != null) {
+                                uiWebView.evaluateJavascript(
+                                    "window.__openTvHandoff && window.__openTvHandoff(" + JSONObject.quote(movieJson) + ")",
+                                    null
+                                );
+                            }
+                        }, 180L);
+                    } else {
+                        pendingTvHandoffMovieJson = movieJson != null ? movieJson : "";
                     }
                 });
             }
@@ -501,24 +520,38 @@ public final class MainActivity extends AppCompatActivity {
             public void onSearchQuery(String queryText) {
                 if (!isTvDevice) return;
                 runOnUiThread(() -> {
+                    if (isDestroyed()) return;
+                    if (exitConfirmDialog != null) {
+                        try { exitConfirmDialog.dismiss(); } catch (Exception ignored) {}
+                        exitConfirmDialog = null;
+                    }
+                    if (siteContainer != null && siteContainer.getVisibility() == View.VISIBLE) {
+                        closeSiteOverlay(false);
+                    }
                     PhonePlayerActivity.closeIfActive();
                     try {
                         Intent bringFront = new Intent(MainActivity.this, MainActivity.class);
                         bringFront.addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT | Intent.FLAG_ACTIVITY_SINGLE_TOP);
                         startActivity(bringFront);
                     } catch (Exception ignored) {}
-                    if (uiWebView != null && !isDestroyed()) {
-                        uiWebView.evaluateJavascript(
-                            "window.__onVoiceSearchResult && window.__onVoiceSearchResult(" + JSONObject.quote(queryText) + ")",
-                            null
-                        );
+                    if (uiReady && uiWebView != null) {
+                        uiWebView.postDelayed(() -> {
+                            if (!isDestroyed() && uiWebView != null) {
+                                uiWebView.evaluateJavascript(
+                                    "window.__onVoiceSearchResult && window.__onVoiceSearchResult(" + JSONObject.quote(queryText) + ")",
+                                    null
+                                );
+                            }
+                        }, 180L);
+                    } else {
+                        pendingTvHandoffQuery = queryText != null ? queryText : "";
                     }
                 });
             }
         }, isTvDevice);
         tvSyncServer.start();
 
-        StreamProxyService.setRemoteActionHandler(new StreamProxyService.RemoteActionHandler() {
+        if (!isTvDevice) StreamProxyService.setRemoteActionHandler(new StreamProxyService.RemoteActionHandler() {
             @Override
             public void onTogglePlayPause() {
                 if (dlnaController != null && dlnaController.isConnected()) dlnaController.togglePlayPause();
@@ -660,11 +693,12 @@ public final class MainActivity extends AppCompatActivity {
     private void confirmExitTvApp() {
         if (isFinishing() || isDestroyed()) return;
         if (exitConfirmDialog != null && exitConfirmDialog.isShowing()) return;
+        boolean ru = "ru".equalsIgnoreCase(currentAppLang);
         AlertDialog dialog = new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle("Exit Movie Finder?")
-            .setMessage("Are you sure you want to close the app?")
-            .setPositiveButton("Stay", null)
-            .setNegativeButton("Exit", (d, w) -> finish())
+            .setTitle(ru ? "Выйти из Movie Finder?" : "Exit Movie Finder?")
+            .setMessage(ru ? "Закрыть приложение?" : "Are you sure you want to close the app?")
+            .setPositiveButton(ru ? "Остаться" : "Stay", null)
+            .setNegativeButton(ru ? "Выйти" : "Exit", (d, w) -> finish())
             .setOnDismissListener(d -> {
                 if (exitConfirmDialog == d) exitConfirmDialog = null;
             })
@@ -701,7 +735,7 @@ public final class MainActivity extends AppCompatActivity {
     private void applyNativeTheme(String mode) {
         String clean = "light".equals(mode) ? "light" : ("dark".equals(mode) ? "dark" : "auto");
         currentThemeMode = clean;
-        boolean isDark = "dark".equals(clean) || ("auto".equals(clean) && isSystemNightMode());
+        boolean isDark = isTvDevice || "dark".equals(clean) || ("auto".equals(clean) && isSystemNightMode());
         int bgColor = isDark ? Color.BLACK : Color.parseColor("#F6F6F7");
         int navColor = isDark ? Color.parseColor("#121212") : Color.WHITE;
         if (rootView != null) rootView.setBackgroundColor(bgColor);
@@ -746,6 +780,9 @@ public final class MainActivity extends AppCompatActivity {
 
     @Override
     protected void onPause() {
+        tvKeyHandler.removeCallbacks(tvEnterLongPressRunnable);
+        tvEnterDown = false;
+        tvEnterLongPressed = false;
         if (castController != null) castController.onPause();
         super.onPause();
     }
@@ -785,6 +822,10 @@ public final class MainActivity extends AppCompatActivity {
         if (activeTvChooserDialog != null) {
             try { activeTvChooserDialog.dismiss(); } catch (Exception ignored) {}
             activeTvChooserDialog = null;
+        }
+        if (exitConfirmDialog != null) {
+            try { exitConfirmDialog.dismiss(); } catch (Exception ignored) {}
+            exitConfirmDialog = null;
         }
         if (castController != null) castController.onDestroy();
         if (dlnaController != null) dlnaController.onDestroy();
@@ -918,7 +959,7 @@ public final class MainActivity extends AppCompatActivity {
     @SuppressLint("SetJavaScriptEnabled")
     private WebView createUiWebView() {
         WebView wv = new WebView(this);
-        wv.setBackgroundColor(isSystemNightMode() ? Color.BLACK : Color.parseColor("#F6F6F7"));
+        wv.setBackgroundColor((isTvDevice || isSystemNightMode()) ? Color.BLACK : Color.parseColor("#F6F6F7"));
         WebSettings s = wv.getSettings();
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
@@ -972,6 +1013,22 @@ public final class MainActivity extends AppCompatActivity {
                         "window.__onPeerLibrarySynced && window.__onPeerLibrarySynced(" + JSONObject.quote(payload) + ")",
                         null
                     ), 400L);
+                }
+                if (!pendingTvHandoffMovieJson.isEmpty()) {
+                    String mJson = pendingTvHandoffMovieJson;
+                    pendingTvHandoffMovieJson = "";
+                    view.postDelayed(() -> view.evaluateJavascript(
+                        "window.__openTvHandoff && window.__openTvHandoff(" + JSONObject.quote(mJson) + ")",
+                        null
+                    ), 500L);
+                }
+                if (!pendingTvHandoffQuery.isEmpty()) {
+                    String qText = pendingTvHandoffQuery;
+                    pendingTvHandoffQuery = "";
+                    view.postDelayed(() -> view.evaluateJavascript(
+                        "window.__onVoiceSearchResult && window.__onVoiceSearchResult(" + JSONObject.quote(qText) + ")",
+                        null
+                    ), 500L);
                 }
                 consumePendingSeedImport(view);
             }
@@ -1183,6 +1240,7 @@ public final class MainActivity extends AppCompatActivity {
         siteCastStatusBtn = makeNavButton("Cast", v -> openUnifiedTvPicker());
         siteCastStatusBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         siteCastStatusBtn.setPadding(dp(10), dp(6), dp(10), dp(6));
+        if (isTvDevice) siteCastStatusBtn.setVisibility(View.GONE);
         topBar.addView(siteCastStatusBtn);
 
         container.addView(topBar, new LinearLayout.LayoutParams(
@@ -1403,11 +1461,23 @@ public final class MainActivity extends AppCompatActivity {
         tv.setTypeface(Typeface.DEFAULT_BOLD);
         tv.setGravity(Gravity.CENTER);
         tv.setPadding(dp(9), dp(6), dp(9), dp(6));
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(Color.parseColor("#222222"));
-        bg.setCornerRadius(dp(6));
-        bg.setStroke(dp(1), Color.parseColor("#2AFFFFFF"));
-        tv.setBackground(bg);
+        GradientDrawable normalBg = new GradientDrawable();
+        normalBg.setColor(Color.parseColor("#222222"));
+        normalBg.setCornerRadius(dp(6));
+        normalBg.setStroke(dp(1), Color.parseColor("#2AFFFFFF"));
+        GradientDrawable focusedBg = new GradientDrawable();
+        focusedBg.setColor(Color.WHITE);
+        focusedBg.setCornerRadius(dp(6));
+        focusedBg.setStroke(dp(2), Color.parseColor("#E50914"));
+        android.graphics.drawable.StateListDrawable sld = new android.graphics.drawable.StateListDrawable();
+        sld.addState(new int[]{android.R.attr.state_focused}, focusedBg);
+        sld.addState(new int[]{}, normalBg);
+        tv.setBackground(sld);
+        tv.setTextColor(new android.content.res.ColorStateList(
+            new int[][]{new int[]{android.R.attr.state_focused}, new int[]{}},
+            new int[]{Color.BLACK, Color.WHITE}
+        ));
+        tv.setFocusable(true);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.WRAP_CONTENT, dp(36)
         );
@@ -2597,8 +2667,27 @@ public final class MainActivity extends AppCompatActivity {
                     } else {
                         send.setType("text/plain");
                     }
-                    startActivity(Intent.createChooser(send, "Share movie"));
+                    try {
+                        startActivity(Intent.createChooser(send, "Share movie"));
+                    } catch (android.content.ActivityNotFoundException ignored) {
+                        android.widget.Toast.makeText(MainActivity.this, "No share app available on this device", android.widget.Toast.LENGTH_SHORT).show();
+                    }
                 });
+            });
+        }
+
+        @JavascriptInterface
+        public void showSoftKeyboard() {
+            runOnUiThread(() -> {
+                if (uiWebView == null || isFinishing() || isDestroyed()) return;
+                try {
+                    uiWebView.requestFocus();
+                    android.view.inputmethod.InputMethodManager imm =
+                        (android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+                    if (imm != null) {
+                        imm.showSoftInput(uiWebView, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);
+                    }
+                } catch (Exception ignored) {}
             });
         }
 
@@ -2607,13 +2696,24 @@ public final class MainActivity extends AppCompatActivity {
             if (jsonPayload == null || jsonPayload.isEmpty()) return;
             runOnUiThread(() -> {
                 pendingBackupPayload = jsonPayload;
-                exportBackupLauncher.launch("movie-finder-backup.json");
+                try {
+                    exportBackupLauncher.launch("movie-finder-backup.json");
+                } catch (android.content.ActivityNotFoundException e) {
+                    pendingBackupPayload = "";
+                    android.widget.Toast.makeText(MainActivity.this, "File picker unavailable on this device", android.widget.Toast.LENGTH_SHORT).show();
+                }
             });
         }
 
         @JavascriptInterface
         public void importBackupJson() {
-            runOnUiThread(() -> importBackupLauncher.launch(new String[]{"application/json", "text/plain", "*/*"}));
+            runOnUiThread(() -> {
+                try {
+                    importBackupLauncher.launch(new String[]{"application/json", "text/plain", "*/*"});
+                } catch (android.content.ActivityNotFoundException e) {
+                    android.widget.Toast.makeText(MainActivity.this, "File picker unavailable on this device", android.widget.Toast.LENGTH_SHORT).show();
+                }
+            });
         }
 
         @JavascriptInterface
@@ -2630,7 +2730,11 @@ public final class MainActivity extends AppCompatActivity {
                         | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
                         | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
                 );
-                pickMdSyncLauncher.launch(intent);
+                try {
+                    pickMdSyncLauncher.launch(intent);
+                } catch (android.content.ActivityNotFoundException e) {
+                    android.widget.Toast.makeText(MainActivity.this, "File picker unavailable on this device", android.widget.Toast.LENGTH_SHORT).show();
+                }
             });
         }
 

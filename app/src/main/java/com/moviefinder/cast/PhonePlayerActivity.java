@@ -226,6 +226,14 @@ public final class PhonePlayerActivity extends AppCompatActivity {
     private TextView loadingSubView;
     private android.animation.ObjectAnimator loadingPulseAnim;
     private boolean isLoadingOverlayVisible = false;
+    private LinearLayout errorOverlay;
+    private TextView errorTitleView;
+    private TextView errorMsgView;
+    private TextView errorRetryBtn;
+    private View tvDrawerOpener = null;
+    private PhonePlaybackService.PlaybackCommandListener playbackCommandListener;
+    private int activeSleepMins = 0;
+    private boolean explicitLiveStream = false;
     private String failedLiveUrl = "";
     private FrameLayout overlay;
     private TextView titleView;
@@ -267,7 +275,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
     private LinearLayout skipIntroBar;
     private boolean skipIntroDone = false;
     private static final long SKIP_INTRO_FROM_MS = 15_000L;
-    private static final long SKIP_INTRO_UNTIL_MS = 300_000L;
+    private static final long SKIP_INTRO_UNTIL_MS = 120_000L;
     private static final long SKIP_INTRO_JUMP_MS = 85_000L;
     // Last applied system-bar + display-cutout insets (Android 15 edge-to-edge)
     private int insetTop = 0;
@@ -402,7 +410,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         @Override
         public void run() {
             if (player != null) {
-                boolean liveNow = isLiveStream || player.isCurrentMediaItemLive();
+                boolean liveNow = explicitLiveStream || player.isCurrentMediaItemLive();
                 if (liveNow != isLiveStream) {
                     isLiveStream = liveNow;
                     applyLiveStreamUi(liveNow);
@@ -422,7 +430,9 @@ public final class PhonePlayerActivity extends AppCompatActivity {
                     && dur > 90_000 && pos > dur - 25_000 && pos < dur - 500
                     && nextUpBanner != null && nextUpBanner.getVisibility() != View.VISIBLE
                     && autoNextCountdown == 0) {
-                    nextUpLabel.setText(tr("Up next · Next Episode", "Далее · След. серия"));
+                    nextUpLabel.setText(isTvDevice
+                        ? tr("Up next · Press OK for Next Episode", "Далее · OK — следующая серия")
+                        : tr("Up next · Next Episode", "Далее · След. серия"));
                     nextUpBanner.setVisibility(View.VISIBLE);
                 }
                 if (sleepDeadlineMs > 0L) {
@@ -472,7 +482,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
 
         SharedPreferences prefs = getSharedPreferences(PREFS_PROGRESS, MODE_PRIVATE);
         isTvDevice = isRunningOnTv();
-        subtitleSizeSp = prefs.getInt(PREF_SUB_SIZE_SP, isTvDevice ? 24 : 18);
+        subtitleSizeSp = prefs.getInt(PREF_SUB_SIZE_SP, isTvDevice ? 22 : 18);
         subtitleColorMode = prefs.getInt(PREF_SUB_COLOR, 0);
         subtitleBgMode = prefs.getInt(PREF_SUB_BG, 1);
         if (subtitleOffsetMs == 0 && !mediaKey.isEmpty()) {
@@ -512,12 +522,8 @@ public final class PhonePlayerActivity extends AppCompatActivity {
             }
         });
         initPlayer();
-        if (isTvDevice && playPauseBtn != null) {
-            playPauseBtn.post(() -> {
-                if (!isDestroyed() && playPauseBtn != null && controlsVisible) {
-                    playPauseBtn.requestFocus();
-                }
-            });
+        if (isTvDevice) {
+            setControlsVisible(false);
         }
     }
 
@@ -537,6 +543,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         tvDrawerBackdrop.setBackgroundColor(Color.parseColor("#99000000"));
         tvDrawerBackdrop.setVisibility(View.GONE);
         tvDrawerBackdrop.setOnClickListener(v -> closeTvSideDrawer());
+        tvDrawerBackdrop.setFocusable(false);
 
         LinearLayout panel = new LinearLayout(this);
         panel.setOrientation(LinearLayout.VERTICAL);
@@ -547,6 +554,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         panelBg.setStroke(dp(1), Color.parseColor("#24FFFFFF"));
         panel.setBackground(panelBg);
         panel.setOnClickListener(v -> {});
+        panel.setFocusable(false);
 
         tvDrawerTitle = new TextView(this);
         tvDrawerTitle.setTextColor(Color.WHITE);
@@ -577,8 +585,18 @@ public final class PhonePlayerActivity extends AppCompatActivity {
     private void closeTvSideDrawer() {
         if (tvDrawerBackdrop != null) tvDrawerBackdrop.setVisibility(View.GONE);
         if (overlay != null) overlay.setDescendantFocusability(android.view.ViewGroup.FOCUS_AFTER_DESCENDANTS);
+        if (nextUpBanner != null) nextUpBanner.setDescendantFocusability(android.view.ViewGroup.FOCUS_AFTER_DESCENDANTS);
+        if (skipIntroBar != null) skipIntroBar.setDescendantFocusability(android.view.ViewGroup.FOCUS_AFTER_DESCENDANTS);
         scheduleHideControls();
-        if (controlsVisible && playPauseBtn != null) playPauseBtn.requestFocus();
+        View restore = tvDrawerOpener;
+        tvDrawerOpener = null;
+        if (controlsVisible) {
+            if (restore != null && restore.getVisibility() == View.VISIBLE && restore.isFocusable()) {
+                restore.requestFocus();
+            } else if (playPauseBtn != null && playPauseBtn.getVisibility() == View.VISIBLE) {
+                playPauseBtn.requestFocus();
+            }
+        }
     }
 
     private interface PickerCallback {
@@ -640,7 +658,10 @@ public final class PhonePlayerActivity extends AppCompatActivity {
             tvDrawerList.addView(row, lp);
             if (i == selectedIdx || initialFocus == null) initialFocus = row;
         }
+        tvDrawerOpener = getCurrentFocus();
         if (overlay != null) overlay.setDescendantFocusability(android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS);
+        if (nextUpBanner != null) nextUpBanner.setDescendantFocusability(android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS);
+        if (skipIntroBar != null) skipIntroBar.setDescendantFocusability(android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS);
         tvDrawerBackdrop.setVisibility(View.VISIBLE);
         tvDrawerBackdrop.bringToFront();
         if (initialFocus != null) {
@@ -684,60 +705,86 @@ public final class PhonePlayerActivity extends AppCompatActivity {
             return true;
         }
         if (action == android.view.KeyEvent.ACTION_DOWN) {
-            if (code == android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE) {
-                togglePlayPause();
-                showHud(player != null && player.isPlaying() ? tr("Playing", "Воспроизведение") : tr("Paused", "Пауза"));
+            if (swallowNextCenterKeyUp && event.getRepeatCount() > 0
+                && (code == android.view.KeyEvent.KEYCODE_DPAD_CENTER || code == android.view.KeyEvent.KEYCODE_ENTER)) {
                 return true;
             }
-            if (code == android.view.KeyEvent.KEYCODE_MEDIA_PLAY) {
-                if (player != null) { playOrReplay(); updatePlayPauseLabel(); showHud(tr("Playing", "Воспроизведение")); }
-                return true;
-            }
-            if (code == android.view.KeyEvent.KEYCODE_MEDIA_PAUSE) {
-                if (player != null) { player.pause(); updatePlayPauseLabel(); showHud(tr("Paused", "Пауза")); }
-                return true;
-            }
-            if (code == android.view.KeyEvent.KEYCODE_MEDIA_REWIND) {
-                seekByMs(-10_000L);
-                showHud("-10s");
-                return true;
-            }
-            if (code == android.view.KeyEvent.KEYCODE_MEDIA_FAST_FORWARD) {
-                seekByMs(10_000L);
-                showHud("+10s");
-                return true;
-            }
-            if (code == android.view.KeyEvent.KEYCODE_MEDIA_NEXT && hasNext) {
-                requestEpisodeSwitch("nextEpisode");
-                return true;
-            }
-            if (code == android.view.KeyEvent.KEYCODE_MEDIA_PREVIOUS && hasPrev) {
-                requestEpisodeSwitch("prevEpisode");
-                return true;
+            if (!screenLocked) {
+                if (code == android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE) {
+                    togglePlayPause();
+                    showHud(player != null && player.isPlaying() ? tr("Playing", "Воспроизведение") : tr("Paused", "Пауза"));
+                    return true;
+                }
+                if (code == android.view.KeyEvent.KEYCODE_MEDIA_PLAY) {
+                    if (player != null) { playOrReplay(); updatePlayPauseLabel(); showHud(tr("Playing", "Воспроизведение")); }
+                    return true;
+                }
+                if (code == android.view.KeyEvent.KEYCODE_MEDIA_PAUSE) {
+                    if (player != null) { player.pause(); updatePlayPauseLabel(); showHud(tr("Paused", "Пауза")); }
+                    return true;
+                }
+                if (code == android.view.KeyEvent.KEYCODE_MEDIA_REWIND && !isLiveStream) {
+                    seekByMs(-10_000L);
+                    showHud("-10s");
+                    return true;
+                }
+                if (code == android.view.KeyEvent.KEYCODE_MEDIA_FAST_FORWARD && !isLiveStream) {
+                    seekByMs(10_000L);
+                    showHud("+10s");
+                    return true;
+                }
+                if (code == android.view.KeyEvent.KEYCODE_MEDIA_NEXT && hasNext) {
+                    requestEpisodeSwitch("nextEpisode");
+                    return true;
+                }
+                if (code == android.view.KeyEvent.KEYCODE_MEDIA_PREVIOUS && hasPrev) {
+                    requestEpisodeSwitch("prevEpisode");
+                    return true;
+                }
             }
             if (isTvDevice && !screenLocked) {
                 if (tvDrawerBackdrop != null && tvDrawerBackdrop.getVisibility() == View.VISIBLE) {
+                    if (code == android.view.KeyEvent.KEYCODE_DPAD_LEFT) {
+                        closeTvSideDrawer();
+                        return true;
+                    }
                     return super.dispatchKeyEvent(event);
+                }
+                if (errorOverlay != null && errorOverlay.getVisibility() == View.VISIBLE) {
+                    return super.dispatchKeyEvent(event);
+                }
+                if (controlsVisible && !isLiveStream && seekBar != null && seekBar.hasFocus()
+                    && (code == android.view.KeyEvent.KEYCODE_DPAD_LEFT || code == android.view.KeyEvent.KEYCODE_DPAD_RIGHT)) {
+                    int rep = event.getRepeatCount();
+                    long stepMs = rep >= 6 ? 60_000L : (rep >= 2 ? 30_000L : 10_000L);
+                    long delta = code == android.view.KeyEvent.KEYCODE_DPAD_LEFT ? -stepMs : stepMs;
+                    seekByMs(delta);
+                    if (player != null && player.getDuration() > 0) {
+                        seekBar.setProgress((int) Math.min(player.getCurrentPosition(), player.getDuration()));
+                    }
+                    String posStr = player != null ? formatMs((int) Math.max(0L, player.getCurrentPosition())) : "";
+                    showHud((delta < 0 ? "« " : "") + (stepMs / 1000L) + "s" + (delta > 0 ? " »" : "") + "  ·  " + posStr);
+                    scheduleHideControls();
+                    return true;
                 }
                 if (!controlsVisible) {
                     if (code == android.view.KeyEvent.KEYCODE_DPAD_CENTER || code == android.view.KeyEvent.KEYCODE_ENTER) {
-                        if (skipIntroBar != null && skipIntroBar.getVisibility() == View.VISIBLE) {
-                            skipIntroDone = true;
-                            skipIntroBar.setVisibility(View.GONE);
-                            seekByMs(SKIP_INTRO_JUMP_MS);
-                            showHud(tr("Intro skipped", "Заставка пропущена"));
+                        if (nextUpBanner != null && nextUpBanner.getVisibility() == View.VISIBLE && hasNext) {
+                            handler.removeCallbacks(autoNextTick);
+                            nextUpBanner.setVisibility(View.GONE);
                             swallowNextCenterKeyUp = true;
+                            requestEpisodeSwitch("nextEpisode");
                             return true;
                         }
                         swallowNextCenterKeyUp = true;
                         setControlsVisible(true);
-                        if (playPauseBtn != null) playPauseBtn.requestFocus();
+                        focusDefaultPlayerControl();
                         return true;
                     }
                     if (code == android.view.KeyEvent.KEYCODE_DPAD_LEFT) {
                         if (isLiveStream) {
                             setControlsVisible(true);
-                            if (playPauseBtn != null) playPauseBtn.requestFocus();
+                            focusDefaultPlayerControl();
                             return true;
                         }
                         int rep = event.getRepeatCount();
@@ -750,7 +797,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
                     if (code == android.view.KeyEvent.KEYCODE_DPAD_RIGHT) {
                         if (isLiveStream) {
                             setControlsVisible(true);
-                            if (playPauseBtn != null) playPauseBtn.requestFocus();
+                            focusDefaultPlayerControl();
                             return true;
                         }
                         int rep = event.getRepeatCount();
@@ -764,12 +811,15 @@ public final class PhonePlayerActivity extends AppCompatActivity {
                         || code == android.view.KeyEvent.KEYCODE_DPAD_DOWN
                         || code == android.view.KeyEvent.KEYCODE_MENU) {
                         setControlsVisible(true);
-                        if (code == android.view.KeyEvent.KEYCODE_DPAD_DOWN && subBtn != null && subBtn.getVisibility() == View.VISIBLE) {
+                        if (code == android.view.KeyEvent.KEYCODE_DPAD_DOWN && skipIntroBar != null
+                            && skipIntroBar.getVisibility() == View.VISIBLE && skipIntroBar.getChildCount() > 0) {
+                            skipIntroBar.getChildAt(0).requestFocus();
+                        } else if (code == android.view.KeyEvent.KEYCODE_DPAD_DOWN && subBtn != null && subBtn.getVisibility() == View.VISIBLE) {
                             subBtn.requestFocus();
                         } else if (code == android.view.KeyEvent.KEYCODE_DPAD_DOWN && sleepBtn != null && sleepBtn.getVisibility() == View.VISIBLE) {
                             sleepBtn.requestFocus();
-                        } else if (playPauseBtn != null) {
-                            playPauseBtn.requestFocus();
+                        } else {
+                            focusDefaultPlayerControl();
                         }
                         return true;
                     }
@@ -800,7 +850,8 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         mediaKey = safeStr(in.getStringExtra(EXTRA_MEDIA_KEY));
         imdbId = safeStr(in.getStringExtra(EXTRA_IMDB_ID));
         isSeries = in.getBooleanExtra(EXTRA_IS_SERIES, false);
-        isLiveStream = mediaKey.isEmpty() && imdbId.isEmpty() && !isSeries;
+        explicitLiveStream = mediaKey.isEmpty() && imdbId.isEmpty() && !isSeries;
+        isLiveStream = explicitLiveStream;
         season = safeStr(in.getStringExtra(EXTRA_SEASON));
         episode = safeStr(in.getStringExtra(EXTRA_EPISODE));
         autoNextEnabled = in.getBooleanExtra(EXTRA_AUTO_NEXT, true);
@@ -986,6 +1037,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
 
         buildControlsOverlay(root);
         buildLoadingOverlay(root);
+        buildErrorOverlay(root);
         // Add Next Up banner above controls overlay so taps/D-pad work even while controls are shown
         root.addView(nextUpBanner, nextLp);
         buildSkipIntroBar(root);
@@ -1055,8 +1107,106 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         ));
     }
 
+    private void buildErrorOverlay(FrameLayout root) {
+        errorOverlay = new LinearLayout(this);
+        errorOverlay.setOrientation(LinearLayout.VERTICAL);
+        errorOverlay.setGravity(Gravity.CENTER);
+        errorOverlay.setPadding(dp(28), dp(24), dp(28), dp(24));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(Color.parseColor("#F0141418"));
+        bg.setCornerRadius(dp(16));
+        bg.setStroke(dp(1), Color.parseColor("#33FFFFFF"));
+        errorOverlay.setBackground(bg);
+        errorOverlay.setVisibility(View.GONE);
+        errorOverlay.setFocusable(false);
+
+        errorTitleView = new TextView(this);
+        errorTitleView.setTextColor(Color.WHITE);
+        errorTitleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
+        errorTitleView.setTypeface(Typeface.DEFAULT_BOLD);
+        errorTitleView.setGravity(Gravity.CENTER);
+        errorTitleView.setMaxWidth(dp(340));
+        errorOverlay.addView(errorTitleView);
+
+        errorMsgView = new TextView(this);
+        errorMsgView.setTextColor(Color.parseColor("#CCCCCC"));
+        errorMsgView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+        errorMsgView.setGravity(Gravity.CENTER);
+        errorMsgView.setMaxWidth(dp(340));
+        LinearLayout.LayoutParams emLp = new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        );
+        emLp.topMargin = dp(8);
+        errorOverlay.addView(errorMsgView, emLp);
+
+        LinearLayout btnRow = new LinearLayout(this);
+        btnRow.setOrientation(LinearLayout.HORIZONTAL);
+        btnRow.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams brLp = new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        );
+        brLp.topMargin = dp(18);
+
+        errorRetryBtn = makePillButton(tr("Retry", "Повторить"), true, v -> {
+            hideErrorOverlay();
+            failedLiveUrl = "";
+            triedFallback = false;
+            triedStreamIndices.clear();
+            triedStreamIndices.add(currentQualityIndex);
+            activeCleanStreamUrl = "";
+            setLoadingVisible(true, isLiveStream
+                ? tr("Reconnecting to channel...", "Переподключение к каналу...")
+                : tr("Reloading video...", "Перезагрузка видео..."));
+            long pos = (!isLiveStream && player != null) ? Math.max(0L, player.getCurrentPosition()) : 0L;
+            loadMediaIntoPlayer(streamUrl, pos);
+        });
+        btnRow.addView(errorRetryBtn);
+
+        TextView errBackBtn = makePillButton(tr("Back", "Назад"), false, v -> finishWithAction("closed"));
+        LinearLayout.LayoutParams ebLp = new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        );
+        ebLp.leftMargin = dp(12);
+        btnRow.addView(errBackBtn, ebLp);
+
+        errorOverlay.addView(btnRow, brLp);
+        root.addView(errorOverlay, new FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER
+        ));
+    }
+
+    private void showErrorOverlay(String msg) {
+        if (errorOverlay == null) return;
+        if (errorTitleView != null) errorTitleView.setText(title.isEmpty() ? tr("Playback error", "Ошибка воспроизведения") : title);
+        if (errorMsgView != null) errorMsgView.setText(msg == null ? "" : msg);
+        errorOverlay.setVisibility(View.VISIBLE);
+        errorOverlay.bringToFront();
+        if (playPauseBtn != null) playPauseBtn.setVisibility(View.INVISIBLE);
+        if (isTvDevice && errorRetryBtn != null) {
+            errorRetryBtn.post(errorRetryBtn::requestFocus);
+        }
+    }
+
+    private void hideErrorOverlay() {
+        if (errorOverlay != null) errorOverlay.setVisibility(View.GONE);
+        if (!isLoadingOverlayVisible && playPauseBtn != null) playPauseBtn.setVisibility(View.VISIBLE);
+    }
+
+    private void focusDefaultPlayerControl() {
+        if (errorOverlay != null && errorOverlay.getVisibility() == View.VISIBLE && errorRetryBtn != null) {
+            errorRetryBtn.requestFocus();
+            return;
+        }
+        if (playPauseBtn != null && playPauseBtn.getVisibility() == View.VISIBLE) {
+            playPauseBtn.requestFocus();
+        } else if (sleepBtn != null && sleepBtn.getVisibility() == View.VISIBLE) {
+            sleepBtn.requestFocus();
+        }
+    }
+
     private void setLoadingVisible(boolean visible, String statusText) {
         isLoadingOverlayVisible = visible;
+        if (visible) hideErrorOverlay();
         if (loadingTitleView != null) {
             loadingTitleView.setText(title);
             loadingTitleView.setVisibility(title.isEmpty() ? View.GONE : View.VISIBLE);
@@ -1065,7 +1215,8 @@ public final class PhonePlayerActivity extends AppCompatActivity {
             loadingSubView.setText(statusText);
         }
         if (playPauseBtn != null) {
-            playPauseBtn.setVisibility(visible ? View.INVISIBLE : View.VISIBLE);
+            boolean errShown = errorOverlay != null && errorOverlay.getVisibility() == View.VISIBLE;
+            playPauseBtn.setVisibility((visible || errShown) ? View.INVISIBLE : View.VISIBLE);
         }
         if (loadingOverlay != null) {
             loadingOverlay.setVisibility(visible ? View.VISIBLE : View.GONE);
@@ -1085,8 +1236,14 @@ public final class PhonePlayerActivity extends AppCompatActivity {
             if (loadingPulseAnim != null && !loadingPulseAnim.isStarted()) {
                 loadingPulseAnim.start();
             }
-        } else if (loadingPulseAnim != null) {
-            loadingPulseAnim.cancel();
+        } else {
+            if (loadingPulseAnim != null) loadingPulseAnim.cancel();
+            if (isTvDevice && controlsVisible) {
+                View cur = getCurrentFocus();
+                if (cur == null || !cur.isShown()) {
+                    focusDefaultPlayerControl();
+                }
+            }
         }
     }
 
@@ -1129,6 +1286,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         // Top gradient bar
         LinearLayout topBar = new LinearLayout(this);
         topBar.setClickable(true);
+        topBar.setFocusable(false);
         topBar.setOrientation(LinearLayout.HORIZONTAL);
         topBar.setGravity(Gravity.CENTER_VERTICAL);
         topBar.setPadding(dp(14), dp(14), dp(14), dp(18));
@@ -1177,6 +1335,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         // Bottom bar: Netflix red scrubber + scrollable pills
         LinearLayout bottomBar = new LinearLayout(this);
         bottomBar.setClickable(true);
+        bottomBar.setFocusable(false);
         bottomBar.setOrientation(LinearLayout.VERTICAL);
         bottomBar.setPadding(dp(16), dp(22), dp(16), dp(14));
         bottomBar.setBackground(new GradientDrawable(
@@ -1200,6 +1359,10 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         seekBar.setProgressTintList(redTint);
         seekBar.setThumbTintList(redTint);
         seekBar.setProgressBackgroundTintList(ColorStateList.valueOf(Color.parseColor("#44FFFFFF")));
+        seekBar.setOnFocusChangeListener((v, hasFocus) -> {
+            seekBar.setThumbTintList(ColorStateList.valueOf(hasFocus ? Color.WHITE : Color.parseColor("#E50914")));
+            seekBar.setScaleY(hasFocus ? 1.45f : 1.0f);
+        });
         seekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override
             public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
@@ -1448,8 +1611,17 @@ public final class PhonePlayerActivity extends AppCompatActivity {
             tr("End of current video", "В конце видео")
         };
         int[] mins = {0, 15, 30, 45, 60, -1};
-        showPickerMenu(tr("Sleep Timer", "Таймер сна"), labels, -1, which -> {
+        int curSel = 0;
+        if (sleepEndOfVideo) {
+            curSel = 5;
+        } else if (sleepDeadlineMs > System.currentTimeMillis() && activeSleepMins > 0) {
+            for (int i = 1; i < mins.length - 1; i++) {
+                if (mins[i] == activeSleepMins) { curSel = i; break; }
+            }
+        }
+        showPickerMenu(tr("Sleep Timer", "Таймер сна"), labels, curSel, which -> {
             int m = mins[which];
+            activeSleepMins = m;
             handler.removeCallbacks(sleepTimerTask);
             if (m == 0) {
                 sleepDeadlineMs = 0L;
@@ -1869,8 +2041,15 @@ public final class PhonePlayerActivity extends AppCompatActivity {
             .setUsage(C.USAGE_MEDIA)
             .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
             .build();
-        player = new ExoPlayer.Builder(this)
+        androidx.media3.exoplayer.DefaultRenderersFactory renderersFactory =
+            new androidx.media3.exoplayer.DefaultRenderersFactory(this).setEnableDecoderFallback(true);
+        androidx.media3.exoplayer.DefaultLoadControl loadControl =
+            new androidx.media3.exoplayer.DefaultLoadControl.Builder()
+                .setBackBuffer(30_000, true)
+                .build();
+        player = new ExoPlayer.Builder(this, renderersFactory)
             .setMediaSourceFactory(new DefaultMediaSourceFactory(dataSourceFactory))
+            .setLoadControl(loadControl)
             .setAudioAttributes(audioAttrs, true)
             .setHandleAudioBecomingNoisy(true)
             // Hold CPU + Wi-Fi locks while playing so background / screen-off playback doesn't stutter.
@@ -1878,7 +2057,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
             .build();
         playerView.setPlayer(player);
 
-        PhonePlaybackService.setCommandListener(new PhonePlaybackService.PlaybackCommandListener() {
+        playbackCommandListener = new PhonePlaybackService.PlaybackCommandListener() {
             @Override
             public void onPlay() {
                 runOnUiThread(() -> {
@@ -1936,7 +2115,8 @@ public final class PhonePlayerActivity extends AppCompatActivity {
             public void onStopAndClose() {
                 runOnUiThread(() -> finishWithAction("closed"));
             }
-        });
+        };
+        PhonePlaybackService.setCommandListener(playbackCommandListener);
 
         player.addListener(new Player.Listener() {
             @Override
@@ -2040,7 +2220,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
                 String toastMsg = isLiveStream
                     ? formatFriendlyLiveError(error)
                     : (tr("Playback failed: ", "Ошибка воспроизведения: ") + msg);
-                Toast.makeText(PhonePlayerActivity.this, toastMsg, Toast.LENGTH_LONG).show();
+                showErrorOverlay(toastMsg);
                 setControlsVisible(true);
                 updateKeepScreenOn();
             }
@@ -2114,7 +2294,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
     }
 
     private void syncPlaybackNotification() {
-        if (player == null || isFinishing() || isDestroyed()) return;
+        if (player == null || isFinishing() || isDestroyed() || activityStopped) return;
         long pos = Math.max(0L, player.getCurrentPosition());
         long dur = Math.max(0L, player.getDuration());
         boolean playing = player.isPlaying();
@@ -2448,8 +2628,14 @@ public final class PhonePlayerActivity extends AppCompatActivity {
     private void scheduleHideControls() {
         handler.removeCallbacks(hideControlsTask);
         boolean tvDrawerOpen = tvDrawerBackdrop != null && tvDrawerBackdrop.getVisibility() == View.VISIBLE;
-        boolean ended = player != null && player.getPlaybackState() == Player.STATE_ENDED;
-        if (controlsVisible && !inPipMode && !screenLocked && !isSeeking && openPickerCount == 0 && !tvDrawerOpen && !speedBoostActive && !ended) {
+        boolean errShown = errorOverlay != null && errorOverlay.getVisibility() == View.VISIBLE;
+        boolean endedOrIdle = player != null && (
+            player.getPlaybackState() == Player.STATE_ENDED
+                || player.getPlaybackState() == Player.STATE_IDLE
+                || player.getPlayerError() != null
+        );
+        if (controlsVisible && !inPipMode && !screenLocked && !isSeeking && openPickerCount == 0
+            && !tvDrawerOpen && !speedBoostActive && !errShown && !endedOrIdle) {
             handler.postDelayed(hideControlsTask, isTvDevice ? 5500L : 5000L);
         }
     }
@@ -2986,6 +3172,9 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         }
         if (audioBtn != null) audioBtn.setVisibility(translators.size() > 1 ? View.VISIBLE : View.GONE);
         if (subBtn != null) subBtn.setText(getSubtitleButtonLabel());
+        applyLiveStreamUi(isLiveStream);
+        hideErrorOverlay();
+        failedLiveUrl = "";
         updateQuickSubSyncVisibility();
         setLoadingVisible(true, isLiveStream
             ? tr("Connecting to live channel...", "Подключение к каналу...")
@@ -3334,8 +3523,15 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         super.onStart();
         activityStopped = false;
         if (player != null) {
+            if (playbackCommandListener != null) {
+                PhonePlaybackService.setCommandListener(playbackCommandListener);
+            }
             handler.removeCallbacks(tickTask);
             handler.post(tickTask);
+            if (isTvDevice && !player.isPlaying() && !isLoadingOverlayVisible) {
+                setControlsVisible(true);
+                focusDefaultPlayerControl();
+            }
         }
     }
 

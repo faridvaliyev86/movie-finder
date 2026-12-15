@@ -645,7 +645,8 @@ body.is-tv .nf-sheet-option {
 }
 
 body.is-tv #settingsDialog,
-body.is-tv #inputDialog {
+body.is-tv #inputDialog,
+body.is-tv #tvSelectDialog {
   max-width: 560px;
   width: 86vw;
   max-height: 84vh;
@@ -655,8 +656,14 @@ body.is-tv #inputDialog {
   box-shadow: 0 24px 64px rgba(0, 0, 0, 0.88);
 }
 
-body.is-tv #inputDialog {
+body.is-tv #inputDialog,
+body.is-tv #tvSelectDialog {
   max-width: 440px;
+}
+
+body.is-tv #tvSelectDialog::backdrop {
+  background: rgba(0, 0, 0, 0.72);
+  backdrop-filter: blur(6px);
 }
 
 body.is-tv #inputDialog input.tv-focus {
@@ -692,4 +699,38 @@ body.is-tv .tv-only-setting {
   font-size: 14px;
   font-weight: 700;
   color: #FFFFFF;
+}
+
+/* 10-foot polish: 3-col Live TV cards, full synopsis, padded episodes, unclipped pill rows, TV toasts */
+body.is-tv .live-channel-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+  gap: 14px;
+}
+
+body.is-tv .live-cats-row,
+body.is-tv .hist-controls,
+body.is-tv #history {
+  padding-top: 10px !important;
+  padding-bottom: 12px !important;
+}
+
+body.is-tv .cw-more-btn {
+  display: none !important;
+}
+
+body.is-tv .detail-desc {
+  display: block !important;
+  -webkit-line-clamp: unset !important;
+  overflow: visible !important;
+}
+
+body.is-tv .ep-card {
+  padding: 10px 12px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+body.is-tv .nf-toast {
+  bottom: 28px !important;
+  left: calc(50% + var(--tv-sidebar-w) / 2) !important;
 }

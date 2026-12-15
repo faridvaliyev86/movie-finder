@@ -80,7 +80,7 @@ public final class TvSyncServer {
     private final SyncListener listener;
     private final boolean isTvServer;
     private final String serverRole;
-    private ExecutorService executor;
+    private volatile ExecutorService executor;
     private volatile boolean running = false;
     private volatile String latestLibraryJson = "{}";
     private volatile ServerSocket serverSocket;
@@ -246,50 +246,90 @@ public final class TvSyncServer {
     }
 
     private void runUdpLoop() {
-        try {
-            udpSocket = new DatagramSocket(null);
-            udpSocket.setReuseAddress(true);
-            udpSocket.bind(new InetSocketAddress(UDP_PORT));
-            udpSocket.setBroadcast(true);
-            byte[] buf = new byte[256];
-            while (running && udpSocket != null && !udpSocket.isClosed()) {
-                DatagramPacket pkt = new DatagramPacket(buf, buf.length);
-                udpSocket.receive(pkt);
-                if (!isPrivateLanAddress(pkt.getAddress())) continue;
-                String msg = new String(pkt.getData(), 0, pkt.getLength(), StandardCharsets.UTF_8).trim();
-                String model = Build.MODEL != null ? Build.MODEL.replace("|", " ") : (isTvServer ? "Google TV" : "Phone");
-                if (isTvServer && DISCOVER_REQ.equals(msg)) {
-                    String reply = DISCOVER_RESP_PREFIX + model + "|" + HTTP_PORT;
-                    byte[] out = reply.getBytes(StandardCharsets.UTF_8);
-                    DatagramPacket resp = new DatagramPacket(out, out.length, pkt.getAddress(), pkt.getPort());
-                    udpSocket.send(resp);
-                } else if ((PEER_DISCOVER_PREFIX + serverRole).equals(msg)) {
-                    String reply = PEER_RESP_PREFIX + serverRole + "|" + model + "|" + HTTP_PORT;
-                    byte[] out = reply.getBytes(StandardCharsets.UTF_8);
-                    DatagramPacket resp = new DatagramPacket(out, out.length, pkt.getAddress(), pkt.getPort());
-                    udpSocket.send(resp);
+        while (running) {
+            DatagramSocket sock = null;
+            try {
+                sock = new DatagramSocket(null);
+                sock.setReuseAddress(true);
+                sock.bind(new InetSocketAddress(UDP_PORT));
+                sock.setBroadcast(true);
+                udpSocket = sock;
+                byte[] buf = new byte[256];
+                while (running && !sock.isClosed()) {
+                    try {
+                        DatagramPacket pkt = new DatagramPacket(buf, buf.length);
+                        sock.receive(pkt);
+                        if (!isPrivateLanAddress(pkt.getAddress())) continue;
+                        String msg = new String(pkt.getData(), 0, pkt.getLength(), StandardCharsets.UTF_8).trim();
+                        String model = Build.MODEL != null ? Build.MODEL.replace("|", " ") : (isTvServer ? "Google TV" : "Phone");
+                        if (isTvServer && DISCOVER_REQ.equals(msg)) {
+                            String reply = DISCOVER_RESP_PREFIX + model + "|" + HTTP_PORT;
+                            byte[] out = reply.getBytes(StandardCharsets.UTF_8);
+                            DatagramPacket resp = new DatagramPacket(out, out.length, pkt.getAddress(), pkt.getPort());
+                            sock.send(resp);
+                        } else if ((PEER_DISCOVER_PREFIX + serverRole).equals(msg)) {
+                            String reply = PEER_RESP_PREFIX + serverRole + "|" + model + "|" + HTTP_PORT;
+                            byte[] out = reply.getBytes(StandardCharsets.UTF_8);
+                            DatagramPacket resp = new DatagramPacket(out, out.length, pkt.getAddress(), pkt.getPort());
+                            sock.send(resp);
+                        }
+                    } catch (Exception pktErr) {
+                        if (!running || sock.isClosed()) break;
+                        Log.w(TAG, "UDP packet error: " + pktErr.getMessage());
+                    }
+                }
+            } catch (Exception e) {
+                if (running) Log.w(TAG, "UDP discovery bind/loop error, retrying: " + e.getMessage());
+            } finally {
+                if (sock != null) {
+                    try { sock.close(); } catch (Exception ignored) {}
+                    if (udpSocket == sock) udpSocket = null;
                 }
             }
-        } catch (Exception e) {
-            if (running) Log.w(TAG, "UDP discovery stopped: " + e.getMessage());
+            if (running) {
+                try { Thread.sleep(1500L); } catch (InterruptedException ie) { break; }
+            }
         }
     }
 
     private void runHttpLoop() {
-        try {
-            serverSocket = new ServerSocket();
-            serverSocket.setReuseAddress(true);
-            serverSocket.bind(new InetSocketAddress(HTTP_PORT));
-            while (running && serverSocket != null && !serverSocket.isClosed()) {
-                Socket client = serverSocket.accept();
-                try {
-                    executor.execute(() -> handleClient(client));
-                } catch (java.util.concurrent.RejectedExecutionException rex) {
-                    try { client.close(); } catch (Exception ignored) {}
+        while (running) {
+            ServerSocket ss = null;
+            try {
+                ss = new ServerSocket();
+                ss.setReuseAddress(true);
+                ss.bind(new InetSocketAddress(HTTP_PORT));
+                serverSocket = ss;
+                while (running && !ss.isClosed()) {
+                    Socket client = null;
+                    try {
+                        client = ss.accept();
+                        ExecutorService exec = executor;
+                        if (exec == null || exec.isShutdown()) {
+                            try { client.close(); } catch (Exception ignored) {}
+                            break;
+                        }
+                        final Socket accepted = client;
+                        exec.execute(() -> handleClient(accepted));
+                    } catch (Exception acceptErr) {
+                        if (client != null) {
+                            try { client.close(); } catch (Exception ignored) {}
+                        }
+                        if (!running || ss.isClosed()) break;
+                        Log.w(TAG, "HTTP accept error: " + acceptErr.getMessage());
+                    }
+                }
+            } catch (Exception e) {
+                if (running) Log.w(TAG, "HTTP sync server bind/loop error, retrying: " + e.getMessage());
+            } finally {
+                if (ss != null) {
+                    try { ss.close(); } catch (Exception ignored) {}
+                    if (serverSocket == ss) serverSocket = null;
                 }
             }
-        } catch (Exception e) {
-            if (running) Log.w(TAG, "HTTP sync server stopped: " + e.getMessage());
+            if (running) {
+                try { Thread.sleep(1500L); } catch (InterruptedException ie) { break; }
+            }
         }
     }
 
@@ -539,7 +579,7 @@ public final class TvSyncServer {
                 try { targetPort = Integer.parseInt(targetHost.substring(colon + 1)); } catch (Exception ignored) {}
                 targetHost = targetHost.substring(0, colon);
             }
-            if (targetHost.isEmpty()) return null;
+            if (targetHost.isEmpty() || !isPrivateLanHost(targetHost)) return null;
             DiscoveredTv manual = new DiscoveredTv(targetHost, targetPort, peerName);
             saveLastPeer(ctx, targetRole, manual.host, manual.name);
             return manual;
