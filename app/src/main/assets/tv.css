@@ -544,8 +544,8 @@ body.is-tv .rail-poster {
 }
 
 body.is-tv .cw-card {
-  flex: 0 0 166px !important;
-  width: 166px !important;
+  flex: 0 0 136px !important;
+  width: 136px !important;
   box-shadow: 0 6px 16px rgba(0, 0, 0, 0.55);
 }
 

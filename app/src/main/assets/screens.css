@@ -422,8 +422,8 @@
 
 .cw-poster-wrap {
   position: relative;
-  width: 116px;
-  height: 162px;
+  width: 100%;
+  aspect-ratio: 2 / 3;
   background: var(--nf-surface-2);
   cursor: pointer;
 }
@@ -513,8 +513,8 @@
 
 .radar-thumb-wrap {
   position: relative;
-  width: 212px;
-  height: 118px;
+  width: 100%;
+  aspect-ratio: 16 / 9;
   background: var(--nf-surface-2);
 }
 
