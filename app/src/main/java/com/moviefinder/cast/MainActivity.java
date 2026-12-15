@@ -857,7 +857,7 @@ public final class MainActivity extends AppCompatActivity {
                 return true;
             }
         }
-        if (action == KeyEvent.ACTION_DOWN || action == KeyEvent.ACTION_UP) {
+        if (!isTvDevice && (action == KeyEvent.ACTION_DOWN || action == KeyEvent.ACTION_UP)) {
             int code = event.getKeyCode();
             if (code == KeyEvent.KEYCODE_VOLUME_UP || code == KeyEvent.KEYCODE_VOLUME_DOWN) {
                 boolean dlnaActive = dlnaController != null && dlnaController.isConnected();
@@ -901,8 +901,10 @@ public final class MainActivity extends AppCompatActivity {
                 payload.put("completed", completed);
                 String resImdb = data.getStringExtra(PhonePlayerActivity.RESULT_IMDB_ID);
                 String resTitle = data.getStringExtra(PhonePlayerActivity.RESULT_TITLE);
+                String failedUrl = data.getStringExtra(PhonePlayerActivity.RESULT_FAILED_URL);
                 payload.put("imdbId", resImdb == null ? "" : resImdb);
                 payload.put("title", resTitle == null ? "" : resTitle);
+                payload.put("failedUrl", failedUrl == null ? "" : failedUrl);
                 uiWebView.evaluateJavascript(
                     "window.__phonePlayerAction && window.__phonePlayerAction("
                         + JSONObject.quote(action) + "," + JSONObject.quote(payload.toString()) + ")",

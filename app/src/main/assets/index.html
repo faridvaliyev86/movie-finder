@@ -516,6 +516,17 @@
     </section>
   </main>
 
+  <div id="liveLoadingOverlay" class="live-loading-overlay" hidden aria-live="polite">
+    <div class="live-loading-card">
+      <div class="live-loader-rings" aria-hidden="true">
+        <span class="live-loader-pulse"></span>
+        <span class="live-loader-spin"></span>
+      </div>
+      <strong id="liveLoadingTitle" class="live-loading-title">Live TV</strong>
+      <small id="liveLoadingSub" class="live-loading-sub" data-i18n="liveConnecting">Connecting to channel...</small>
+    </div>
+  </div>
+
   <!-- PERSISTENT MINI PLAYER BAR -->
   <div id="miniPlayer" class="mini-player" hidden>
     <img id="miniPoster" class="mini-poster" alt="" hidden>

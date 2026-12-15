@@ -155,6 +155,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
     public static final String RESULT_COMPLETED = "completed";
     public static final String RESULT_IMDB_ID = "imdbId";
     public static final String RESULT_TITLE = "title";
+    public static final String RESULT_FAILED_URL = "failedUrl";
 
     private static final String PREF_SUB_SIZE_SP = "pref_sub_size_sp";
     private static final String PREF_SUB_COLOR = "pref_sub_color";
@@ -219,6 +220,13 @@ public final class PhonePlayerActivity extends AppCompatActivity {
     private ExoPlayer player;
     private PlayerView playerView;
     private ProgressBar spinner;
+    private LinearLayout loadingOverlay;
+    private View loadingPulseRing;
+    private TextView loadingTitleView;
+    private TextView loadingSubView;
+    private android.animation.ObjectAnimator loadingPulseAnim;
+    private boolean isLoadingOverlayVisible = false;
+    private String failedLiveUrl = "";
     private FrameLayout overlay;
     private TextView titleView;
     private ImageView playPauseBtn;
@@ -668,23 +676,8 @@ public final class PhonePlayerActivity extends AppCompatActivity {
     public boolean dispatchKeyEvent(android.view.KeyEvent event) {
         int code = event.getKeyCode();
         int action = event.getAction();
-        if (isTvDevice && audioManager != null
-            && (code == android.view.KeyEvent.KEYCODE_VOLUME_UP
-                || code == android.view.KeyEvent.KEYCODE_VOLUME_DOWN
-                || code == android.view.KeyEvent.KEYCODE_VOLUME_MUTE)) {
-            if (action == android.view.KeyEvent.ACTION_DOWN) {
-                int dir = code == android.view.KeyEvent.KEYCODE_VOLUME_UP
-                    ? AudioManager.ADJUST_RAISE
-                    : (code == android.view.KeyEvent.KEYCODE_VOLUME_DOWN
-                        ? AudioManager.ADJUST_LOWER
-                        : AudioManager.ADJUST_TOGGLE_MUTE);
-                audioManager.adjustStreamVolume(AudioManager.STREAM_MUSIC, dir, AudioManager.FLAG_SHOW_UI);
-                int cur = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC);
-                int pct = Math.round((cur * 100f) / Math.max(1, maxVolume));
-                showHud(cur == 0 ? tr("Muted", "Без звука") : (tr("Volume ", "Громкость ") + pct + "%"));
-            }
-            return true;
-        }
+        // Never intercept VOLUME_UP / VOLUME_DOWN / VOLUME_MUTE: letting Android TV's WindowManager
+        // handle them natively ensures both Bluetooth AVRCP and HDMI-CEC volume work seamlessly.
         if (action == android.view.KeyEvent.ACTION_UP && swallowNextCenterKeyUp
             && (code == android.view.KeyEvent.KEYCODE_DPAD_CENTER || code == android.view.KeyEvent.KEYCODE_ENTER)) {
             swallowNextCenterKeyUp = false;
@@ -991,20 +984,110 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         nextLp.bottomMargin = dp(96);
         nextLp.rightMargin = dp(18);
 
-        // Loading spinner (Netflix Red tint)
-        spinner = new ProgressBar(this);
-        spinner.setIndeterminate(true);
-        spinner.setIndeterminateTintList(ColorStateList.valueOf(Color.parseColor("#E50914")));
-        root.addView(spinner, new FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER
-        ));
-
         buildControlsOverlay(root);
+        buildLoadingOverlay(root);
         // Add Next Up banner above controls overlay so taps/D-pad work even while controls are shown
         root.addView(nextUpBanner, nextLp);
         buildSkipIntroBar(root);
         applyInsetsToRoot(root);
+        setLoadingVisible(true, isLiveStream
+            ? tr("Connecting to live channel...", "Подключение к каналу...")
+            : tr("Loading video...", "Загрузка видео..."));
         return root;
+    }
+
+    private void buildLoadingOverlay(FrameLayout root) {
+        loadingOverlay = new LinearLayout(this);
+        loadingOverlay.setOrientation(LinearLayout.VERTICAL);
+        loadingOverlay.setGravity(Gravity.CENTER);
+        loadingOverlay.setPadding(dp(28), dp(22), dp(28), dp(22));
+        GradientDrawable cardBg = new GradientDrawable();
+        cardBg.setColor(Color.parseColor("#E6111116"));
+        cardBg.setCornerRadius(dp(16));
+        cardBg.setStroke(dp(1), Color.parseColor("#2AFFFFFF"));
+        loadingOverlay.setBackground(cardBg);
+        loadingOverlay.setClickable(false);
+        loadingOverlay.setFocusable(false);
+
+        FrameLayout ringBox = new FrameLayout(this);
+        loadingPulseRing = new View(this);
+        GradientDrawable pulseBg = new GradientDrawable();
+        pulseBg.setShape(GradientDrawable.OVAL);
+        pulseBg.setColor(Color.TRANSPARENT);
+        pulseBg.setStroke(dp(2), Color.parseColor("#B8E50914"));
+        loadingPulseRing.setBackground(pulseBg);
+        ringBox.addView(loadingPulseRing, new FrameLayout.LayoutParams(dp(58), dp(58), Gravity.CENTER));
+
+        spinner = new ProgressBar(this);
+        spinner.setIndeterminate(true);
+        spinner.setIndeterminateTintList(ColorStateList.valueOf(Color.parseColor("#E50914")));
+        ringBox.addView(spinner, new FrameLayout.LayoutParams(dp(44), dp(44), Gravity.CENTER));
+        loadingOverlay.addView(ringBox, new LinearLayout.LayoutParams(dp(64), dp(64)));
+
+        loadingTitleView = new TextView(this);
+        loadingTitleView.setText(title);
+        loadingTitleView.setTextColor(Color.WHITE);
+        loadingTitleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        loadingTitleView.setTypeface(Typeface.DEFAULT_BOLD);
+        loadingTitleView.setGravity(Gravity.CENTER);
+        loadingTitleView.setSingleLine(true);
+        loadingTitleView.setEllipsize(TextUtils.TruncateAt.END);
+        loadingTitleView.setMaxWidth(dp(260));
+        LinearLayout.LayoutParams ltLp = new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        );
+        ltLp.topMargin = dp(12);
+        loadingOverlay.addView(loadingTitleView, ltLp);
+
+        loadingSubView = new TextView(this);
+        loadingSubView.setText(tr("Connecting...", "Подключение..."));
+        loadingSubView.setTextColor(Color.parseColor("#B8B8C0"));
+        loadingSubView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        loadingSubView.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams lsLp = new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        );
+        lsLp.topMargin = dp(4);
+        loadingOverlay.addView(loadingSubView, lsLp);
+
+        root.addView(loadingOverlay, new FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER
+        ));
+    }
+
+    private void setLoadingVisible(boolean visible, String statusText) {
+        isLoadingOverlayVisible = visible;
+        if (loadingTitleView != null) {
+            loadingTitleView.setText(title);
+            loadingTitleView.setVisibility(title.isEmpty() ? View.GONE : View.VISIBLE);
+        }
+        if (loadingSubView != null && statusText != null && !statusText.isEmpty()) {
+            loadingSubView.setText(statusText);
+        }
+        if (playPauseBtn != null) {
+            playPauseBtn.setVisibility(visible ? View.INVISIBLE : View.VISIBLE);
+        }
+        if (loadingOverlay != null) {
+            loadingOverlay.setVisibility(visible ? View.VISIBLE : View.GONE);
+        }
+        if (visible) {
+            if (loadingPulseAnim == null && loadingPulseRing != null) {
+                loadingPulseAnim = android.animation.ObjectAnimator.ofPropertyValuesHolder(
+                    loadingPulseRing,
+                    android.animation.PropertyValuesHolder.ofFloat("scaleX", 0.88f, 1.16f),
+                    android.animation.PropertyValuesHolder.ofFloat("scaleY", 0.88f, 1.16f),
+                    android.animation.PropertyValuesHolder.ofFloat("alpha", 0.72f, 0.14f)
+                );
+                loadingPulseAnim.setDuration(900L);
+                loadingPulseAnim.setRepeatCount(android.animation.ValueAnimator.INFINITE);
+                loadingPulseAnim.setRepeatMode(android.animation.ValueAnimator.REVERSE);
+            }
+            if (loadingPulseAnim != null && !loadingPulseAnim.isStarted()) {
+                loadingPulseAnim.start();
+            }
+        } else if (loadingPulseAnim != null) {
+            loadingPulseAnim.cancel();
+        }
     }
 
     private void buildSkipIntroBar(FrameLayout root) {
@@ -1563,7 +1646,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         if (!cleanUrl.isEmpty() && cleanUrl.equals(activeCleanStreamUrl)
             && state != Player.STATE_IDLE && state != Player.STATE_ENDED) {
             applyDesiredTrackSelections();
-            if (spinner != null) spinner.setVisibility(View.GONE);
+            setLoadingVisible(false, null);
             return;
         }
         activeCleanStreamUrl = cleanUrl;
@@ -1859,13 +1942,16 @@ public final class PhonePlayerActivity extends AppCompatActivity {
             @Override
             public void onPlaybackStateChanged(int state) {
                 if (state == Player.STATE_BUFFERING) {
-                    spinner.setVisibility(View.VISIBLE);
+                    setLoadingVisible(true, isLiveStream
+                        ? tr("Connecting to live channel...", "Подключение к каналу...")
+                        : tr("Buffering...", "Буферизация..."));
                 } else if (state == Player.STATE_READY) {
-                    spinner.setVisibility(View.GONE);
+                    setLoadingVisible(false, null);
+                    failedLiveUrl = "";
                     triedStreamIndices.clear();
                     scheduleHideControls();
                 } else if (state == Player.STATE_ENDED) {
-                    spinner.setVisibility(View.GONE);
+                    setLoadingVisible(false, null);
                     completedSent = true;
                     saveCurrentProgress(true);
                     if (sleepEndOfVideo) {
@@ -1924,8 +2010,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
             public void onPlayerError(@NonNull PlaybackException error) {
                 if (!triedFallback && !fallbackUrl.isEmpty() && !fallbackUrl.equals(streamUrl) && player != null) {
                     long pos = Math.max(0L, player.getCurrentPosition());
-                    showHud(tr("Switching to fallback stream...", "Переход на запасной поток..."));
-                    spinner.setVisibility(View.VISIBLE);
+                    setLoadingVisible(true, tr("Switching to fallback stream...", "Переход на запасной поток..."));
                     activeCleanStreamUrl = "";
                     loadMediaIntoPlayer(fallbackUrl, pos);
                     triedFallback = true;
@@ -1940,14 +2025,16 @@ public final class PhonePlayerActivity extends AppCompatActivity {
                         triedStreamIndices.add(i);
                         currentQualityIndex = i;
                         if (qualityBtn != null) qualityBtn.setText(getQualityButtonLabel());
-                        showHud(tr("Trying backup channel stream...", "Пробуем запасной поток канала..."));
-                        spinner.setVisibility(View.VISIBLE);
+                        setLoadingVisible(true, tr("Trying backup channel stream...", "Пробуем запасной поток..."));
                         activeCleanStreamUrl = "";
                         loadMediaIntoPlayer(backup.url, 0L);
                         return;
                     }
                 }
-                spinner.setVisibility(View.GONE);
+                setLoadingVisible(false, null);
+                if (isLiveStream) {
+                    failedLiveUrl = LocalStreamProxy.stripUrlFragment(streamUrl);
+                }
                 String msg = formatPlaybackError(error);
                 android.util.Log.w("PhonePlayer", "Playback error: " + msg, error);
                 String toastMsg = isLiveStream
@@ -2053,8 +2140,9 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         triedStreamIndices.add(newIdx);
         long pos = Math.max(0L, player.getCurrentPosition());
         fallbackUrl = v.mp4Url;
-        spinner.setVisibility(View.VISIBLE);
-        showHud("HD · " + v.quality);
+        setLoadingVisible(true, isLiveStream
+            ? tr("Switching channel stream...", "Переключение потока...")
+            : ("HD · " + v.quality));
         if (qualityBtn != null) qualityBtn.setText(getQualityButtonLabel());
         loadMediaIntoPlayer(v.url, pos);
     }
@@ -2068,9 +2156,8 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         long posSec = player != null ? Math.max(0L, player.getCurrentPosition() / 1000L) : 0L;
         String reqId = "sw" + (switchSeq++);
         pendingSwitchReqId = reqId;
-        spinner.setVisibility(View.VISIBLE);
+        setLoadingVisible(true, tr("Switching audio: ", "Озвучка: ") + translatorName);
         scheduleSwitchTimeout(reqId);
-        showHud(tr("Switching audio: ", "Озвучка: ") + translatorName);
         try {
             JSONObject payload = new JSONObject();
             payload.put("translatorId", newTranslatorId);
@@ -2091,9 +2178,8 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         long fromDurSec = player != null && player.getDuration() > 0 ? player.getDuration() / 1000L : 0L;
         String reqId = "sw" + (switchSeq++);
         pendingSwitchReqId = reqId;
-        spinner.setVisibility(View.VISIBLE);
+        setLoadingVisible(true, tr("Loading episode...", "Загрузка серии..."));
         scheduleSwitchTimeout(reqId);
-        showHud(tr("Loading episode...", "Загрузка серии..."));
         try {
             JSONObject payload = new JSONObject();
             payload.put("positionSec", 0);
@@ -2112,7 +2198,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         handler.postDelayed(() -> {
             if (!isFinishing() && !isDestroyed() && reqId.equals(pendingSwitchReqId)) {
                 pendingSwitchReqId = "";
-                if (spinner != null) spinner.setVisibility(View.GONE);
+                setLoadingVisible(false, null);
                 Toast.makeText(this, tr("Switch timed out", "Превышено время ожидания"), Toast.LENGTH_SHORT).show();
             }
         }, 18_000L);
@@ -2125,13 +2211,13 @@ public final class PhonePlayerActivity extends AppCompatActivity {
             JSONObject p = new JSONObject(payloadJson == null ? "{}" : payloadJson);
             String err = p.optString("error", "");
             if (!err.isEmpty()) {
-                spinner.setVisibility(View.GONE);
+                setLoadingVisible(false, null);
                 Toast.makeText(this, err, Toast.LENGTH_SHORT).show();
                 return;
             }
             String nextUrl = p.optString("streamUrl", "");
             if (nextUrl.isEmpty()) {
-                spinner.setVisibility(View.GONE);
+                setLoadingVisible(false, null);
                 return;
             }
             fallbackUrl = p.optString("fallbackUrl", "");
@@ -2205,7 +2291,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
                 if (subtitleView != null) subtitleView.setVisibility(View.GONE);
             }
         } catch (Exception e) {
-            spinner.setVisibility(View.GONE);
+            setLoadingVisible(false, null);
         }
     }
 
@@ -2901,7 +2987,9 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         if (audioBtn != null) audioBtn.setVisibility(translators.size() > 1 ? View.VISIBLE : View.GONE);
         if (subBtn != null) subBtn.setText(getSubtitleButtonLabel());
         updateQuickSubSyncVisibility();
-        if (spinner != null) spinner.setVisibility(View.VISIBLE);
+        setLoadingVisible(true, isLiveStream
+            ? tr("Connecting to live channel...", "Подключение к каналу...")
+            : tr("Loading video...", "Загрузка видео..."));
         initPlayer();
     }
 
@@ -2998,6 +3086,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         result.putExtra(RESULT_COMPLETED, completedSent);
         result.putExtra(RESULT_IMDB_ID, imdbId);
         result.putExtra(RESULT_TITLE, title);
+        result.putExtra(RESULT_FAILED_URL, failedLiveUrl);
         setResult(RESULT_OK, result);
         finish();
     }
@@ -3278,11 +3367,23 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         activityStopped = true;
         handler.removeCallbacks(tickTask);
         saveCurrentProgress(completedSent);
-        syncPlaybackNotification();
+        if (isTvDevice) {
+            if (player != null) {
+                try { player.pause(); } catch (Exception ignored) {}
+            }
+            PhonePlaybackService.setCommandListener(null);
+            PhonePlaybackService.stop(this);
+        } else {
+            syncPlaybackNotification();
+        }
     }
 
     @Override
     protected void onDestroy() {
+        if (loadingPulseAnim != null) {
+            loadingPulseAnim.cancel();
+            loadingPulseAnim = null;
+        }
         if (activeInstance == this) {
             activeInstance = null;
             PhonePlaybackService.setCommandListener(null);

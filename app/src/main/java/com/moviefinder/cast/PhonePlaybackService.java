@@ -320,6 +320,7 @@ public final class PhonePlaybackService extends Service {
                 }
             }
         });
+        mediaSession.setPlaybackToLocal(android.media.AudioManager.STREAM_MUSIC);
         mediaSession.setSessionActivity(buildOpenPlayerPendingIntent());
         mediaSession.setActive(true);
     }
