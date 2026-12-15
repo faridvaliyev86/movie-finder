@@ -9214,6 +9214,7 @@
   // Init
   const isTvMode = Boolean((native && native.isTvMode && native.isTvMode()) || /[?&]tv=1/.test(location.search));
   const isIosMode = Boolean(native && native.isIosApp && native.isIosApp());
+  const isWebMode = Boolean(native && native.isWebApp && native.isWebApp());
   if (isTvMode) document.body.classList.add('is-tv');
   if (isIosMode) {
     document.body.classList.add('is-ios');
@@ -9226,6 +9227,16 @@
       const group = el && (el.closest('.settings-group') || el.closest('.nf-switch-row'));
       if (group) group.classList.add('ios-hide');
     });
+  }
+  if (isWebMode) {
+    document.body.classList.add('is-web');
+    ['tabDownloads', 'detailDownloadBtn'].forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) el.classList.add('web-hide');
+    });
+    const dlCheck = document.getElementById('wifiOnlyDlCheck');
+    const dlGroup = dlCheck && dlCheck.closest('.settings-group');
+    if (dlGroup) dlGroup.classList.add('web-hide');
   }
   const version = native && native.getAppVersion ? native.getAppVersion() : '6.0.0';
   els.appVersion.textContent = 'Movie Finder v' + version;

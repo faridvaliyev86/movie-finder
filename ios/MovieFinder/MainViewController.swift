@@ -718,7 +718,7 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
     private func replyToJs(reqId: String, ok: Bool, payload: String) {
         DispatchQueue.main.async {
             guard self.uiReady else { return }
-            let js = "window.__nativeCallback && window.__nativeCallback(\(self.jsQuote(reqId)),\(ok ? "true" : "false"),\(self.jsQuote(payload)))"
+            let js = "window.__nativeReply && window.__nativeReply(\(self.jsQuote(reqId)),\(ok ? "true" : "false"),\(self.jsQuote(payload)))"
             self.uiWebView.evaluateJavaScript(js)
         }
     }

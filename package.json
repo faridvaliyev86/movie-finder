@@ -3,6 +3,6 @@
   "version": "1.0.0",
   "private": true,
   "scripts": {
-    "check": "node --test tests/rezka.test.js"
+    "check": "node --test tests/rezka.test.js tests/web-app.test.js"
   }
 }

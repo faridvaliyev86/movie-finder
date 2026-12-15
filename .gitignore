@@ -7,6 +7,8 @@ local.properties
 *.aab
 node_modules/
 dist/
+_site/
+.wrangler/
 tools/
 
 .gradle-home/

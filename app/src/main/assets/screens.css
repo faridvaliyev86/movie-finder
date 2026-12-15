@@ -1880,7 +1880,8 @@ body.is-ios .nf-shell {
   padding-bottom: calc(var(--nav-h) + 28px + env(safe-area-inset-bottom));
 }
 
-body.is-ios .ios-hide {
+body.is-ios .ios-hide,
+body.is-web .web-hide {
   display: none !important;
 }
 
