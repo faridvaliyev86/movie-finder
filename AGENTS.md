@@ -22,7 +22,7 @@
 - `npm run check` runs JS catalog and storage unit tests.
 - `.\gradlew.bat testDebugUnitTest assembleDebug lintDebug` runs JVM unit tests, builds the debug APK, and runs Android lint.
 - `.\scripts\watch-install.ps1 -Once` installs the debug APK over ADB.
-- After each install, copy the APK to `D:\Google Drive\Life OS\Inbox` as `Movie Finder v<version>.apk` and move the older one to the Recycle Bin.
+- After each install, copy the APK to `D:\Google Drive\Life OS\Library\Tech\Software\APKs` as `Movie Finder v<version>.apk` and move the older one to the Recycle Bin.
 
 ## Rules
 - Follow `DESIGN_SYSTEM.md`: compose all UI from `--nf-*` tokens in `tokens.css` and `.nf-*` primitives in `components.css`. Keep primary Play/Download CTAs above the fold on Details.
