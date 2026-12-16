@@ -6,7 +6,6 @@
   }
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
   const PLAYLIST_SOURCES = [
-    { id: 'featured', labelKey: 'liveCatFeatured', url: 'https://raw.githubusercontent.com/Free-TV/IPTV/master/playlist.m3u8' },
     { id: 'favorites', labelKey: 'liveCatFavorites', url: '' },
     { id: 'movies', labelKey: 'liveCatMovies', url: 'https://iptv-org.github.io/iptv/categories/movies.m3u' },
     { id: 'documentary', labelKey: 'liveCatDocumentary', url: 'https://iptv-org.github.io/iptv/categories/documentary.m3u' },

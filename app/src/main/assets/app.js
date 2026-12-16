@@ -8383,7 +8383,7 @@
   const LIVE_HEALTH_KEY = 'mf_iptv_health_v1';
   const LIVE_HEALTH_TTL_MS = 30 * 60 * 1000;
   const liveState = {
-    sourceId: 'featured',
+    sourceId: '',
     query: '',
     hideDead: true,
     cacheBySource: new Map(),
@@ -8857,6 +8857,11 @@
 
   async function openLiveTvTab() {
     if (!iptv || !els.viewLive) return;
+    if (!liveState.sourceId) {
+      const hasFavs = Object.keys(loadLiveFavs()).length > 0;
+      liveState.sourceId = hasFavs ? 'favorites' : 'movies';
+      liveState.hideDead = liveState.sourceId !== 'favorites' && liveState.sourceId !== 'custom';
+    }
     renderLiveCategoryChips();
     const mySource = liveState.sourceId;
     if (mySource === 'custom' && !getCustomIptvUrl()) {
