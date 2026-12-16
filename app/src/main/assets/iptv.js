@@ -86,7 +86,28 @@
         sourceId: 'sports',
         streams: [
           { url: 'https://bl.rutube.ru/livestream/11bbbec75a2ceb8cf446ad16813c6eec/index.m3u8?s=PcjbkgzSvU1di3dLLdw45Q&e=2096976208', referer: '', userAgent: '' },
-          { url: 'http://bl.video.matchtv.ru/media/playlist/free_d46d0cf1712c0542ec7fd4f0808f600a_hd/17_89756005/1080/e6bef86de8a133cd7b27deb040758a00/4796141934.m3u8', referer: '', userAgent: '' }
+          { url: 'https://bl.video.matchtv.ru/media/playlist/free_d46d0cf1712c0542ec7fd4f0808f600a_hd/17_89756005/1080/e6bef86de8a133cd7b27deb040758a00/4796141934.m3u8', referer: '', userAgent: '' }
+        ]
+      },
+      {
+        id: 'matchpremier.ru',
+        name: 'Матч! Премьер',
+        logo: 'https://i.imgur.com/GQPyHYK.png',
+        group: 'Sports',
+        sourceId: 'sports',
+        streams: [
+          { url: 'http://185.23.80.23:8080/MATCH_PREMIER/index.m3u8', referer: '', userAgent: '' }
+        ]
+      },
+      {
+        id: 'matchfootball3.ru',
+        name: 'Матч! Футбол 3',
+        logo: 'https://iptvx.one/picons/match-football3.png',
+        group: 'Sports',
+        sourceId: 'sports',
+        streams: [
+          { url: 'http://185.57.68.33/110/index.m3u8', referer: '', userAgent: '' },
+          { url: 'http://176.100.46.245:90/matchfootball3/index.m3u8', referer: '', userAgent: '' }
         ]
       },
       {
@@ -483,7 +504,28 @@
         sourceId: 'ru',
         streams: [
           { url: 'https://bl.rutube.ru/livestream/11bbbec75a2ceb8cf446ad16813c6eec/index.m3u8?s=PcjbkgzSvU1di3dLLdw45Q&e=2096976208', referer: '', userAgent: '' },
-          { url: 'http://bl.video.matchtv.ru/media/playlist/free_d46d0cf1712c0542ec7fd4f0808f600a_hd/17_89756005/1080/e6bef86de8a133cd7b27deb040758a00/4796141934.m3u8', referer: '', userAgent: '' }
+          { url: 'https://bl.video.matchtv.ru/media/playlist/free_d46d0cf1712c0542ec7fd4f0808f600a_hd/17_89756005/1080/e6bef86de8a133cd7b27deb040758a00/4796141934.m3u8', referer: '', userAgent: '' }
+        ]
+      },
+      {
+        id: 'matchpremier.ru',
+        name: 'Матч! Премьер',
+        logo: 'https://i.imgur.com/GQPyHYK.png',
+        group: 'Sports',
+        sourceId: 'ru',
+        streams: [
+          { url: 'http://185.23.80.23:8080/MATCH_PREMIER/index.m3u8', referer: '', userAgent: '' }
+        ]
+      },
+      {
+        id: 'matchfootball3.ru',
+        name: 'Матч! Футбол 3',
+        logo: 'https://iptvx.one/picons/match-football3.png',
+        group: 'Sports',
+        sourceId: 'ru',
+        streams: [
+          { url: 'http://185.57.68.33/110/index.m3u8', referer: '', userAgent: '' },
+          { url: 'http://176.100.46.245:90/matchfootball3/index.m3u8', referer: '', userAgent: '' }
         ]
       },
       {
@@ -697,6 +739,8 @@
     rossia1: 'russia1.ru',
     'rossija-1': 'russia1.ru',
     'match-tv': 'match.ru',
+    'match-premier': 'matchpremier.ru',
+    'match-football3': 'matchfootball3.ru',
     ntv: 'ntv.ru',
     kultura: 'russiak.ru',
     'rossia-k': 'russiak.ru',
@@ -718,17 +762,20 @@
     'tv1000-action': 'tv1000action.ru',
     'tv1000-russkoe-kino': 'tv1000russkoekino.ru',
     'viasat-nature': 'viasatnature.ru',
-    'viasat-history': 'viasathistory.ru'
+    'viasat-history': 'viasathistory.ru',
+    'матч футбол 3': 'matchfootball3.ru',
+    'матч премьер': 'matchpremier.ru'
   };
 
   function normalizeChannelKey(name, tvgId) {
     const rawId = String(tvgId || '').trim().toLowerCase().replace(/@[a-z0-9]+$/i, '');
     if (rawId && !rawId.includes(' ')) return CHANNEL_ID_ALIASES[rawId] || rawId;
-    return String(name || '')
+    const clean = String(name || '')
       .toLowerCase()
       .replace(/\[[^\]]*\]|\([^)]*\)/g, ' ')
       .replace(/[^a-z0-9\u0400-\u04ff\u00c0-\u024f]+/g, ' ')
       .trim();
+    return CHANNEL_ID_ALIASES[clean] || clean;
   }
 
   function cleanDisplayName(raw) {
