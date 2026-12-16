@@ -1991,10 +1991,11 @@ body.is-web .web-hide {
 }
 
 .live-card-logo {
-  width: 44px;
-  height: 44px;
+  width: 48px;
+  height: 48px;
   border-radius: 10px;
-  background: var(--nf-surface-2);
+  background: #23252d;
+  border: 1px solid rgba(255, 255, 255, 0.1);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -2002,14 +2003,22 @@ body.is-web .web-hide {
   flex-shrink: 0;
   font-size: 13px;
   font-weight: 800;
-  color: var(--nf-text-2);
+  letter-spacing: 0.03em;
+  color: var(--nf-text);
+}
+
+.live-card-logo.is-fallback {
+  background: linear-gradient(135deg, rgba(229, 9, 20, 0.34), rgba(32, 34, 42, 0.96));
+  border-color: rgba(229, 9, 20, 0.38);
 }
 
 .live-card-logo img {
   width: 100%;
   height: 100%;
+  padding: 4px;
+  box-sizing: border-box;
   object-fit: contain;
-  background: #111111;
+  background: transparent;
 }
 
 .live-card-body {

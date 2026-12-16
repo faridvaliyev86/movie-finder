@@ -51,7 +51,7 @@
       {
         id: 'cbcsport.az',
         name: 'CBC Sport',
-        logo: 'https://i.imgur.com/6P9B8Q8.png',
+        logo: 'https://upload.wikimedia.org/wikipedia/az/0/04/CBC_Sport_TV_loqo.png',
         group: 'Sports',
         sourceId: 'sports',
         streams: [{ url: 'https://cbcsports-live.lg.mncdn.com/cbcsports_live/cbcsports/playlist.m3u8', referer: '', userAgent: '' }]
@@ -70,7 +70,7 @@
       {
         id: 'trt1.tr',
         name: 'TRT 1',
-        logo: '',
+        logo: 'https://i.imgur.com/j786OLG.png',
         group: 'Sports',
         sourceId: 'sports',
         streams: [
@@ -81,7 +81,7 @@
       {
         id: 'match.ru',
         name: 'Матч ТВ',
-        logo: '',
+        logo: 'https://ngrch.github.io/iptv/logos/match.png',
         group: 'Sports',
         sourceId: 'sports',
         streams: [
@@ -92,7 +92,7 @@
       {
         id: 'aspor.tr',
         name: 'A Spor',
-        logo: '',
+        logo: 'https://i.imgur.com/ZhkZzLf.png',
         group: 'Sports',
         sourceId: 'sports',
         streams: [{ url: 'https://rnttwmjcin.turknet.ercdn.net/lcpmvefbyo/aspor/aspor.m3u8', referer: '', userAgent: '' }]
@@ -100,7 +100,7 @@
       {
         id: 'ictimaitv.az',
         name: 'İctimai TV',
-        logo: '',
+        logo: 'https://upload.wikimedia.org/wikipedia/commons/thumb/4/43/%C4%B0ctimai_TV_%282021%29.png/120px-%C4%B0ctimai_TV_%282021%29.png',
         group: 'Sports',
         sourceId: 'sports',
         streams: [
@@ -109,19 +109,242 @@
         ]
       },
       {
-        id: 'iribvarzesh.ir',
+        id: 'varzeshtv.ir',
         name: 'IRIB Varzesh',
-        logo: '',
+        logo: 'https://upload.wikimedia.org/wikipedia/fa/thumb/f/f5/Iribvarzesh2022.png/500px-Iribvarzesh2022.png',
         group: 'Sports',
         sourceId: 'sports',
         streams: [{ url: 'https://ncdn.telewebion.ir/varzesh/live/playlist.m3u8', referer: '', userAgent: '' }]
+      },
+      {
+        id: 'beinsportsxtra.us',
+        name: 'beIN SPORTS XTRA',
+        logo: 'https://i.ibb.co/HT49GPmB/XTRA-2.png',
+        group: 'Sports',
+        sourceId: 'sports',
+        streams: [{ url: 'https://bein-xtra-bein.amagi.tv/playlist.m3u8', referer: '', userAgent: '' }]
+      },
+      {
+        id: 'fifaplus.int',
+        name: 'FIFA+',
+        logo: 'https://upload.wikimedia.org/wikipedia/commons/thumb/9/9c/FIFA%2B_%282025%29.svg/500px-FIFA%2B_%282025%29.svg.png',
+        group: 'Football',
+        sourceId: 'sports',
+        streams: [{ url: 'https://95cedebd.wurl.com/master/f36d25e7e52f1ba8d7e56eb859c636563214f541/Vml6aW9fRklGQVBsdXNFbmdsaXNoX0hMUw/playlist.m3u8', referer: '', userAgent: '' }]
+      },
+      {
+        id: 'redbulltv.at',
+        name: 'Red Bull TV',
+        logo: 'https://images.pluto.tv/channels/5e7cb84a172a0f0007da69e4/colorLogoPNG.png',
+        group: 'Sports',
+        sourceId: 'sports',
+        streams: [{ url: 'https://db34cc6127ac459db55cab5f97cd66b9.mediatailor.us-west-2.amazonaws.com/v1/master/ba62fe743df0fe93366eba3a257d792884136c7f/LINEAR-680-WORBAUENFAST-WHALETVPLUS/680/whaletvplus/hls/master/playlist.m3u8', referer: '', userAgent: '' }]
+      },
+      {
+        id: 'foxsportsnews.au',
+        name: 'Fox Sports News',
+        logo: 'https://i.imgur.com/FhMQrJk.png',
+        group: 'Sports News',
+        sourceId: 'sports',
+        streams: [{ url: 'https://skynewsau-live-premium.akamaized.net/hls/live/2105307/foxsportsnews/live_1080p.m3u8', referer: '', userAgent: '' }]
+      },
+      {
+        id: 'nhlnetwork.us',
+        name: 'NHL Network',
+        logo: 'https://i.imgur.com/UNZ8bef.png',
+        group: 'Sports',
+        sourceId: 'sports',
+        streams: [{ url: 'https://nhl-firetv.amagi.tv/playlist.m3u8', referer: '', userAgent: '' }]
+      },
+      {
+        id: 'pgatour.us',
+        name: 'PGA Tour',
+        logo: 'https://i.imgur.com/J0TY9dG.png',
+        group: 'Golf',
+        sourceId: 'sports',
+        streams: [{ url: 'https://d11k1mnrgfposz.cloudfront.net/playlist.m3u8', referer: '', userAgent: '' }]
+      },
+      {
+        id: 'glorykickboxing.pl',
+        name: 'Glory Kickboxing',
+        logo: 'https://i.imgur.com/tS7Ub7i.png',
+        group: 'Combat Sports',
+        sourceId: 'sports',
+        streams: [{ url: 'https://6f972d29.wurl.com/master/f36d25e7e52f1ba8d7e56eb859c636563214f541/UmFrdXRlblRWLWV1X0dsb3J5S2lja2JveGluZ19ITFM/playlist.m3u8', referer: '', userAgent: '' }]
+      }
+    ],
+    documentary: [
+      {
+        id: 'lovetheplanet.uk',
+        name: 'Love The Planet',
+        logo: 'https://i.imgur.com/RBcD49X.png',
+        group: 'Nature',
+        sourceId: 'documentary',
+        streams: [{ url: 'https://amg01821-lovetvchannels-lovetheplanetuksamsung-samsunguk-apopw.amagi.tv/playlist/amg01821-lovetvchannels-lovetheplanetuksamsung-samsunguk/playlist.m3u8', referer: '', userAgent: '' }]
+      },
+      {
+        id: 'terramaterwild.at',
+        name: 'Terra Mater WILD',
+        logo: 'https://i.imgur.com/EbMK3Ph.png',
+        group: 'Nature',
+        sourceId: 'documentary',
+        streams: [{ url: 'https://53ff3982.wurl.com/master/f36d25e7e52f1ba8d7e56eb859c636563214f541/UmxheHhUVi1ldV9UZXJyYU1hdGVyV2lsZF9ITFM/playlist.m3u8', referer: '', userAgent: '' }]
+      },
+      {
+        id: 'wildearth.za',
+        name: 'WildEarth',
+        logo: 'https://i.imgur.com/Vhv5gjN.png',
+        group: 'Wildlife',
+        sourceId: 'documentary',
+        streams: [{ url: 'https://dqga3jatxofgx.cloudfront.net/WildEarth.m3u8', referer: '', userAgent: '' }]
+      },
+      {
+        id: 'inwild.uk',
+        name: 'INWILD',
+        logo: 'https://cdn.uc.assets.prezly.com/92770c71-9d6f-400f-8311-38e9cfec52c2/InWild_landscape-green.png',
+        group: 'Nature',
+        sourceId: 'documentary',
+        streams: [{ url: 'https://amg00861-terninternation-inwild-samsunguk-w5wic.amagi.tv/playlist/amg00861-terninternation-inwild-samsunguk/playlist.m3u8', referer: '', userAgent: '' }]
+      },
+      {
+        id: 'adventureearth.de',
+        name: 'Adventure Earth',
+        logo: 'https://d3b6luslimvglo.cloudfront.net/images/79/rlaxximages/channels-rescaled/icon-white/adventureearth_white.png',
+        group: 'Nature',
+        sourceId: 'documentary',
+        streams: [{ url: 'https://a57e9c69976649b582a8d7604c00e69a.mediatailor.us-east-1.amazonaws.com/v1/master/44f73ba4d03e9607dcd9bebdcb8494d86964f1d8/RlaxxTV-eu_AdventureEarth/playlist.m3u8', referer: '', userAgent: '' }]
+      },
+      {
+        id: 'curiositynow.us',
+        name: 'Curiosity NOW',
+        logo: 'https://i.imgur.com/gJ9eMaG.png',
+        group: 'Science',
+        sourceId: 'documentary',
+        streams: [{ url: 'https://eafbca58.wurl.com/master/319dc4325e352117ff2ba16d22f2fb8968990c39/U2VsZWN0VFZfQ3VyaW9zaXR5Tk9XVVNfSExT/playlist.m3u8', referer: '', userAgent: '' }]
+      },
+      {
+        id: 'historyhit.uk',
+        name: 'History Hit',
+        logo: 'https://i.imgur.com/ulHoqlP.png',
+        group: 'History',
+        sourceId: 'documentary',
+        streams: [{ url: 'https://lds-timeline-rakuten.amagi.tv/playlist.m3u8', referer: '', userAgent: '' }]
+      },
+      {
+        id: 'autentichistory.de',
+        name: 'Autentic History',
+        logo: 'https://d3b6luslimvglo.cloudfront.net/images/79/rlaxximages/channels-rescaled/icon-white/autentichistory_white.png',
+        group: 'History',
+        sourceId: 'documentary',
+        streams: [{ url: 'https://9e754fa707344ccca6d84955c8fcaf36.mediatailor.us-east-1.amazonaws.com/v1/master/44f73ba4d03e9607dcd9bebdcb8494d86964f1d8/RlaxxTV-eu_AutenticHistory/playlist.m3u8', referer: '', userAgent: '' }]
+      },
+      {
+        id: 'viasatnature.ru',
+        name: 'Viju Nature',
+        logo: 'https://ngrch.github.io/iptv/logos/viju_nature.png',
+        group: 'Nature',
+        sourceId: 'documentary',
+        streams: [{ url: 'https://flussonic.mkpnet.ru/tv-7a85ea25208f5bf7/video.m3u8', referer: '', userAgent: '' }]
+      },
+      {
+        id: 'viasathistory.ru',
+        name: 'Viju History',
+        logo: 'https://ngrch.github.io/iptv/logos/viju_history.png',
+        group: 'History',
+        sourceId: 'documentary',
+        streams: [{ url: 'http://flussonic.mkpnet.ru/tv-687ba838ca927b9a/video.m3u8', referer: '', userAgent: '' }]
+      },
+      {
+        id: 'cgtndocumentary.cn',
+        name: 'CGTN Documentary',
+        logo: 'https://i.imgur.com/JHv0WxM.png',
+        group: 'Documentary',
+        sourceId: 'documentary',
+        streams: [{ url: 'https://amg00405-rakutentv-cgtndocumentary-rakuten-0ql8j.amagi.tv/master.m3u8', referer: '', userAgent: '' }]
+      }
+    ],
+    movies: [
+      {
+        id: 'moviesphere.us',
+        name: 'MovieSphere (Lionsgate)',
+        logo: 'https://i.imgur.com/h1ejU90.png',
+        group: 'Movies',
+        sourceId: 'movies',
+        streams: [
+          { url: 'https://amg00353-lionsgatestudio-moviesphere-xumo-zh5u0.amagi.tv/playlist.m3u8', referer: '', userAgent: '' },
+          { url: 'https://amg00353-lionsgatefilmsi-moviesphereaus-samsungau-7qzhf.amagi.tv/playlist/amg00353-lionsgatefilmsi-moviesphereaus-samsungau/playlist.m3u8', referer: '', userAgent: '' }
+        ]
+      },
+      {
+        id: 'amcthrillers.us',
+        name: 'AMC Thrillers',
+        logo: 'https://i.imgur.com/EVD0aIt.png',
+        group: 'Thrillers',
+        sourceId: 'movies',
+        streams: [{ url: 'https://amc-rushbyamc-1-us.vizio.wurl.tv/playlist.m3u8', referer: '', userAgent: '' }]
+      },
+      {
+        id: 'tv1000action.ru',
+        name: 'Viju TV1000 Action',
+        logo: 'https://ngrch.github.io/iptv/logos/viju_action.png',
+        group: 'Action Movies',
+        sourceId: 'movies',
+        streams: [{ url: 'https://flussonic.mkpnet.ru/tv-0991ea2ac6292de8/video.m3u8', referer: '', userAgent: '' }]
+      },
+      {
+        id: 'tv1000russkoekino.ru',
+        name: 'Viju TV1000 Русское',
+        logo: 'https://ngrch.github.io/iptv/logos/viju_russkoe.png',
+        group: 'Russian Movies',
+        sourceId: 'movies',
+        streams: [{ url: 'https://flussonic.mkpnet.ru/tv-7510472b0133abb2/video.m3u8', referer: '', userAgent: '' }]
+      },
+      {
+        id: 'artflix.nl',
+        name: 'ARTFLIX Movie Classics',
+        logo: 'https://i.imgur.com/5pOZQB4.png',
+        group: 'Classics',
+        sourceId: 'movies',
+        streams: [{ url: 'https://amogonetworx-artflix-1-nl.samsung.wurl.tv/playlist.m3u8', referer: '', userAgent: '' }]
+      },
+      {
+        id: 'screamin.uk',
+        name: 'ScreamIN',
+        logo: 'https://i.imgur.com/tGmKbil.png',
+        group: 'Horror & Sci-Fi',
+        sourceId: 'movies',
+        streams: [{ url: 'https://rakutenaa-zylo-screamin-rakuten-p11ej.amagi.tv/playlist/rakutenAA-zylo-screamin-rakuten/playlist.m3u8', referer: '', userAgent: '' }]
+      },
+      {
+        id: 'maverickblackcinema.us',
+        name: 'Maverick Black Cinema',
+        logo: 'https://images.fubo.tv/station_logos/maverick_black_cinema_c.png',
+        group: 'Movies',
+        sourceId: 'movies',
+        streams: [{ url: 'https://maverick-maverick-black-cinema-3-us.roku.wurl.tv/playlist.m3u8', referer: '', userAgent: '' }]
+      },
+      {
+        id: 'grjngowestern.dk',
+        name: 'Grjngo Western Movies',
+        logo: 'https://i.imgur.com/wFqhK3p.png',
+        group: 'Westerns',
+        sourceId: 'movies',
+        streams: [{ url: 'https://amogonetworx-grjngo-3-dk.samsung.wurl.tv/playlist.m3u8', referer: '', userAgent: '' }]
+      },
+      {
+        id: 'madeinhollywood.us',
+        name: 'Made In Hollywood',
+        logo: 'https://i.imgur.com/p16HNIM.png',
+        group: 'Cinema',
+        sourceId: 'movies',
+        streams: [{ url: 'https://connection3-ent-nz.samsung.wurl.tv/playlist.m3u8', referer: '', userAgent: '' }]
       }
     ],
     az: [
       {
         id: 'cbcsport.az',
         name: 'CBC Sport',
-        logo: 'https://i.imgur.com/6P9B8Q8.png',
+        logo: 'https://upload.wikimedia.org/wikipedia/az/0/04/CBC_Sport_TV_loqo.png',
         group: 'Sports',
         sourceId: 'az',
         streams: [{ url: 'https://cbcsports-live.lg.mncdn.com/cbcsports_live/cbcsports/playlist.m3u8', referer: '', userAgent: '' }]
@@ -148,7 +371,7 @@
       {
         id: 'arb.az',
         name: 'ARB TV',
-        logo: '',
+        logo: 'https://i.imgur.com/mtvIFyq.png',
         group: 'General',
         sourceId: 'az',
         streams: [{ url: 'http://erlyvideo.izone.az:80/arb/mono.m3u8', referer: '', userAgent: '' }]
@@ -156,7 +379,7 @@
       {
         id: 'arbgunesh.az',
         name: 'ARB Günəş',
-        logo: '',
+        logo: 'https://i.imgur.com/mtvIFyq.png',
         group: 'Kids',
         sourceId: 'az',
         streams: [{ url: 'http://erlyvideo.izone.az:80/arbgunesh/mono.m3u8', referer: '', userAgent: '' }]
@@ -172,7 +395,7 @@
       {
         id: 'ictimaitv.az',
         name: 'İctimai TV',
-        logo: '',
+        logo: 'https://upload.wikimedia.org/wikipedia/commons/thumb/4/43/%C4%B0ctimai_TV_%282021%29.png/120px-%C4%B0ctimai_TV_%282021%29.png',
         group: 'General',
         sourceId: 'az',
         streams: [
@@ -183,7 +406,7 @@
       {
         id: 'aztv.az',
         name: 'AzTV',
-        logo: 'https://i.imgur.com/snBMMeH.png',
+        logo: 'https://yodaplayer.yodacdn.net/idman/aztv_logo.png',
         group: 'General',
         sourceId: 'az',
         streams: [{ url: 'https://str.yodacdn.net/azertv/index.m3u8', referer: '', userAgent: '' }]
@@ -191,7 +414,7 @@
       {
         id: 'medeniyyettv.az',
         name: 'Mədəniyyət TV',
-        logo: '',
+        logo: 'https://yodaplayer.yodacdn.net/idman/medeniyyet_logo.png',
         group: 'Culture',
         sourceId: 'az',
         streams: [
@@ -202,7 +425,7 @@
       {
         id: 'bakutv.az',
         name: 'Baku TV',
-        logo: '',
+        logo: 'https://upload.wikimedia.org/wikipedia/commons/thumb/3/3b/Baku_TV_%282018%29.png/500px-Baku_TV_%282018%29.png',
         group: 'News',
         sourceId: 'az',
         streams: [{ url: 'https://rtmp.baku.tv/hls/bakutv.m3u8', referer: '', userAgent: '' }]
@@ -212,7 +435,7 @@
       {
         id: 'trt1.tr',
         name: 'TRT 1',
-        logo: '',
+        logo: 'https://i.imgur.com/j786OLG.png',
         group: 'General',
         sourceId: 'tr',
         streams: [
@@ -223,7 +446,7 @@
       {
         id: 'aspor.tr',
         name: 'A Spor',
-        logo: '',
+        logo: 'https://i.imgur.com/ZhkZzLf.png',
         group: 'Sports',
         sourceId: 'tr',
         streams: [{ url: 'https://rnttwmjcin.turknet.ercdn.net/lcpmvefbyo/aspor/aspor.m3u8', referer: '', userAgent: '' }]
@@ -233,7 +456,7 @@
       {
         id: 'channelone.ru',
         name: 'Первый канал',
-        logo: '',
+        logo: 'https://ngrch.github.io/iptv/logos/perviy.png',
         group: 'General',
         sourceId: 'ru',
         streams: [
@@ -244,7 +467,7 @@
       {
         id: 'russia1.ru',
         name: 'Россия 1',
-        logo: '',
+        logo: 'https://upload.wikimedia.org/wikipedia/commons/thumb/6/64/Russia-1.svg/500px-Russia-1.svg.png',
         group: 'General',
         sourceId: 'ru',
         streams: [
@@ -255,7 +478,7 @@
       {
         id: 'match.ru',
         name: 'Матч ТВ',
-        logo: '',
+        logo: 'https://ngrch.github.io/iptv/logos/match.png',
         group: 'Sports',
         sourceId: 'ru',
         streams: [
@@ -266,7 +489,7 @@
       {
         id: 'ntv.ru',
         name: 'НТВ',
-        logo: '',
+        logo: 'https://ngrch.github.io/iptv/logos/ntv.png',
         group: 'General',
         sourceId: 'ru',
         streams: [
@@ -278,7 +501,7 @@
       {
         id: 'russiak.ru',
         name: 'Россия-Культура',
-        logo: '',
+        logo: 'https://ngrch.github.io/iptv/logos/rossiya_k.png',
         group: 'Culture',
         sourceId: 'ru',
         streams: [
@@ -289,7 +512,7 @@
       {
         id: 'russia24.ru',
         name: 'Россия-24',
-        logo: '',
+        logo: 'https://i.imgur.com/tpqsFzm.png',
         group: 'News',
         sourceId: 'ru',
         streams: [
@@ -299,7 +522,7 @@
       {
         id: 'tnt.ru',
         name: 'ТНТ',
-        logo: '',
+        logo: 'https://ngrch.github.io/iptv/logos/tnt.png',
         group: 'Entertainment',
         sourceId: 'ru',
         streams: [
@@ -309,7 +532,7 @@
       {
         id: 'pyatnitsa.ru',
         name: 'Пятница!',
-        logo: '',
+        logo: 'https://ngrch.github.io/iptv/logos/pyatnica.png',
         group: 'Entertainment',
         sourceId: 'ru',
         streams: [
@@ -319,7 +542,7 @@
       {
         id: 'tv3.ru',
         name: 'ТВ-3',
-        logo: '',
+        logo: 'https://ngrch.github.io/iptv/logos/tv3.png',
         group: 'Entertainment',
         sourceId: 'ru',
         streams: [
@@ -329,7 +552,7 @@
       {
         id: 'tvcentr.ru',
         name: 'ТВ Центр',
-        logo: '',
+        logo: 'https://i.imgur.com/ZP0D6Rd.png',
         group: 'General',
         sourceId: 'ru',
         streams: [
@@ -340,7 +563,7 @@
       {
         id: 'otr.ru',
         name: 'ОТР',
-        logo: '',
+        logo: 'https://ngrch.github.io/iptv/logos/otr.png',
         group: 'General',
         sourceId: 'ru',
         streams: [
@@ -350,7 +573,7 @@
       {
         id: 'telekanalzvezda.ru',
         name: 'Звезда',
-        logo: '',
+        logo: 'https://ngrch.github.io/iptv/logos/zvezda.png',
         group: 'General',
         sourceId: 'ru',
         streams: [
@@ -361,7 +584,7 @@
       {
         id: 'mir.ru',
         name: 'Мир',
-        logo: '',
+        logo: 'https://ngrch.github.io/iptv/logos/mir.png',
         group: 'General',
         sourceId: 'ru',
         streams: [
@@ -371,7 +594,7 @@
       {
         id: 'telekanalspas.ru',
         name: 'Спас',
-        logo: '',
+        logo: 'https://ngrch.github.io/iptv/logos/spas.png',
         group: 'General',
         sourceId: 'ru',
         streams: [
@@ -381,7 +604,7 @@
       {
         id: 'tnt4.ru',
         name: 'ТНТ4',
-        logo: '',
+        logo: 'https://ngrch.github.io/iptv/logos/tnt4.png',
         group: 'Entertainment',
         sourceId: 'ru',
         streams: [
@@ -391,7 +614,7 @@
       {
         id: 'ctclove.ru',
         name: 'СТС Love',
-        logo: '',
+        logo: 'https://ngrch.github.io/iptv/logos/sts_love.png',
         group: 'Entertainment',
         sourceId: 'ru',
         streams: [
@@ -401,7 +624,7 @@
       {
         id: '2x2.ru',
         name: '2x2',
-        logo: '',
+        logo: 'https://ngrch.github.io/iptv/logos/2x2.png',
         group: 'Entertainment',
         sourceId: 'ru',
         streams: [
@@ -411,7 +634,7 @@
       {
         id: 'tv1000action.ru',
         name: 'Viju TV1000 Action',
-        logo: '',
+        logo: 'https://ngrch.github.io/iptv/logos/viju_action.png',
         group: 'Movies',
         sourceId: 'ru',
         streams: [
@@ -421,7 +644,7 @@
       {
         id: 'tv1000russkoekino.ru',
         name: 'Viju TV1000 Русское',
-        logo: '',
+        logo: 'https://ngrch.github.io/iptv/logos/viju_russkoe.png',
         group: 'Movies',
         sourceId: 'ru',
         streams: [
@@ -431,7 +654,7 @@
       {
         id: 'viasatnature.ru',
         name: 'Viju Nature',
-        logo: '',
+        logo: 'https://ngrch.github.io/iptv/logos/viju_nature.png',
         group: 'Documentary',
         sourceId: 'ru',
         streams: [
@@ -441,7 +664,7 @@
       {
         id: 'viasathistory.ru',
         name: 'Viju History',
-        logo: '',
+        logo: 'https://ngrch.github.io/iptv/logos/viju_history.png',
         group: 'Documentary',
         sourceId: 'ru',
         streams: [

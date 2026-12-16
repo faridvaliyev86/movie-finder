@@ -90,13 +90,14 @@ test('IptvEngine merges curated RU streams with pervy alias and filters geo-bloc
   const remote = Iptv.parseM3u(m3u, 'ru');
   assert.equal(remote.length, 1);
   assert.equal(remote[0].id, 'channelone.ru');
+  assert.equal(remote[0].logo, 'https://example.com/1tv.png');
   assert.equal(remote[0].streams.some(s => s.url.includes('zabava-htlive')), false);
   assert.equal(remote[0].streams.some(s => s.url.includes('cinerama.uz')), false);
 
   const merged = Iptv.mergeChannels([Iptv.getCuratedChannels('ru'), remote]);
   const pervy = merged.find(c => c.id === 'channelone.ru');
   assert.ok(pervy);
-  assert.equal(pervy.logo, 'https://example.com/1tv.png');
+  assert.ok(/^https:\/\//i.test(pervy.logo));
   assert.ok(pervy.streams[0].url.includes('flussonic.mkpnet.ru'));
   assert.ok(pervy.streams.some(s => s.url.includes('bl.rutube.ru')));
   assert.ok(pervy.streams.some(s => s.url === 'https://example.com/pervy-backup.m3u8'));
@@ -116,12 +117,25 @@ test('IptvEngine.parseM3u handles commas inside quoted http-user-agent attribute
   assert.ok(channels[0].streams[0].userAgent.includes('KHTML, like Gecko'));
 });
 
-test('IptvEngine provides curated Sports football channels ahead of remote sports lists', () => {
+test('IptvEngine provides curated Sports, Documentary/Nature, and Movies channels all with HTTPS logos', () => {
   const sports = Iptv.getCuratedChannels('sports');
-  const ids = sports.map(c => c.id);
-  assert.ok(ids.includes('cbcsport.az'));
-  assert.ok(ids.includes('idmantv.az'));
-  assert.ok(ids.includes('trt1.tr'));
-  assert.ok(ids.includes('match.ru'));
-  assert.ok(ids.includes('iribvarzesh.ir'));
+  const docs = Iptv.getCuratedChannels('documentary');
+  const movies = Iptv.getCuratedChannels('movies');
+  assert.ok(sports.map(c => c.id).includes('cbcsport.az'));
+  assert.ok(sports.map(c => c.id).includes('idmantv.az'));
+  assert.ok(sports.map(c => c.id).includes('trt1.tr'));
+  assert.ok(sports.map(c => c.id).includes('match.ru'));
+  assert.ok(sports.map(c => c.id).includes('varzeshtv.ir'));
+  assert.ok(sports.map(c => c.id).includes('fifaplus.int'));
+  assert.ok(docs.map(c => c.id).includes('lovetheplanet.uk'));
+  assert.ok(docs.map(c => c.id).includes('terramaterwild.at'));
+  assert.ok(movies.map(c => c.id).includes('moviesphere.us'));
+  assert.ok(movies.map(c => c.id).includes('amcthrillers.us'));
+
+  for (const srcId of ['sports', 'documentary', 'movies', 'az', 'tr', 'ru']) {
+    for (const ch of Iptv.getCuratedChannels(srcId)) {
+      assert.ok(/^https:\/\//i.test(ch.logo), `Missing HTTPS logo on ${srcId}/${ch.id}`);
+      assert.ok(ch.streams.length > 0, `Missing streams on ${srcId}/${ch.id}`);
+    }
+  }
 });

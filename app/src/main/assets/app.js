@@ -8717,7 +8717,7 @@
     const focusedChId = (isTvMode && document.activeElement && document.activeElement.dataset)
       ? (document.activeElement.dataset.liveId || '')
       : '';
-    const visible = filtered.slice(0, 120);
+    const visible = filtered.slice(0, 180);
     els.liveChannelGrid.textContent = '';
 
     if (els.liveStatusMsg) {
@@ -8742,15 +8742,18 @@
       logoWrap.className = 'live-card-logo';
       if (ch.logo) {
         const img = document.createElement('img');
+        img.referrerPolicy = 'no-referrer';
         img.src = ch.logo;
         img.alt = '';
         img.loading = 'lazy';
         img.addEventListener('error', () => {
           img.remove();
+          logoWrap.classList.add('is-fallback');
           logoWrap.textContent = iptv.getChannelInitials(ch.name);
         });
         logoWrap.appendChild(img);
       } else {
+        logoWrap.classList.add('is-fallback');
         logoWrap.textContent = iptv.getChannelInitials(ch.name);
       }
 
