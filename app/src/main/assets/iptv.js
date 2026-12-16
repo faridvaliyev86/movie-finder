@@ -47,7 +47,96 @@
 
   // Verified alternate public streams merged ahead of broken/blocked community entries.
   const CURATED_STREAMS_BY_SOURCE = {
+    sports: [
+      {
+        id: 'cbcsport.az',
+        name: 'CBC Sport',
+        logo: 'https://i.imgur.com/6P9B8Q8.png',
+        group: 'Sports',
+        sourceId: 'sports',
+        streams: [{ url: 'https://cbcsports-live.lg.mncdn.com/cbcsports_live/cbcsports/playlist.m3u8', referer: '', userAgent: '' }]
+      },
+      {
+        id: 'idmantv.az',
+        name: 'İdman TV',
+        logo: 'https://yodaplayer.yodacdn.net/idman/idman_logo.png',
+        group: 'Sports',
+        sourceId: 'sports',
+        streams: [
+          { url: 'https://str2.yodacdn.net/idmantele/index.m3u8', referer: '', userAgent: '' },
+          { url: 'https://str.yodacdn.net/idmantele/index.m3u8', referer: '', userAgent: '' }
+        ]
+      },
+      {
+        id: 'trt1.tr',
+        name: 'TRT 1',
+        logo: '',
+        group: 'Sports',
+        sourceId: 'sports',
+        streams: [
+          { url: 'https://tv-trt1.medya.trt.com.tr/master.m3u8', referer: '', userAgent: '' },
+          { url: 'https://tv-trt1.medya.trt.com.tr/master_720.m3u8', referer: '', userAgent: '' }
+        ]
+      },
+      {
+        id: 'match.ru',
+        name: 'Матч ТВ',
+        logo: '',
+        group: 'Sports',
+        sourceId: 'sports',
+        streams: [
+          { url: 'https://bl.rutube.ru/livestream/11bbbec75a2ceb8cf446ad16813c6eec/index.m3u8?s=PcjbkgzSvU1di3dLLdw45Q&e=2096976208', referer: '', userAgent: '' },
+          { url: 'http://bl.video.matchtv.ru/media/playlist/free_d46d0cf1712c0542ec7fd4f0808f600a_hd/17_89756005/1080/e6bef86de8a133cd7b27deb040758a00/4796141934.m3u8', referer: '', userAgent: '' }
+        ]
+      },
+      {
+        id: 'aspor.tr',
+        name: 'A Spor',
+        logo: '',
+        group: 'Sports',
+        sourceId: 'sports',
+        streams: [{ url: 'https://rnttwmjcin.turknet.ercdn.net/lcpmvefbyo/aspor/aspor.m3u8', referer: '', userAgent: '' }]
+      },
+      {
+        id: 'ictimaitv.az',
+        name: 'İctimai TV',
+        logo: '',
+        group: 'Sports',
+        sourceId: 'sports',
+        streams: [
+          { url: 'https://live.itv.az/itv.m3u8', referer: '', userAgent: '' },
+          { url: 'http://erlyvideo.izone.az:80/ictimaitv/mono.m3u8', referer: '', userAgent: '' }
+        ]
+      },
+      {
+        id: 'iribvarzesh.ir',
+        name: 'IRIB Varzesh',
+        logo: '',
+        group: 'Sports',
+        sourceId: 'sports',
+        streams: [{ url: 'https://ncdn.telewebion.ir/varzesh/live/playlist.m3u8', referer: '', userAgent: '' }]
+      }
+    ],
     az: [
+      {
+        id: 'cbcsport.az',
+        name: 'CBC Sport',
+        logo: 'https://i.imgur.com/6P9B8Q8.png',
+        group: 'Sports',
+        sourceId: 'az',
+        streams: [{ url: 'https://cbcsports-live.lg.mncdn.com/cbcsports_live/cbcsports/playlist.m3u8', referer: '', userAgent: '' }]
+      },
+      {
+        id: 'idmantv.az',
+        name: 'İdman TV',
+        logo: 'https://yodaplayer.yodacdn.net/idman/idman_logo.png',
+        group: 'Sports',
+        sourceId: 'az',
+        streams: [
+          { url: 'https://str2.yodacdn.net/idmantele/index.m3u8', referer: '', userAgent: '' },
+          { url: 'https://str.yodacdn.net/idmantele/index.m3u8', referer: '', userAgent: '' }
+        ]
+      },
       {
         id: 'arb24.az',
         name: 'ARB 24',
@@ -117,6 +206,27 @@
         group: 'News',
         sourceId: 'az',
         streams: [{ url: 'https://rtmp.baku.tv/hls/bakutv.m3u8', referer: '', userAgent: '' }]
+      }
+    ],
+    tr: [
+      {
+        id: 'trt1.tr',
+        name: 'TRT 1',
+        logo: '',
+        group: 'General',
+        sourceId: 'tr',
+        streams: [
+          { url: 'https://tv-trt1.medya.trt.com.tr/master.m3u8', referer: '', userAgent: '' },
+          { url: 'https://tv-trt1.medya.trt.com.tr/master_720.m3u8', referer: '', userAgent: '' }
+        ]
+      },
+      {
+        id: 'aspor.tr',
+        name: 'A Spor',
+        logo: '',
+        group: 'Sports',
+        sourceId: 'tr',
+        streams: [{ url: 'https://rnttwmjcin.turknet.ercdn.net/lcpmvefbyo/aspor/aspor.m3u8', referer: '', userAgent: '' }]
       }
     ],
     ru: [
@@ -354,6 +464,10 @@
   }
 
   const CHANNEL_ID_ALIASES = {
+    cbcsport: 'cbcsport.az',
+    idman: 'idmantv.az',
+    idmantele: 'idmantv.az',
+    'trt1.tr': 'trt1.tr',
     pervy: 'channelone.ru',
     '1tv': 'channelone.ru',
     'rossia-1': 'russia1.ru',

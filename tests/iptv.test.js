@@ -115,3 +115,13 @@ test('IptvEngine.parseM3u handles commas inside quoted http-user-agent attribute
   assert.equal(channels[0].group, 'Sports');
   assert.ok(channels[0].streams[0].userAgent.includes('KHTML, like Gecko'));
 });
+
+test('IptvEngine provides curated Sports football channels ahead of remote sports lists', () => {
+  const sports = Iptv.getCuratedChannels('sports');
+  const ids = sports.map(c => c.id);
+  assert.ok(ids.includes('cbcsport.az'));
+  assert.ok(ids.includes('idmantv.az'));
+  assert.ok(ids.includes('trt1.tr'));
+  assert.ok(ids.includes('match.ru'));
+  assert.ok(ids.includes('iribvarzesh.ir'));
+});
