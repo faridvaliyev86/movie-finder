@@ -101,3 +101,17 @@ test('IptvEngine merges curated RU streams with pervy alias and filters geo-bloc
   assert.ok(pervy.streams.some(s => s.url.includes('bl.rutube.ru')));
   assert.ok(pervy.streams.some(s => s.url === 'https://example.com/pervy-backup.m3u8'));
 });
+
+test('IptvEngine.parseM3u handles commas inside quoted http-user-agent attributes', () => {
+  const m3u = [
+    '#EXTM3U',
+    '#EXTINF:-1 tvg-id="Sport1.uk" http-user-agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36" group-title="Sports",Sport 1 HD',
+    'https://example.com/sport1.m3u8'
+  ].join('\n');
+
+  const channels = Iptv.parseM3u(m3u, 'sports');
+  assert.equal(channels.length, 1);
+  assert.equal(channels[0].name, 'Sport 1 HD');
+  assert.equal(channels[0].group, 'Sports');
+  assert.ok(channels[0].streams[0].userAgent.includes('KHTML, like Gecko'));
+});

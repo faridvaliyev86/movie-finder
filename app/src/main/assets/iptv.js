@@ -453,13 +453,27 @@
       const line = lines[i].trim();
       if (!line) continue;
       if (line.startsWith('#EXTINF:')) {
-        const commaIdx = line.indexOf(',');
+        let commaIdx = -1;
+        let quote = '';
+        for (let k = 8; k < line.length; k++) {
+          const ch = line[k];
+          if (quote) {
+            if (ch === quote) quote = '';
+          } else if (ch === '"' || ch === "'") {
+            quote = ch;
+          } else if (ch === ',') {
+            commaIdx = k;
+            break;
+          }
+        }
         const meta = commaIdx >= 0 ? line.slice(0, commaIdx) : line;
         const namePart = commaIdx >= 0 ? line.slice(commaIdx + 1) : '';
         const tvgId = extractAttr(meta, 'tvg-id');
         const tvgName = extractAttr(meta, 'tvg-name');
         const logo = extractAttr(meta, 'tvg-logo');
         const group = extractAttr(meta, 'group-title') || pendingGroup;
+        const inlineUa = extractAttr(meta, 'http-user-agent') || extractAttr(meta, 'user-agent');
+        const inlineRef = extractAttr(meta, 'http-referrer') || extractAttr(meta, 'http-referer');
         const name = cleanDisplayName(namePart || tvgName);
         const safeLogo = isSafeStreamUrl(logo) ? logo : '';
         const chId = normalizeChannelKey(name, tvgId) || ('ch_' + out.length);
@@ -469,8 +483,8 @@
           name,
           logo: safeLogo || logoByKey.get(chId) || '',
           group: cleanDisplayName(group),
-          referer: pendingReferer,
-          userAgent: pendingUa,
+          referer: inlineRef || pendingReferer,
+          userAgent: inlineUa || pendingUa,
           sourceId: sourceId || ''
         };
         pendingReferer = '';
