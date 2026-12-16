@@ -35,6 +35,7 @@
       url: 'https://raw.githubusercontent.com/Free-TV/IPTV/master/playlists/playlist_russia.m3u8',
       urls: [
         'https://raw.githubusercontent.com/Free-TV/IPTV/master/playlists/playlist_russia.m3u8',
+        'https://ngrch.github.io/iptv/ru.m3u',
         'https://iptv-org.github.io/iptv/countries/ru.m3u'
       ]
     },
@@ -117,6 +118,226 @@
         sourceId: 'az',
         streams: [{ url: 'https://rtmp.baku.tv/hls/bakutv.m3u8', referer: '', userAgent: '' }]
       }
+    ],
+    ru: [
+      {
+        id: 'channelone.ru',
+        name: 'Первый канал',
+        logo: '',
+        group: 'General',
+        sourceId: 'ru',
+        streams: [
+          { url: 'https://flussonic.mkpnet.ru/tv-6627128383f0f7a9/video.m3u8', referer: '', userAgent: '' },
+          { url: 'https://bl.rutube.ru/livestream/c58f502c7bb34a8fcdd976b221fca292/index.m3u8?s=84p6o5De6P9YnBmxeJYtzA&e=2097153895', referer: '', userAgent: '' }
+        ]
+      },
+      {
+        id: 'russia1.ru',
+        name: 'Россия 1',
+        logo: '',
+        group: 'General',
+        sourceId: 'ru',
+        streams: [
+          { url: 'https://live.smotrim.ru/vgtrk/0/russia1-hd/index.m3u8', referer: '', userAgent: '' },
+          { url: 'https://stream.smotrim.ru/hls2/russia1_plus1/playlist_5.m3u8', referer: '', userAgent: '' }
+        ]
+      },
+      {
+        id: 'match.ru',
+        name: 'Матч ТВ',
+        logo: '',
+        group: 'Sports',
+        sourceId: 'ru',
+        streams: [
+          { url: 'https://bl.rutube.ru/livestream/11bbbec75a2ceb8cf446ad16813c6eec/index.m3u8?s=PcjbkgzSvU1di3dLLdw45Q&e=2096976208', referer: '', userAgent: '' },
+          { url: 'http://bl.video.matchtv.ru/media/playlist/free_d46d0cf1712c0542ec7fd4f0808f600a_hd/17_89756005/1080/e6bef86de8a133cd7b27deb040758a00/4796141934.m3u8', referer: '', userAgent: '' }
+        ]
+      },
+      {
+        id: 'ntv.ru',
+        name: 'НТВ',
+        logo: '',
+        group: 'General',
+        sourceId: 'ru',
+        streams: [
+          { url: 'https://cdn.ntv.ru/ntv-msk_hd/index.m3u8', referer: '', userAgent: '' },
+          { url: 'https://bl.rutube.ru/livestream/c37cd74192c6bc3d6cd6077c0c4fd686/index.m3u8?e=2077050299&s=HSWg81JrQ3OqmwuWkEIDAQ', referer: '', userAgent: '' },
+          { url: 'https://cdn.ntv.ru/ntv1/playlist.m3u8', referer: '', userAgent: '' }
+        ]
+      },
+      {
+        id: 'russiak.ru',
+        name: 'Россия-Культура',
+        logo: '',
+        group: 'Culture',
+        sourceId: 'ru',
+        streams: [
+          { url: 'https://live.smotrim.ru/vgtrk/0/kultura-hd/index.m3u8', referer: '', userAgent: '' },
+          { url: 'https://bl.rutube.ru/livestream/d0c0d69362edfbe706cb82d973439bb5/index.m3u8?s=wR3NFKvv6LfiBdtX8ff84A&e=2097153899', referer: '', userAgent: '' }
+        ]
+      },
+      {
+        id: 'russia24.ru',
+        name: 'Россия-24',
+        logo: '',
+        group: 'News',
+        sourceId: 'ru',
+        streams: [
+          { url: 'https://stream.smotrim.ru/hls2/givc11_hd/playlist_4.m3u8', referer: '', userAgent: '' }
+        ]
+      },
+      {
+        id: 'tnt.ru',
+        name: 'ТНТ',
+        logo: '',
+        group: 'Entertainment',
+        sourceId: 'ru',
+        streams: [
+          { url: 'https://bl.rutube.ru/livestream/546602986e6a424d74d594876ddb3f04/index.m3u8?s=K-z3nz49R1oGQ-5yPSd8pg&e=2082157024', referer: '', userAgent: '' }
+        ]
+      },
+      {
+        id: 'pyatnitsa.ru',
+        name: 'Пятница!',
+        logo: '',
+        group: 'Entertainment',
+        sourceId: 'ru',
+        streams: [
+          { url: 'https://bl.rutube.ru/livestream/9f87a9a0cecbe773be6fddcbd93585ac/index.m3u8?s=tc88PJWoEwxaJn_Iy8xXNA&e=2097153900', referer: '', userAgent: '' }
+        ]
+      },
+      {
+        id: 'tv3.ru',
+        name: 'ТВ-3',
+        logo: '',
+        group: 'Entertainment',
+        sourceId: 'ru',
+        streams: [
+          { url: 'https://bl.rutube.ru/livestream/7bf12d9c050f9a7ef3728db5730432ae/index.m3u8?s=bPnzJEabhdmbVSSFAqTxtQ&e=2097153903', referer: '', userAgent: '' }
+        ]
+      },
+      {
+        id: 'tvcentr.ru',
+        name: 'ТВ Центр',
+        logo: '',
+        group: 'General',
+        sourceId: 'ru',
+        streams: [
+          { url: 'https://tvc-hls.cdnvideo.ru/tvc-res/smil:vd9221.smil/playlist.m3u8', referer: '', userAgent: '' },
+          { url: 'http://stitch.teletarget.ru/vintera/tvcsd/index.m3u8', referer: '', userAgent: '' }
+        ]
+      },
+      {
+        id: 'otr.ru',
+        name: 'ОТР',
+        logo: '',
+        group: 'General',
+        sourceId: 'ru',
+        streams: [
+          { url: 'https://bl.rutube.ru/livestream/faa934385b83f9e8a92f5484defae5fa/index.m3u8?s=LH5S5qEP4JGhP8BL3GY_1g&e=2097192867', referer: '', userAgent: '' }
+        ]
+      },
+      {
+        id: 'telekanalzvezda.ru',
+        name: 'Звезда',
+        logo: '',
+        group: 'General',
+        sourceId: 'ru',
+        streams: [
+          { url: 'https://bl.rutube.ru/livestream/5ab908fccfac5bb43ef2b1e4182256b0/index.m3u8?s=AjvGAwkFyF22qB86QXd1WQ&e=2097192851', referer: '', userAgent: '' },
+          { url: 'http://tvchannelstream1.tvzvezda.ru/cdn/tvzvezda/playlist_hdhigh.m3u8', referer: '', userAgent: '' }
+        ]
+      },
+      {
+        id: 'mir.ru',
+        name: 'Мир',
+        logo: '',
+        group: 'General',
+        sourceId: 'ru',
+        streams: [
+          { url: 'https://bl.rutube.ru/livestream/afef67d151b5a607dee1ef0aa299a52c/index.m3u8?s=ym3aProHAADOaSGP6W3K_w&e=2097192857', referer: '', userAgent: '' }
+        ]
+      },
+      {
+        id: 'telekanalspas.ru',
+        name: 'Спас',
+        logo: '',
+        group: 'General',
+        sourceId: 'ru',
+        streams: [
+          { url: 'https://bl.rutube.ru/livestream/2bbfa9ebf9d79ade480d7281fcef1008/index.m3u8?s=ZdqXeZ9-89UzU_VaIUkiBQ&e=2097192870', referer: '', userAgent: '' }
+        ]
+      },
+      {
+        id: 'tnt4.ru',
+        name: 'ТНТ4',
+        logo: '',
+        group: 'Entertainment',
+        sourceId: 'ru',
+        streams: [
+          { url: 'https://bl.rutube.ru/livestream/c801a7087e29a097192d74c270fbc6c1/index.m3u8?s=zhnm9INH7ysOhS2LQStm2A&e=2070623480', referer: '', userAgent: '' }
+        ]
+      },
+      {
+        id: 'ctclove.ru',
+        name: 'СТС Love',
+        logo: '',
+        group: 'Entertainment',
+        sourceId: 'ru',
+        streams: [
+          { url: 'https://bl.rutube.ru/livestream/32dc45cf878497abe1c9695e228f039b/index.m3u8?s=29aA4KNn1aV6d_vJSvKt7Q&e=2097153902', referer: '', userAgent: '' }
+        ]
+      },
+      {
+        id: '2x2.ru',
+        name: '2x2',
+        logo: '',
+        group: 'Entertainment',
+        sourceId: 'ru',
+        streams: [
+          { url: 'https://bl.rutube.ru/livestream/392b4686b770bae2da6bf5ac4574add5/index.m3u8?e=2068731801&s=tenr-yHXUv1wibfka78s2A', referer: '', userAgent: '' }
+        ]
+      },
+      {
+        id: 'tv1000action.ru',
+        name: 'Viju TV1000 Action',
+        logo: '',
+        group: 'Movies',
+        sourceId: 'ru',
+        streams: [
+          { url: 'https://flussonic.mkpnet.ru/tv-0991ea2ac6292de8/video.m3u8', referer: '', userAgent: '' }
+        ]
+      },
+      {
+        id: 'tv1000russkoekino.ru',
+        name: 'Viju TV1000 Русское',
+        logo: '',
+        group: 'Movies',
+        sourceId: 'ru',
+        streams: [
+          { url: 'https://flussonic.mkpnet.ru/tv-7510472b0133abb2/video.m3u8', referer: '', userAgent: '' }
+        ]
+      },
+      {
+        id: 'viasatnature.ru',
+        name: 'Viju Nature',
+        logo: '',
+        group: 'Documentary',
+        sourceId: 'ru',
+        streams: [
+          { url: 'https://flussonic.mkpnet.ru/tv-7a85ea25208f5bf7/video.m3u8', referer: '', userAgent: '' }
+        ]
+      },
+      {
+        id: 'viasathistory.ru',
+        name: 'Viju History',
+        logo: '',
+        group: 'Documentary',
+        sourceId: 'ru',
+        streams: [
+          { url: 'http://flussonic.mkpnet.ru/tv-687ba838ca927b9a/video.m3u8', referer: '', userAgent: '' }
+        ]
+      }
     ]
   };
 
@@ -132,9 +353,40 @@
     return ((m && (m[1] ?? m[2])) || '').trim();
   }
 
+  const CHANNEL_ID_ALIASES = {
+    pervy: 'channelone.ru',
+    '1tv': 'channelone.ru',
+    'rossia-1': 'russia1.ru',
+    rossia1: 'russia1.ru',
+    'rossija-1': 'russia1.ru',
+    'match-tv': 'match.ru',
+    ntv: 'ntv.ru',
+    kultura: 'russiak.ru',
+    'rossia-k': 'russiak.ru',
+    'rossia-24': 'russia24.ru',
+    rossia24: 'russia24.ru',
+    otr: 'otr.ru',
+    tvc: 'tvcentr.ru',
+    spas: 'telekanalspas.ru',
+    'tv3-ru': 'tv3.ru',
+    tv3: 'tv3.ru',
+    piatnica: 'pyatnitsa.ru',
+    pyatnica: 'pyatnitsa.ru',
+    zvezda: 'telekanalzvezda.ru',
+    mir: 'mir.ru',
+    tnt: 'tnt.ru',
+    tnt4: 'tnt4.ru',
+    'sts-love': 'ctclove.ru',
+    '2na2': '2x2.ru',
+    'tv1000-action': 'tv1000action.ru',
+    'tv1000-russkoe-kino': 'tv1000russkoekino.ru',
+    'viasat-nature': 'viasatnature.ru',
+    'viasat-history': 'viasathistory.ru'
+  };
+
   function normalizeChannelKey(name, tvgId) {
     const rawId = String(tvgId || '').trim().toLowerCase().replace(/@[a-z0-9]+$/i, '');
-    if (rawId && !rawId.includes(' ')) return rawId;
+    if (rawId && !rawId.includes(' ')) return CHANNEL_ID_ALIASES[rawId] || rawId;
     return String(name || '')
       .toLowerCase()
       .replace(/\[[^\]]*\]|\([^)]*\)/g, ' ')
@@ -153,6 +405,9 @@
     if (!/^https?:\/\/\S+$/i.test(s)) return false;
     // Skip YouTube/webpage links from Free-TV lists that ExoPlayer cannot play directly as HLS/MP4.
     if (/^https?:\/\/(?:www\.|m\.)?(?:youtube\.com|youtu\.be)\//i.test(s)) return false;
+    // Skip regional geo-block placeholder servers that redirect to static "unavailable" video loops.
+    if (/^https?:\/\/(?:zabava-htlive|zabava-block-htvod|rt-[^/]+-htlive|s45177)\.cdn\.ngenix\.net\//i.test(s)) return false;
+    if (/^https?:\/\/stream\d*\.cinerama\.uz\//i.test(s)) return false;
     return true;
   }
 
@@ -187,6 +442,7 @@
   function parseM3u(text, sourceId) {
     const lines = String(text || '').split(/\r?\n/);
     const byKey = new Map();
+    const logoByKey = new Map();
     const out = [];
     let pending = null;
     let pendingGroup = '';
@@ -205,10 +461,13 @@
         const logo = extractAttr(meta, 'tvg-logo');
         const group = extractAttr(meta, 'group-title') || pendingGroup;
         const name = cleanDisplayName(namePart || tvgName);
+        const safeLogo = isSafeStreamUrl(logo) ? logo : '';
+        const chId = normalizeChannelKey(name, tvgId) || ('ch_' + out.length);
+        if (safeLogo && !logoByKey.has(chId)) logoByKey.set(chId, safeLogo);
         pending = {
-          id: normalizeChannelKey(name, tvgId) || ('ch_' + out.length),
+          id: chId,
           name,
-          logo: isSafeStreamUrl(logo) ? logo : '',
+          logo: safeLogo || logoByKey.get(chId) || '',
           group: cleanDisplayName(group),
           referer: pendingReferer,
           userAgent: pendingUa,

@@ -73,3 +73,31 @@ test('IptvEngine merges curated AZ streams ahead of @SD iptv-org duplicates and 
   assert.equal(arb24.streams[1].url, 'https://az.tvstream.az/hls/stream5/stream.m3u8');
   assert.equal(arb24.streams[1].userAgent, 'TestUA/1.0');
 });
+
+test('IptvEngine merges curated RU streams with pervy alias and filters geo-block stub hosts', () => {
+  const m3u = [
+    '#EXTM3U',
+    '#EXTINF:-1 tvg-id="pervy" tvg-logo="https://example.com/1tv.png" group-title="General",Первый',
+    'https://zabava-htlive.cdn.ngenix.net/hls/CH_1TVSD/variant.m3u8',
+    '#EXTINF:-1 tvg-id="pervy",Первый',
+    'https://example.com/pervy-backup.m3u8',
+    '#EXTINF:-1 tvg-id="ChannelOne.ru",Первый канал',
+    'https://edge1.1internet.tv/dash-live2/streams/1tv-dvr/1tvdash.mpd',
+    '#EXTINF:-1 tvg-id="blocked.uz",Blocked RU',
+    'https://stream8.cinerama.uz/1020/tracks-v1a1/mono.m3u8'
+  ].join('\n');
+
+  const remote = Iptv.parseM3u(m3u, 'ru');
+  assert.equal(remote.length, 1);
+  assert.equal(remote[0].id, 'channelone.ru');
+  assert.equal(remote[0].streams.some(s => s.url.includes('zabava-htlive')), false);
+  assert.equal(remote[0].streams.some(s => s.url.includes('cinerama.uz')), false);
+
+  const merged = Iptv.mergeChannels([Iptv.getCuratedChannels('ru'), remote]);
+  const pervy = merged.find(c => c.id === 'channelone.ru');
+  assert.ok(pervy);
+  assert.equal(pervy.logo, 'https://example.com/1tv.png');
+  assert.ok(pervy.streams[0].url.includes('flussonic.mkpnet.ru'));
+  assert.ok(pervy.streams.some(s => s.url.includes('bl.rutube.ru')));
+  assert.ok(pervy.streams.some(s => s.url === 'https://example.com/pervy-backup.m3u8'));
+});

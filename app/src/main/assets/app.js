@@ -8557,25 +8557,30 @@
     return parsed;
   }
 
-  async function probeLiveUrl(streamUrl) {
+  async function probeLiveUrl(streamUrl, timeoutMs) {
     if (!streamUrl) return false;
     try {
       const txt = await Promise.race([
         nativeFetchText(streamUrl),
-        new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 3000))
+        new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), timeoutMs || 4200))
       ]);
       const body = String(txt || '').trim();
       if (!body) {
         markLiveHealth(streamUrl, 'dead');
         return false;
       }
-      const head = body.slice(0, 320).toLowerCase();
+      const head = body.slice(0, 480).toLowerCase();
       if (head.startsWith('<!doctype') || head.startsWith('<html') || head.includes('<title>403') || head.includes('<title>404')) {
         markLiveHealth(streamUrl, 'dead');
         return false;
       }
+      if (/(?:rtk_block|zabava-block|\/blocked\/|geo[-_]?block)/i.test(body)) {
+        markLiveHealth(streamUrl, 'dead');
+        return false;
+      }
       const isM3u = /\.m3u8?(\?|$)/i.test(streamUrl);
-      const ok = isM3u ? body.includes('#EXTM3U') : body.length > 0;
+      const isStaticLoop = isM3u && /#EXT-X-ENDLIST\b/i.test(body);
+      const ok = isM3u ? (body.includes('#EXTM3U') && !isStaticLoop) : body.length > 0;
       markLiveHealth(streamUrl, ok ? 'ok' : 'dead');
       return ok;
     } catch (_) {
@@ -8615,14 +8620,14 @@
     showLiveLoading(ch.name, t('liveConnecting'));
     let chosen = null;
     try {
-      const limit = Math.min(ch.streams.length, 4);
+      const limit = Math.min(ch.streams.length, 6);
       for (let i = 0; i < limit; i++) {
         if (liveState.launchSeq !== mySeq) return;
         const cand = ch.streams[i];
         if (!cand || !cand.url) continue;
         if (liveState.healthMap[cand.url] === 'dead') continue;
         if (i > 0) showLiveLoading(ch.name, t('liveTryingBackup'));
-        if (liveState.healthMap[cand.url] === 'ok' || await probeLiveUrl(cand.url)) {
+        if (liveState.healthMap[cand.url] === 'ok' || await probeLiveUrl(cand.url, 4800)) {
           if (liveState.launchSeq !== mySeq) return;
           chosen = cand;
           break;
@@ -8653,8 +8658,11 @@
       }
 
       if (native && native.playOnPhoneV5) {
-        const streamList = ch.streams.map((s, idx) => ({
-          quality: ch.streams.length > 1 ? ('Stream ' + (idx + 1)) : 'Live',
+        const usableStreams = [chosen].concat(
+          ch.streams.filter(s => s && s !== chosen && liveState.healthMap[s.url] !== 'dead')
+        );
+        const streamList = usableStreams.map((s, idx) => ({
+          quality: usableStreams.length > 1 ? ('Stream ' + (idx + 1)) : 'Live',
           url: buildLivePlayerUrl(s),
           mp4Url: ''
         }));
@@ -8666,7 +8674,7 @@
           0,
           JSON.stringify(streamList.map(s => s.quality)),
           JSON.stringify(streamList),
-          Math.max(0, ch.streams.indexOf(chosen)),
+          0,
           '[]',
           '',
           '[]',
