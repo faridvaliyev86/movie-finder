@@ -236,9 +236,14 @@ public final class PhonePlayerActivity extends AppCompatActivity {
     private boolean explicitLiveStream = false;
     private String failedLiveUrl = "";
     private FrameLayout overlay;
+    private ImageView backBtn;
     private TextView titleView;
     private ImageView playPauseBtn;
+    private LinearLayout scrubRow;
     private SeekBar seekBar;
+    private android.widget.HorizontalScrollView pillsScroll;
+    private LinearLayout pillsRow;
+    private View lastFocusedPill;
     private TextView elapsedText;
     private TextView durationText;
     private TextView liveBadgeText;
@@ -592,9 +597,9 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         tvDrawerOpener = null;
         if (controlsVisible) {
             if (restore != null && restore.getVisibility() == View.VISIBLE && restore.isFocusable()) {
-                restore.requestFocus();
-            } else if (playPauseBtn != null && playPauseBtn.getVisibility() == View.VISIBLE) {
-                playPauseBtn.requestFocus();
+                requestTvFocus(restore);
+            } else {
+                focusDefaultPlayerControl();
             }
         }
     }
@@ -813,17 +818,40 @@ public final class PhonePlayerActivity extends AppCompatActivity {
                         setControlsVisible(true);
                         if (code == android.view.KeyEvent.KEYCODE_DPAD_DOWN && skipIntroBar != null
                             && skipIntroBar.getVisibility() == View.VISIBLE && skipIntroBar.getChildCount() > 0) {
-                            skipIntroBar.getChildAt(0).requestFocus();
-                        } else if (code == android.view.KeyEvent.KEYCODE_DPAD_DOWN && subBtn != null && subBtn.getVisibility() == View.VISIBLE) {
-                            subBtn.requestFocus();
-                        } else if (code == android.view.KeyEvent.KEYCODE_DPAD_DOWN && sleepBtn != null && sleepBtn.getVisibility() == View.VISIBLE) {
-                            sleepBtn.requestFocus();
+                            requestTvFocus(skipIntroBar.getChildAt(0));
+                        } else if (code == android.view.KeyEvent.KEYCODE_DPAD_DOWN) {
+                            if (!focusPreferredPill()) focusDefaultPlayerControl();
                         } else {
                             focusDefaultPlayerControl();
                         }
                         return true;
                     }
                 } else {
+                    if (code == android.view.KeyEvent.KEYCODE_DPAD_UP
+                        || code == android.view.KeyEvent.KEYCODE_DPAD_DOWN
+                        || code == android.view.KeyEvent.KEYCODE_DPAD_LEFT
+                        || code == android.view.KeyEvent.KEYCODE_DPAD_RIGHT) {
+                        if (handleTvOverlayDpad(code)) {
+                            scheduleHideControls();
+                            return true;
+                        }
+                    } else if (code == android.view.KeyEvent.KEYCODE_DPAD_CENTER
+                        || code == android.view.KeyEvent.KEYCODE_ENTER) {
+                        View cur = getCurrentFocus();
+                        if (seekBar != null && cur == seekBar) {
+                            swallowNextCenterKeyUp = true;
+                            togglePlayPause();
+                            showHud(player != null && player.isPlaying() ? tr("Playing", "Воспроизведение") : tr("Paused", "Пауза"));
+                            scheduleHideControls();
+                            return true;
+                        }
+                        if (!isValidPlayerFocus(cur)) {
+                            swallowNextCenterKeyUp = true;
+                            focusDefaultPlayerControl();
+                            scheduleHideControls();
+                            return true;
+                        }
+                    }
                     scheduleHideControls();
                 }
             }
@@ -931,6 +959,9 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         playerView = new PlayerView(this);
         playerView.setUseController(false);
         playerView.setKeepScreenOn(false);
+        playerView.setFocusable(false);
+        playerView.setFocusableInTouchMode(false);
+        playerView.setDescendantFocusability(android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS);
         playerView.setResizeMode(RESIZE_MODES[resizeModeIndex]);
         root.addView(playerView, new FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT,
@@ -939,6 +970,8 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         ));
 
         View gestureLayer = new View(this);
+        gestureLayer.setFocusable(false);
+        gestureLayer.setFocusableInTouchMode(false);
         setupGestures(gestureLayer);
         root.addView(gestureLayer, new FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT
@@ -1192,15 +1225,226 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         if (!isLoadingOverlayVisible && playPauseBtn != null) playPauseBtn.setVisibility(View.VISIBLE);
     }
 
+    private void requestTvFocus(View target) {
+        if (target == null || target.getVisibility() != View.VISIBLE || !target.isFocusable()) return;
+        target.requestFocus();
+        target.post(() -> {
+            if (!isFinishing() && !isDestroyed() && target.getVisibility() == View.VISIBLE && !target.hasFocus()) {
+                boolean errOpen = errorOverlay != null && errorOverlay.getVisibility() == View.VISIBLE;
+                boolean drawerOpen = tvDrawerBackdrop != null && tvDrawerBackdrop.getVisibility() == View.VISIBLE;
+                if (drawerOpen || errOpen || controlsVisible) {
+                    target.requestFocus();
+                }
+            }
+        });
+    }
+
+    private List<View> getVisiblePills() {
+        List<View> list = new ArrayList<>();
+        if (pillsRow == null) return list;
+        for (int i = 0; i < pillsRow.getChildCount(); i++) {
+            View child = pillsRow.getChildAt(i);
+            if (child != null && child.getVisibility() == View.VISIBLE && child.isFocusable()) {
+                list.add(child);
+            }
+        }
+        return list;
+    }
+
+    private boolean focusPill(View pill) {
+        if (pill == null || pill.getVisibility() != View.VISIBLE || !pill.isFocusable()) return false;
+        lastFocusedPill = pill;
+        requestTvFocus(pill);
+        if (pillsScroll != null) {
+            pillsScroll.post(() -> {
+                if (pillsScroll == null || pill.getWidth() <= 0) return;
+                int left = pill.getLeft();
+                int right = pill.getRight();
+                int scrollX = pillsScroll.getScrollX();
+                int width = pillsScroll.getWidth();
+                int pad = dp(24);
+                if (width <= 0) return;
+                if (left - pad < scrollX) {
+                    pillsScroll.smoothScrollTo(Math.max(0, left - pad), 0);
+                } else if (right + pad > scrollX + width) {
+                    pillsScroll.smoothScrollTo(Math.max(0, right + pad - width), 0);
+                }
+            });
+        }
+        return true;
+    }
+
+    private boolean focusPreferredPill() {
+        List<View> pills = getVisiblePills();
+        if (pills.isEmpty()) return false;
+        if (lastFocusedPill != null && pills.contains(lastFocusedPill)) {
+            return focusPill(lastFocusedPill);
+        }
+        return focusPill(pills.get(0));
+    }
+
+    private boolean isDescendantOf(View view, android.view.ViewGroup parent) {
+        if (view == null || parent == null) return false;
+        android.view.ViewParent p = view.getParent();
+        while (p != null) {
+            if (p == parent) return true;
+            p = p.getParent();
+        }
+        return false;
+    }
+
+    private List<View> getVisibleFocusableChildren(android.view.ViewGroup group) {
+        List<View> list = new ArrayList<>();
+        if (group == null || group.getVisibility() != View.VISIBLE) return list;
+        for (int i = 0; i < group.getChildCount(); i++) {
+            View child = group.getChildAt(i);
+            if (child != null && child.getVisibility() == View.VISIBLE && child.isFocusable()) {
+                list.add(child);
+            }
+        }
+        return list;
+    }
+
+    private boolean isValidPlayerFocus(View v) {
+        if (v == null || v.getVisibility() != View.VISIBLE || !v.isShown()) return false;
+        if (v == backBtn || v == playPauseBtn || v == seekBar) return true;
+        if (isDescendantOf(v, pillsRow)) return true;
+        if (skipIntroBar != null && skipIntroBar.getVisibility() == View.VISIBLE && isDescendantOf(v, skipIntroBar)) return true;
+        return nextUpBanner != null && nextUpBanner.getVisibility() == View.VISIBLE && isDescendantOf(v, nextUpBanner);
+    }
+
+    private boolean isSeekBarFocusableNow() {
+        return !isLiveStream && seekBar != null && seekBar.getVisibility() == View.VISIBLE && seekBar.isFocusable();
+    }
+
+    private boolean handleTvOverlayDpad(int code) {
+        View cur = getCurrentFocus();
+        if (!isValidPlayerFocus(cur)) {
+            if (code == android.view.KeyEvent.KEYCODE_DPAD_DOWN) {
+                if (!focusPreferredPill()) focusDefaultPlayerControl();
+            } else {
+                focusDefaultPlayerControl();
+            }
+            return true;
+        }
+
+        if (cur == backBtn) {
+            if (code == android.view.KeyEvent.KEYCODE_DPAD_DOWN) {
+                if (playPauseBtn != null && playPauseBtn.getVisibility() == View.VISIBLE) {
+                    requestTvFocus(playPauseBtn);
+                } else if (isSeekBarFocusableNow()) {
+                    requestTvFocus(seekBar);
+                } else {
+                    focusPreferredPill();
+                }
+            }
+            return true;
+        }
+
+        if (cur == playPauseBtn) {
+            if (code == android.view.KeyEvent.KEYCODE_DPAD_UP) {
+                if (backBtn != null && backBtn.getVisibility() == View.VISIBLE) {
+                    requestTvFocus(backBtn);
+                }
+            } else if (code == android.view.KeyEvent.KEYCODE_DPAD_DOWN) {
+                if (isSeekBarFocusableNow()) {
+                    requestTvFocus(seekBar);
+                } else {
+                    focusPreferredPill();
+                }
+            }
+            return true;
+        }
+
+        if (cur == seekBar) {
+            if (code == android.view.KeyEvent.KEYCODE_DPAD_UP) {
+                List<View> skipBtns = getVisibleFocusableChildren(skipIntroBar);
+                List<View> nextBtns = getVisibleFocusableChildren(nextUpBanner);
+                if (!skipBtns.isEmpty()) {
+                    requestTvFocus(skipBtns.get(0));
+                } else if (!nextBtns.isEmpty()) {
+                    requestTvFocus(nextBtns.get(0));
+                } else if (playPauseBtn != null && playPauseBtn.getVisibility() == View.VISIBLE) {
+                    requestTvFocus(playPauseBtn);
+                } else if (backBtn != null && backBtn.getVisibility() == View.VISIBLE) {
+                    requestTvFocus(backBtn);
+                }
+            } else if (code == android.view.KeyEvent.KEYCODE_DPAD_DOWN) {
+                focusPreferredPill();
+            }
+            return true;
+        }
+
+        if (isDescendantOf(cur, pillsRow)) {
+            List<View> pills = getVisiblePills();
+            int idx = pills.indexOf(cur);
+            if (code == android.view.KeyEvent.KEYCODE_DPAD_LEFT) {
+                if (idx > 0) focusPill(pills.get(idx - 1));
+            } else if (code == android.view.KeyEvent.KEYCODE_DPAD_RIGHT) {
+                if (idx >= 0 && idx + 1 < pills.size()) focusPill(pills.get(idx + 1));
+            } else if (code == android.view.KeyEvent.KEYCODE_DPAD_UP) {
+                if (isSeekBarFocusableNow()) {
+                    requestTvFocus(seekBar);
+                } else {
+                    List<View> skipBtns = getVisibleFocusableChildren(skipIntroBar);
+                    List<View> nextBtns = getVisibleFocusableChildren(nextUpBanner);
+                    if (!skipBtns.isEmpty()) {
+                        requestTvFocus(skipBtns.get(0));
+                    } else if (!nextBtns.isEmpty()) {
+                        requestTvFocus(nextBtns.get(0));
+                    } else if (playPauseBtn != null && playPauseBtn.getVisibility() == View.VISIBLE) {
+                        requestTvFocus(playPauseBtn);
+                    } else if (backBtn != null && backBtn.getVisibility() == View.VISIBLE) {
+                        requestTvFocus(backBtn);
+                    }
+                }
+            }
+            return true;
+        }
+
+        android.view.ViewGroup floatingBar = null;
+        if (skipIntroBar != null && skipIntroBar.getVisibility() == View.VISIBLE && isDescendantOf(cur, skipIntroBar)) {
+            floatingBar = skipIntroBar;
+        } else if (nextUpBanner != null && nextUpBanner.getVisibility() == View.VISIBLE && isDescendantOf(cur, nextUpBanner)) {
+            floatingBar = nextUpBanner;
+        }
+        if (floatingBar != null) {
+            List<View> btns = getVisibleFocusableChildren(floatingBar);
+            int idx = btns.indexOf(cur);
+            if (code == android.view.KeyEvent.KEYCODE_DPAD_LEFT) {
+                if (idx > 0) requestTvFocus(btns.get(idx - 1));
+            } else if (code == android.view.KeyEvent.KEYCODE_DPAD_RIGHT) {
+                if (idx >= 0 && idx + 1 < btns.size()) requestTvFocus(btns.get(idx + 1));
+            } else if (code == android.view.KeyEvent.KEYCODE_DPAD_UP) {
+                if (playPauseBtn != null && playPauseBtn.getVisibility() == View.VISIBLE) {
+                    requestTvFocus(playPauseBtn);
+                } else if (backBtn != null && backBtn.getVisibility() == View.VISIBLE) {
+                    requestTvFocus(backBtn);
+                }
+            } else if (code == android.view.KeyEvent.KEYCODE_DPAD_DOWN) {
+                if (isSeekBarFocusableNow()) {
+                    requestTvFocus(seekBar);
+                } else {
+                    focusPreferredPill();
+                }
+            }
+            return true;
+        }
+
+        return false;
+    }
+
     private void focusDefaultPlayerControl() {
         if (errorOverlay != null && errorOverlay.getVisibility() == View.VISIBLE && errorRetryBtn != null) {
-            errorRetryBtn.requestFocus();
+            requestTvFocus(errorRetryBtn);
             return;
         }
         if (playPauseBtn != null && playPauseBtn.getVisibility() == View.VISIBLE) {
-            playPauseBtn.requestFocus();
-        } else if (sleepBtn != null && sleepBtn.getVisibility() == View.VISIBLE) {
-            sleepBtn.requestFocus();
+            requestTvFocus(playPauseBtn);
+        } else if (isSeekBarFocusableNow()) {
+            requestTvFocus(seekBar);
+        } else if (!focusPreferredPill() && backBtn != null && backBtn.getVisibility() == View.VISIBLE) {
+            requestTvFocus(backBtn);
         }
     }
 
@@ -1282,11 +1526,20 @@ public final class PhonePlayerActivity extends AppCompatActivity {
     private void buildControlsOverlay(FrameLayout root) {
         // Netflix-style pure black gradient controls overlay (non-clickable so double-tap passes through to gestureLayer)
         overlay = new FrameLayout(this);
+        overlay.setFocusable(false);
+        overlay.setFocusableInTouchMode(false);
+        overlay.setDescendantFocusability(android.view.ViewGroup.FOCUS_AFTER_DESCENDANTS);
+        overlay.setClipChildren(false);
+        overlay.setClipToPadding(false);
 
         // Top gradient bar
         LinearLayout topBar = new LinearLayout(this);
-        topBar.setClickable(true);
+        topBar.setClickable(!isTvDevice);
         topBar.setFocusable(false);
+        topBar.setFocusableInTouchMode(false);
+        topBar.setDescendantFocusability(android.view.ViewGroup.FOCUS_AFTER_DESCENDANTS);
+        topBar.setClipChildren(false);
+        topBar.setClipToPadding(false);
         topBar.setOrientation(LinearLayout.HORIZONTAL);
         topBar.setGravity(Gravity.CENTER_VERTICAL);
         topBar.setPadding(dp(14), dp(14), dp(14), dp(18));
@@ -1295,7 +1548,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
             new int[]{Color.parseColor("#E0000000"), Color.TRANSPARENT}
         ));
 
-        ImageView backBtn = makeIconPillButton(R.drawable.ic_player_back, v -> enterPipOrClose());
+        backBtn = makeIconPillButton(R.drawable.ic_player_back, v -> enterPipOrClose());
         topBar.addView(backBtn);
 
         titleView = new TextView(this);
@@ -1334,8 +1587,12 @@ public final class PhonePlayerActivity extends AppCompatActivity {
 
         // Bottom bar: Netflix red scrubber + scrollable pills
         LinearLayout bottomBar = new LinearLayout(this);
-        bottomBar.setClickable(true);
+        bottomBar.setClickable(!isTvDevice);
         bottomBar.setFocusable(false);
+        bottomBar.setFocusableInTouchMode(false);
+        bottomBar.setDescendantFocusability(android.view.ViewGroup.FOCUS_AFTER_DESCENDANTS);
+        bottomBar.setClipChildren(false);
+        bottomBar.setClipToPadding(false);
         bottomBar.setOrientation(LinearLayout.VERTICAL);
         bottomBar.setPadding(dp(16), dp(22), dp(16), dp(14));
         bottomBar.setBackground(new GradientDrawable(
@@ -1343,9 +1600,18 @@ public final class PhonePlayerActivity extends AppCompatActivity {
             new int[]{Color.parseColor("#E8000000"), Color.TRANSPARENT}
         ));
 
-        LinearLayout scrubRow = new LinearLayout(this);
+        scrubRow = new LinearLayout(this);
+        scrubRow.setFocusable(false);
+        scrubRow.setFocusableInTouchMode(false);
+        scrubRow.setDescendantFocusability(android.view.ViewGroup.FOCUS_AFTER_DESCENDANTS);
         scrubRow.setOrientation(LinearLayout.HORIZONTAL);
         scrubRow.setGravity(Gravity.CENTER_VERTICAL);
+        scrubRow.setPadding(dp(8), dp(4), dp(8), dp(4));
+
+        GradientDrawable scrubFocusedBg = new GradientDrawable();
+        scrubFocusedBg.setColor(Color.parseColor("#26FFFFFF"));
+        scrubFocusedBg.setCornerRadius(dp(10));
+        scrubFocusedBg.setStroke(dp(2), Color.WHITE);
 
         elapsedText = new TextView(this);
         elapsedText.setText("0:00");
@@ -1355,13 +1621,18 @@ public final class PhonePlayerActivity extends AppCompatActivity {
 
         seekBar = new SeekBar(this);
         seekBar.setMax(100);
+        seekBar.setFocusable(true);
+        seekBar.setFocusableInTouchMode(isTvDevice);
         ColorStateList redTint = ColorStateList.valueOf(Color.parseColor("#E50914"));
         seekBar.setProgressTintList(redTint);
         seekBar.setThumbTintList(redTint);
         seekBar.setProgressBackgroundTintList(ColorStateList.valueOf(Color.parseColor("#44FFFFFF")));
         seekBar.setOnFocusChangeListener((v, hasFocus) -> {
             seekBar.setThumbTintList(ColorStateList.valueOf(hasFocus ? Color.WHITE : Color.parseColor("#E50914")));
-            seekBar.setScaleY(hasFocus ? 1.45f : 1.0f);
+            seekBar.setScaleY(hasFocus ? 1.5f : 1.0f);
+            if (scrubRow != null) {
+                scrubRow.setBackground(hasFocus ? scrubFocusedBg : null);
+            }
         });
         seekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override
@@ -1417,9 +1688,20 @@ public final class PhonePlayerActivity extends AppCompatActivity {
 
         bottomBar.addView(scrubRow);
 
-        android.widget.HorizontalScrollView pillsScroll = new android.widget.HorizontalScrollView(this);
+        pillsScroll = new android.widget.HorizontalScrollView(this);
         pillsScroll.setHorizontalScrollBarEnabled(false);
-        LinearLayout pillsRow = new LinearLayout(this);
+        pillsScroll.setFocusable(false);
+        pillsScroll.setFocusableInTouchMode(false);
+        pillsScroll.setDescendantFocusability(android.view.ViewGroup.FOCUS_AFTER_DESCENDANTS);
+        pillsScroll.setClipChildren(false);
+        pillsScroll.setClipToPadding(false);
+        pillsRow = new LinearLayout(this);
+        pillsRow.setFocusable(false);
+        pillsRow.setFocusableInTouchMode(false);
+        pillsRow.setDescendantFocusability(android.view.ViewGroup.FOCUS_AFTER_DESCENDANTS);
+        pillsRow.setClipChildren(false);
+        pillsRow.setClipToPadding(false);
+        pillsRow.setPadding(dp(2), dp(6), dp(2), dp(6));
         pillsRow.setOrientation(LinearLayout.HORIZONTAL);
         pillsRow.setGravity(Gravity.CENTER_VERTICAL);
 
@@ -1496,6 +1778,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         if (seekBar != null) {
             seekBar.setVisibility(vodVis);
             seekBar.setFocusable(!live);
+            seekBar.setFocusableInTouchMode(!live && isTvDevice);
         }
         if (durationText != null) durationText.setVisibility(vodVis);
         if (liveBadgeText != null) liveBadgeText.setVisibility(live ? View.VISIBLE : View.GONE);
@@ -2500,22 +2783,36 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         TextView tv = new TextView(this);
         tv.setText(label);
         tv.setTextColor(primary ? Color.BLACK : Color.WHITE);
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, isTvDevice ? 13.5f : 12.5f);
         tv.setTypeface(Typeface.DEFAULT_BOLD);
-        tv.setPadding(dp(12), dp(7), dp(12), dp(7));
+        tv.setPadding(dp(isTvDevice ? 15 : 12), dp(isTvDevice ? 8 : 7), dp(isTvDevice ? 15 : 12), dp(isTvDevice ? 8 : 7));
         tv.setFocusable(true);
+        tv.setFocusableInTouchMode(isTvDevice);
         GradientDrawable normal = new GradientDrawable();
         normal.setColor(primary ? Color.WHITE : Color.parseColor("#B8141414"));
         normal.setCornerRadius(dp(6));
         if (!primary) normal.setStroke(dp(1), Color.parseColor("#38FFFFFF"));
         GradientDrawable focused = new GradientDrawable();
-        focused.setColor(primary ? Color.WHITE : Color.parseColor("#DD282828"));
+        focused.setColor(Color.WHITE);
         focused.setCornerRadius(dp(6));
-        focused.setStroke(dp(3), Color.parseColor("#E50914"));
+        focused.setStroke(dp(3), Color.parseColor(primary ? "#E50914" : "#FFFFFF"));
         android.graphics.drawable.StateListDrawable sld = new android.graphics.drawable.StateListDrawable();
         sld.addState(new int[]{android.R.attr.state_focused}, focused);
         sld.addState(new int[]{}, normal);
         tv.setBackground(sld);
+        tv.setOnFocusChangeListener((v, hasFocus) -> {
+            if (!primary) {
+                int fg = hasFocus ? Color.BLACK : Color.WHITE;
+                tv.setTextColor(fg);
+                androidx.core.widget.TextViewCompat.setCompoundDrawableTintList(tv, ColorStateList.valueOf(fg));
+            }
+            float sc = (isTvDevice && hasFocus) ? 1.07f : 1.0f;
+            tv.setScaleX(sc);
+            tv.setScaleY(sc);
+            if (hasFocus && isDescendantOf(v, pillsRow)) {
+                lastFocusedPill = v;
+            }
+        });
         tv.setOnClickListener(v -> {
             listener.onClick(v);
             scheduleHideControls();
@@ -2527,20 +2824,28 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         ImageView iv = new ImageView(this);
         iv.setImageResource(drawableRes);
         iv.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        iv.setImageTintList(ColorStateList.valueOf(Color.WHITE));
         iv.setPadding(dp(10), dp(7), dp(10), dp(7));
         iv.setFocusable(true);
+        iv.setFocusableInTouchMode(isTvDevice);
         GradientDrawable normal = new GradientDrawable();
         normal.setColor(Color.parseColor("#B8141414"));
         normal.setCornerRadius(dp(6));
         normal.setStroke(dp(1), Color.parseColor("#38FFFFFF"));
         GradientDrawable focused = new GradientDrawable();
-        focused.setColor(Color.parseColor("#DD282828"));
+        focused.setColor(Color.WHITE);
         focused.setCornerRadius(dp(6));
-        focused.setStroke(dp(3), Color.parseColor("#E50914"));
+        focused.setStroke(dp(2), Color.WHITE);
         android.graphics.drawable.StateListDrawable sld = new android.graphics.drawable.StateListDrawable();
         sld.addState(new int[]{android.R.attr.state_focused}, focused);
         sld.addState(new int[]{}, normal);
         iv.setBackground(sld);
+        iv.setOnFocusChangeListener((v, hasFocus) -> {
+            iv.setImageTintList(ColorStateList.valueOf(hasFocus ? Color.BLACK : Color.WHITE));
+            float sc = (isTvDevice && hasFocus) ? 1.08f : 1.0f;
+            iv.setScaleX(sc);
+            iv.setScaleY(sc);
+        });
         iv.setOnClickListener(v -> {
             listener.onClick(v);
             scheduleHideControls();
@@ -2556,18 +2861,27 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         int pad = dp(primary ? 18 : 14);
         iv.setPadding(pad, pad, pad, pad);
         iv.setFocusable(true);
+        iv.setFocusableInTouchMode(isTvDevice);
         GradientDrawable normal = new GradientDrawable();
         normal.setShape(GradientDrawable.OVAL);
         normal.setColor(primary ? Color.WHITE : Color.parseColor("#99000000"));
         if (!primary) normal.setStroke(dp(1), Color.parseColor("#55FFFFFF"));
         GradientDrawable focused = new GradientDrawable();
         focused.setShape(GradientDrawable.OVAL);
-        focused.setColor(primary ? Color.WHITE : Color.parseColor("#DD282828"));
-        focused.setStroke(dp(3), Color.parseColor("#E50914"));
+        focused.setColor(Color.WHITE);
+        focused.setStroke(dp(4), Color.parseColor("#E50914"));
         android.graphics.drawable.StateListDrawable sld = new android.graphics.drawable.StateListDrawable();
         sld.addState(new int[]{android.R.attr.state_focused}, focused);
         sld.addState(new int[]{}, normal);
         iv.setBackground(sld);
+        iv.setOnFocusChangeListener((v, hasFocus) -> {
+            if (!primary) {
+                iv.setImageTintList(ColorStateList.valueOf(hasFocus ? Color.BLACK : Color.WHITE));
+            }
+            float sc = (isTvDevice && hasFocus) ? 1.08f : 1.0f;
+            iv.setScaleX(sc);
+            iv.setScaleY(sc);
+        });
         iv.setLayoutParams(new LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp)));
         iv.setOnClickListener(v -> {
             listener.onClick(v);
