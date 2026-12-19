@@ -37,9 +37,9 @@ const pwaHead = [
   '  <link rel="manifest" href="manifest.webmanifest">',
   '  <link rel="apple-touch-icon" href="apple-touch-icon.png">',
   '  <link rel="stylesheet" href="web_player.css">',
-  '  <script defer src="kinogo_parser.js"></script>',
-  '  <script defer src="web_config.js"></script>',
-  '  <script defer src="web_bridge.js"></script>'
+  '  <script src="kinogo_parser.js"></script>',
+  '  <script src="web_config.js"></script>',
+  '  <script src="web_bridge.js"></script>'
 ].join('\n');
 
 const indexPath = path.join(outDir, 'index.html');

@@ -3677,14 +3677,14 @@
       const handleResumeClick = (e) => {
         if (e) e.stopPropagation();
         const wasStub = Number(item.durationSec) > 0 && Number(item.durationSec) <= 125;
-        if (item.pageUrl) {
+        if (item.pageUrl || item.imdbId || cleanTitle) {
           showToast(savedPos > 5 && !wasStub
             ? t('toastResumingAt', { title: item.title, time: catalog.formatTime(savedPos) })
             : t('toastRefreshingStream', { title: item.title }));
           openMovieDetails({
             imdbId: item.imdbId || '',
             title: cleanTitle || item.title,
-            url: item.pageUrl,
+            url: item.pageUrl || '',
             posterUrl: item.posterUrl,
             type: item.isSeries ? 'series' : 'movie',
             savedSeason: item.season || '',
@@ -3842,8 +3842,8 @@
       renderAllWatchedEmpty(lastSearchItems.length, els.searchResults);
       return;
     }
-    for (const item of visible) {
-      els.searchResults.appendChild(createPosterTile(item));
+    for (let idx = 0; idx < visible.length; idx++) {
+      els.searchResults.appendChild(createPosterTile(visible[idx], '', { eagerRating: idx < 18 }));
     }
   }
 
@@ -4878,6 +4878,12 @@
           if (currentMovie === movieRef) {
             renderMovieControls();
             syncRemoteMovieControls();
+            if (native && native.updatePlayerTranslators) {
+              try {
+                const unified = getUnifiedAudioOptions(movieRef).map(o => ({ id: o.value, name: o.label }));
+                native.updatePlayerTranslators(JSON.stringify(unified), String(movieRef.selectedTranslatorId || ''));
+              } catch (_) {}
+            }
           }
           return data;
         }
@@ -7443,25 +7449,40 @@
         }
         if (seq !== searchSeq) return;
         if (!anyMirrorReachable) {
-          throw new Error(t('toastConnectionError'));
+          const fallbackState = { query, type: '', sort: 'popular', minRating: '', genre: '', year: '', page: 1 };
+          const cineFallback = await Promise.all(imdb.buildCinemetaUrls(fallbackState).map(fetchJsonSafe));
+          if (seq !== searchSeq) return;
+          const rawFallback = [];
+          let anyCineOk = false;
+          for (const res of cineFallback) {
+            if (res !== null) anyCineOk = true;
+            if (res && Array.isArray(res.metas)) {
+              for (const m of res.metas) rawFallback.push(imdb.normalizeCinemetaItem(m, m.type || 'movie'));
+            }
+          }
+          if (!anyCineOk) {
+            throw new Error(t('toastConnectionError'));
+          }
+          items = imdb.applyFiltersAndSort(rawFallback, fallbackState);
+        } else {
+          items = rezkaItems.map(it => {
+            const ym = String(it.meta || '').match(/\b(19\d{2}|20\d{2})\b/);
+            const yr = ym ? Number(ym[1]) : 0;
+            return {
+              url: it.url,
+              title: it.title,
+              year: yr,
+              yearText: yr ? String(yr) : '',
+              ratingText: '',
+              type: it.kind === 'Series' ? 'series' : 'movie',
+              kind: it.kind,
+              badge: it.badge,
+              meta: it.meta,
+              posterUrl: it.posterUrl,
+              fallbackPoster: it.posterUrl
+            };
+          });
         }
-        items = rezkaItems.map(it => {
-          const ym = String(it.meta || '').match(/\b(19\d{2}|20\d{2})\b/);
-          const yr = ym ? Number(ym[1]) : 0;
-          return {
-            url: it.url,
-            title: it.title,
-            year: yr,
-            yearText: yr ? String(yr) : '',
-            ratingText: '',
-            type: it.kind === 'Series' ? 'series' : 'movie',
-            kind: it.kind,
-            badge: it.badge,
-            meta: it.meta,
-            posterUrl: it.posterUrl,
-            fallbackPoster: it.posterUrl
-          };
-        });
       } else {
         const searchState = { query, type: '', sort: 'popular', minRating: '', genre: '', year: '', page: 1 };
         const rawItems = [];
@@ -7664,7 +7685,8 @@
   }
   window.__onTvLongPressItem = (item) => openPosterQuickMenu(item);
 
-  function createPosterTile(item, extraClass) {
+  function createPosterTile(item, extraClass, tileOpts) {
+    const eagerRating = Boolean(tileOpts && tileOpts.eagerRating);
     const card = document.createElement('article');
     card.className = extraClass ? ('nf-poster ' + extraClass) : 'nf-poster';
 
@@ -7703,10 +7725,16 @@
       window.__mfRatingFlushTimer = null;
     }
     const rCache = window.__mfRatingCache;
+    const normTitleKey = item.title
+      ? ('title:' + String(item.title).trim().toLowerCase() + ':' + (item.year || ''))
+      : '';
     if (item.imdbId && item.ratingText && !rCache[item.imdbId]) {
       rCache[item.imdbId] = String(item.ratingText);
     } else if (!item.ratingText && item.imdbId && rCache[item.imdbId]) {
       item.ratingText = rCache[item.imdbId];
+      item.rating = parseFloat(item.ratingText) || 0;
+    } else if (!item.ratingText && !item.imdbId && normTitleKey && rCache[normTitleKey]) {
+      item.ratingText = rCache[normTitleKey];
       item.rating = parseFloat(item.ratingText) || 0;
     }
 
@@ -7725,10 +7753,12 @@
       ratingTag.className = 'nf-poster-rating' + ratingTierClass(item.ratingText);
       ratingTag.textContent = '★ ' + item.ratingText;
       card.appendChild(ratingTag);
-    } else if (item.imdbId && /^tt\d+$/i.test(item.imdbId)) {
-      const id = item.imdbId;
+    } else if ((item.imdbId && /^tt\d+$/i.test(item.imdbId)) || (item.title && normTitleKey)) {
+      const hasImdbId = Boolean(item.imdbId && /^tt\d+$/i.test(item.imdbId));
+      const jobKey = hasImdbId ? item.imdbId : normTitleKey;
       const cType = (item.type === 'series' || item.isSeries) ? 'series' : 'movie';
-      const applyBadge = (val) => {
+      const applyBadge = (val, resolvedImdbId) => {
+        if (resolvedImdbId && !item.imdbId) item.imdbId = resolvedImdbId;
         if (!val || card.querySelector('.nf-poster-rating')) return;
         item.ratingText = val;
         item.rating = parseFloat(val) || 0;
@@ -7738,71 +7768,131 @@
         card.appendChild(tag);
       };
       applyBadge.card = card;
+      const scheduleCacheFlush = () => {
+        if (!window.__mfRatingFlushTimer) {
+          window.__mfRatingFlushTimer = setTimeout(() => {
+            window.__mfRatingFlushTimer = null;
+            try {
+              const keys = Object.keys(rCache);
+              if (keys.length > 1000) {
+                for (let i = 0; i < keys.length - 800; i++) delete rCache[keys[i]];
+              }
+              localStorage.setItem(ratingCacheKey, JSON.stringify(rCache));
+            } catch (_) {}
+          }, 1500);
+        }
+      };
+      const fetchRatingByImdbId = (imdbIdVal, prefType) => {
+        const fetchFromHost = (host, tName) =>
+          fetchJsonSafe('https://' + host + '/meta/' + tName + '/' + encodeURIComponent(imdbIdVal) + '.json')
+            .then((data) => {
+              const raw = data && data.meta && data.meta.imdbRating ? parseFloat(data.meta.imdbRating) : 0;
+              return raw > 0 ? raw.toFixed(1) : '';
+            });
+        const altType = prefType === 'series' ? 'movie' : 'series';
+        return fetchFromHost('v3-cinemeta.strem.io', prefType)
+          .then(val => val || fetchFromHost('v3-cinemeta.strem.io', altType))
+          .then(val => val || fetchFromHost('cinemeta-live.strem.io', prefType))
+          .then(val => {
+            if (val || prefType === 'series') return val;
+            return fetchJsonSafe('https://movies-api.accel.li/api/v2/list_movies.json?query_term=' + encodeURIComponent(imdbIdVal) + '&limit=1')
+              .then((yts) => {
+                const mv = yts && yts.data && Array.isArray(yts.data.movies) && yts.data.movies[0];
+                const raw = mv && mv.rating ? parseFloat(mv.rating) : 0;
+                return raw > 0 ? raw.toFixed(1) : '';
+              });
+          });
+      };
+      const fetchRatingByTitle = (titleStr, yearNum, prefType) => {
+        const q = encodeURIComponent(String(titleStr || '').trim());
+        const searchCinemeta = (tName) =>
+          fetchJsonSafe('https://v3-cinemeta.strem.io/catalog/' + tName + '/top/search=' + q + '.json')
+            .then((data) => {
+              const metas = data && Array.isArray(data.metas) ? data.metas : [];
+              if (!metas.length) return null;
+              let best = metas[0];
+              if (yearNum) {
+                const yrMatch = metas.find(m => {
+                  const ym = String(m.releaseInfo || m.year || '').match(/\b(19\d{2}|20\d{2})\b/);
+                  return ym && Math.abs(Number(ym[1]) - yearNum) <= 1;
+                });
+                if (yrMatch) best = yrMatch;
+              }
+              const matchedId = String(best.imdb_id || best.id || '');
+              const raw = best.imdbRating ? parseFloat(best.imdbRating) : 0;
+              return { id: /^tt\d+$/i.test(matchedId) ? matchedId : '', rating: raw > 0 ? raw.toFixed(1) : '', type: tName };
+            });
+        return searchCinemeta(prefType).then(hit => {
+          if (hit && (hit.rating || hit.id)) return hit;
+          return searchCinemeta(prefType === 'series' ? 'movie' : 'series');
+        }).then(hit => {
+          if (!hit) return { rating: '', id: '' };
+          if (hit.rating) return { rating: hit.rating, id: hit.id };
+          if (hit.id) {
+            return fetchRatingByImdbId(hit.id, hit.type || prefType).then(val => ({ rating: val || '', id: hit.id }));
+          }
+          return { rating: '', id: '' };
+        });
+      };
       const pump = () => {
         while (window.__mfRatingRunning < 8 && window.__mfRatingQueue.length > 0) {
           const job = window.__mfRatingQueue.shift();
-          const cbs = window.__mfRatingInFlight.get(job.id) || [];
+          const cbs = window.__mfRatingInFlight.get(job.key) || [];
           const live = cbs.filter(fn => !fn.card || fn.card.isConnected);
-          if (rCache[job.id]) {
-            live.forEach(fn => fn(rCache[job.id]));
-            window.__mfRatingInFlight.delete(job.id);
+          if (rCache[job.key]) {
+            live.forEach(fn => fn(rCache[job.key], ''));
+            window.__mfRatingInFlight.delete(job.key);
             continue;
           }
           if (!live.length) {
-            window.__mfRatingInFlight.delete(job.id);
+            window.__mfRatingInFlight.delete(job.key);
             continue;
           }
           window.__mfRatingRunning++;
-          const fetchRatingForType = (tName) =>
-            fetchJsonSafe('https://v3-cinemeta.strem.io/meta/' + tName + '/' + encodeURIComponent(job.id) + '.json')
-              .then((data) => {
-                const raw = data && data.meta && data.meta.imdbRating ? parseFloat(data.meta.imdbRating) : 0;
-                return raw > 0 ? raw.toFixed(1) : '';
-              });
-          fetchRatingForType(job.cType).then((val) => {
-            if (val) return val;
-            return fetchRatingForType(job.cType === 'series' ? 'movie' : 'series');
-          }).then((val) => {
+          const work = job.imdbId
+            ? fetchRatingByImdbId(job.imdbId, job.cType).then(val => ({ rating: val || '', id: job.imdbId }))
+            : fetchRatingByTitle(job.title, job.year, job.cType);
+          work.then((res) => {
+            const val = res && res.rating ? res.rating : '';
+            const resolvedId = res && res.id ? res.id : '';
             if (val) {
-              rCache[job.id] = val;
-              if (!window.__mfRatingFlushTimer) {
-                window.__mfRatingFlushTimer = setTimeout(() => {
-                  window.__mfRatingFlushTimer = null;
-                  try {
-                    const keys = Object.keys(rCache);
-                    if (keys.length > 1000) {
-                      for (let i = 0; i < keys.length - 800; i++) delete rCache[keys[i]];
-                    }
-                    localStorage.setItem(ratingCacheKey, JSON.stringify(rCache));
-                  } catch (_) {}
-                }, 1500);
-              }
-              const liveCbs = window.__mfRatingInFlight.get(job.id) || [];
-              liveCbs.forEach(fn => fn(val));
+              rCache[job.key] = val;
+              if (resolvedId) rCache[resolvedId] = val;
+              scheduleCacheFlush();
+              const liveCbs = window.__mfRatingInFlight.get(job.key) || [];
+              liveCbs.forEach(fn => fn(val, resolvedId));
             }
           }).catch(() => {}).finally(() => {
             window.__mfRatingRunning--;
-            window.__mfRatingInFlight.delete(job.id);
+            window.__mfRatingInFlight.delete(job.key);
             pump();
           });
         }
       };
       const enqueueCardRating = () => {
         if (card.querySelector('.nf-poster-rating')) return;
-        if (rCache[id]) {
-          applyBadge(rCache[id]);
+        if (rCache[jobKey]) {
+          applyBadge(rCache[jobKey], '');
           return;
         }
-        if (window.__mfRatingInFlight.has(id)) {
-          window.__mfRatingInFlight.get(id).push(applyBadge);
+        if (window.__mfRatingInFlight.has(jobKey)) {
+          window.__mfRatingInFlight.get(jobKey).push(applyBadge);
         } else {
-          window.__mfRatingInFlight.set(id, [applyBadge]);
+          window.__mfRatingInFlight.set(jobKey, [applyBadge]);
           // Prioritize newly visible cards at the front so on-screen rows load immediately
-          window.__mfRatingQueue.unshift({ id, cType });
-          pump();
+          window.__mfRatingQueue.unshift({
+            key: jobKey,
+            imdbId: hasImdbId ? item.imdbId : '',
+            title: item.title || '',
+            year: Number(item.year) || 0,
+            cType
+          });
+          setTimeout(pump, 0);
         }
       };
-      if (typeof IntersectionObserver !== 'undefined') {
+      if (eagerRating) {
+        enqueueCardRating();
+      } else if (typeof IntersectionObserver !== 'undefined') {
         if (!window.__mfRatingObserver) {
           window.__mfRatingObserver = new IntersectionObserver((entries) => {
             for (const entry of entries) {

@@ -41,8 +41,19 @@ test('build-web produces standalone GitHub Pages bundle with PWA manifest and br
   const html = fs.readFileSync(path.join(siteDir, 'index.html'), 'utf8');
   assert.equal(html.includes('apple-mobile-web-app-capable'), true);
   assert.equal(html.includes('manifest.webmanifest'), true);
-  assert.equal(html.includes('web_bridge.js'), true);
+  assert.equal(html.includes('<script src="web_bridge.js"></script>'), true);
+  assert.equal(html.includes('defer src="web_bridge.js"'), false);
   assert.equal(fs.existsSync(path.join(siteDir, 'apple-touch-icon.png')), true);
   assert.equal(fs.existsSync(path.join(siteDir, 'kinogo_parser.js')), true);
   assert.equal(fs.existsSync(path.join(siteDir, 'app.js')), true);
+
+  const bridge = fs.readFileSync(path.join(siteDir, 'web_bridge.js'), 'utf8');
+  assert.equal(bridge.includes("document.body.classList.add('is-ios', 'is-web')"), true);
+  assert.equal(bridge.includes('crossorigin="anonymous"'), false);
+  assert.equal(bridge.includes('handleVideoPlaybackError'), true);
+
+  const screensCss = fs.readFileSync(path.join(siteDir, 'screens.css'), 'utf8');
+  assert.equal(screensCss.includes('height: calc(54px + env(safe-area-inset-top));'), true);
+  assert.equal(screensCss.includes('body.is-ios #viewSearch'), true);
+  assert.equal(screensCss.includes('body.is-ios #viewMovie .detail-banner-top'), true);
 });

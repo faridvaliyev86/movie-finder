@@ -3,7 +3,11 @@
 
   const PROGRESS_KEY = 'mf_web_progress_v1';
   const RELAY_STORAGE_KEY = 'mf_web_relay_url';
-  const DATAVEX_EMBED = 'https://api.datavex.ws/embed/imdb/';
+  const DATAVEX_EMBEDS = [
+    'https://api.datavex.ws/embed/imdb/',
+    'https://api.stiven-king.com/embed/imdb/',
+    'https://api.delivembd.ws/embed/imdb/'
+  ];
   const DIRECT_CORS_HOSTS = new Set([
     'v3-cinemeta.strem.io',
     'cinemeta-live.strem.io',
@@ -11,9 +15,22 @@
     'images.metahub.space',
     'movies-api.accel.li',
     'api.datavex.ws',
+    'api.stiven-king.com',
+    'api.delivembd.ws',
     'iptv-org.github.io',
     'raw.githubusercontent.com'
   ]);
+
+  function ensureWebBodyClasses() {
+    if (document.body) {
+      document.body.classList.add('is-ios', 'is-web');
+    }
+  }
+  if (document.body) {
+    ensureWebBodyClasses();
+  } else {
+    document.addEventListener('DOMContentLoaded', ensureWebBodyClasses, { once: true });
+  }
 
   function getRelayBase() {
     try {
@@ -173,7 +190,7 @@
       '</div>' +
       '<div class="mf-web-stage">' +
       '  <div id="mfWebStatus" class="mf-web-status" hidden></div>' +
-      '  <video id="mfWebVideo" class="mf-web-video" controls playsinline webkit-playsinline x-webkit-airplay="allow" crossorigin="anonymous"></video>' +
+      '  <video id="mfWebVideo" class="mf-web-video" controls playsinline webkit-playsinline x-webkit-airplay="allow"></video>' +
       '</div>' +
       '<div id="mfWebSubBar" class="mf-web-sub-bar" hidden>' +
       '  <span>Sub sync:</span>' +
@@ -237,11 +254,7 @@
       }
     });
     video.addEventListener('error', () => {
-      const st = document.getElementById('mfWebStatus');
-      if (st) {
-        st.textContent = 'Stream unavailable on Safari - try another audio track or title';
-        st.hidden = false;
-      }
+      handleVideoPlaybackError();
     });
 
     closeBtn.addEventListener('click', () => {
@@ -309,14 +322,15 @@
     let trackSrc = '';
     if (relay) {
       trackSrc = buildMediaUrl(sub.url, playerState.referer, { vtt: true, offsetMs }).url;
-    } else if (/\.vtt(?:$|\?)/i.test(sub.url) && offsetMs === 0) {
-      trackSrc = sub.url;
     } else {
       try {
         const res = await fetch(sub.url);
         if (!res.ok) return;
         const raw = await res.text();
-        const vtt = window.KinoGoParser ? window.KinoGoParser.convertSubtitlesToVtt(raw, offsetMs) : raw;
+        const isVtt = /^\s*WEBVTT/i.test(raw);
+        const vtt = (isVtt && offsetMs === 0)
+          ? raw
+          : (window.KinoGoParser ? window.KinoGoParser.convertSubtitlesToVtt(raw, offsetMs) : raw);
         activeSubBlobUrl = URL.createObjectURL(new Blob([vtt], { type: 'text/vtt;charset=utf-8' }));
         trackSrc = activeSubBlobUrl;
       } catch (_) {
@@ -340,16 +354,135 @@
     }, 150);
   }
 
+  function showPlayerStatus(message, withRetry) {
+    const st = document.getElementById('mfWebStatus');
+    if (!st) return;
+    st.textContent = '';
+    const span = document.createElement('span');
+    span.textContent = String(message || '');
+    st.appendChild(span);
+    if (withRetry && playerState) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'mf-web-btn mf-web-retry-btn';
+      btn.textContent = 'Retry';
+      btn.addEventListener('click', () => {
+        if (!playerState) return;
+        playerState.triedUrls = new Set();
+        playerState.freshRefreshTried = false;
+        const cur = playerState.streams[playerState.qualityIndex] || playerState.streams[0];
+        const retryUrl = cur ? pickPlayableUrl(cur.url, cur.mp4Url || '') : playerState.activeRawUrl;
+        loadVideoSource(retryUrl, playerState.referer, playerState.pendingResumeSec || 0);
+      });
+      st.appendChild(btn);
+    }
+    st.hidden = false;
+  }
+
+  async function fetchFreshKinoGoHls(imdbId, season, episode) {
+    const cleanId = String(imdbId || '').trim().toLowerCase();
+    if (!cleanId.startsWith('tt') || !window.KinoGoParser) return '';
+    const digits = cleanId.slice(2);
+    for (const base of DATAVEX_EMBEDS) {
+      for (const cand of [digits, cleanId].filter(Boolean)) {
+        try {
+          const embedUrl = base + cand;
+          const r = await fetch(embedUrl);
+          if (!r.ok) continue;
+          const parsed = window.KinoGoParser.parseKinoGoEmbedHtml(await r.text(), embedUrl);
+          if (!parsed) continue;
+          if (parsed.isSeries && Array.isArray(parsed.seasons)) {
+            const sObj = parsed.seasons.find(s => String(s.season) === String(season)) || parsed.seasons[0];
+            const eObj = sObj && Array.isArray(sObj.episodes)
+              ? (sObj.episodes.find(e => String(e.episode) === String(episode)) || sObj.episodes[0])
+              : null;
+            if (eObj && eObj.hls) return eObj.hls;
+          }
+          if (parsed.hls) return parsed.hls;
+        } catch (_) {}
+      }
+    }
+    return '';
+  }
+
+  async function handleVideoPlaybackError() {
+    if (!playerState) return;
+    const stateRef = playerState;
+    const tried = stateRef.triedUrls || (stateRef.triedUrls = new Set());
+    const curClean = stripFragmentParams(stateRef.activeRawUrl || '').url;
+    if (curClean) tried.add(curClean);
+
+    // 1) Try any other untried HLS / MP4 candidate in the stream list (skip raw .mpd on Safari).
+    for (let i = 0; i < stateRef.streams.length; i++) {
+      const s = stateRef.streams[i];
+      if (!s) continue;
+      const cand = pickPlayableUrl(s.url, s.mp4Url || '');
+      const clean = stripFragmentParams(cand).url;
+      if (!clean || /\.mpd(?:$|\?)/i.test(clean) || tried.has(clean)) continue;
+      tried.add(clean);
+      stateRef.qualityIndex = i;
+      syncPlayerControlsUi();
+      loadVideoSource(cand, stateRef.referer, stateRef.pendingResumeSec || 0);
+      return;
+    }
+
+    // 2) Try refreshing the Collaps embed token once in case the signed URL expired.
+    if (!stateRef.freshRefreshTried && stateRef.imdbId) {
+      stateRef.freshRefreshTried = true;
+      showPlayerStatus('Reconnecting stream...', false);
+      const freshHls = await fetchFreshKinoGoHls(stateRef.imdbId, stateRef.season, stateRef.episode);
+      if (playerState !== stateRef) return;
+      if (freshHls && !tried.has(freshHls)) {
+        tried.add(freshHls);
+        const origParts = stripFragmentParams(stateRef.activeRawUrl || '');
+        const hashParams = [];
+        if (origParts.audioIdx >= 0) hashParams.push('mf_audio=' + origParts.audioIdx);
+        if (origParts.audioName) hashParams.push('mf_audio_name=' + encodeURIComponent(origParts.audioName));
+        const nextUrl = hashParams.length ? (freshHls + '#' + hashParams.join('&')) : freshHls;
+        loadVideoSource(nextUrl, stateRef.referer, stateRef.pendingResumeSec || 0);
+        return;
+      }
+    }
+
+    // 3) Check whether the upstream HLS server itself returned HTTP 5xx (e.g. 502 Bad Gateway).
+    let httpCode = 0;
+    if (curClean && /^https?:\/\//i.test(curClean)) {
+      try {
+        const probe = await fetch(curClean, { method: 'GET' });
+        if (!probe.ok) httpCode = probe.status;
+      } catch (_) {}
+    }
+    if (playerState !== stateRef) return;
+    if (httpCode >= 500) {
+      showPlayerStatus('Video server is temporarily down for Safari (HTTP ' + httpCode + ') - try Retry or another title', true);
+    } else {
+      showPlayerStatus('Stream unavailable on Safari - try Retry, another audio track, or another title', true);
+    }
+  }
+
+  let activeAudioTrackListener = null;
+
   function loadVideoSource(rawUrl, referer, resumeSec) {
     const video = document.getElementById('mfWebVideo');
     const st = document.getElementById('mfWebStatus');
     if (!video) return;
     const resolved = buildMediaUrl(rawUrl, referer);
     const targetSec = Number(resumeSec) || 0;
-    if (playerState) playerState.pendingResumeSec = targetSec;
-    if (st) {
-      st.textContent = 'Loading...';
-      st.hidden = false;
+    if (playerState) {
+      playerState.pendingResumeSec = targetSec;
+      playerState.activeRawUrl = String(rawUrl || '');
+      if (!playerState.triedUrls) playerState.triedUrls = new Set();
+      const cleanRaw = stripFragmentParams(rawUrl).url;
+      if (cleanRaw) playerState.triedUrls.add(cleanRaw);
+    }
+    showPlayerStatus('Loading...', false);
+    if (activeAudioTrackListener && video.audioTracks && video.audioTracks.removeEventListener) {
+      try { video.audioTracks.removeEventListener('addtrack', activeAudioTrackListener); } catch (_) {}
+      activeAudioTrackListener = null;
+    }
+    if (video.audioTracks && video.audioTracks.addEventListener) {
+      activeAudioTrackListener = () => selectSafariAudioTrack(video, resolved.audioIdx, resolved.audioName);
+      try { video.audioTracks.addEventListener('addtrack', activeAudioTrackListener); } catch (_) {}
     }
     const applyResumeSeek = () => {
       if (targetSec <= 2) {
@@ -379,6 +512,7 @@
     const onCanPlay = () => {
       video.removeEventListener('canplay', onCanPlay);
       if (st) st.hidden = true;
+      selectSafariAudioTrack(video, resolved.audioIdx, resolved.audioName);
       applyResumeSeek();
     };
     video.addEventListener('loadedmetadata', onMeta);
@@ -500,7 +634,7 @@
     isWebApp: function () { return true; },
     isIosApp: function () { return true; },
     isTvMode: function () { return false; },
-    getAppVersion: function () { return '7.25.4'; },
+    getAppVersion: function () { return '7.25.5'; },
     isSystemDarkTheme: function () {
       return Boolean(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
     },
@@ -603,21 +737,23 @@
         } catch (_) {}
       }
 
-      // Direct browser lookup via IMDb ID (api.datavex.ws returns Access-Control-Allow-Origin: *).
+      // Direct browser lookup via IMDb ID (Collaps embeds return Access-Control-Allow-Origin: *).
       const cleanId = String(imdbId || '').trim().toLowerCase();
       if (cleanId.startsWith('tt') && window.KinoGoParser) {
         const digits = cleanId.slice(2);
-        for (const cand of [digits, cleanId].filter(Boolean)) {
-          try {
-            const embedUrl = DATAVEX_EMBED + cand;
-            const r = await fetch(embedUrl);
-            if (!r.ok) continue;
-            const parsed = window.KinoGoParser.parseKinoGoEmbedHtml(await r.text(), embedUrl);
-            if (parsed) {
-              reply(reqId, true, JSON.stringify(parsed));
-              return;
-            }
-          } catch (_) {}
+        for (const base of DATAVEX_EMBEDS) {
+          for (const cand of [digits, cleanId].filter(Boolean)) {
+            try {
+              const embedUrl = base + cand;
+              const r = await fetch(embedUrl);
+              if (!r.ok) continue;
+              const parsed = window.KinoGoParser.parseKinoGoEmbedHtml(await r.text(), embedUrl);
+              if (parsed) {
+                reply(reqId, true, JSON.stringify(parsed));
+                return;
+              }
+            } catch (_) {}
+          }
         }
       }
       reply(reqId, true, '{"found":false}');
@@ -712,7 +848,14 @@
         hasPrev: Boolean(hasPrev),
         hasNext: Boolean(hasNext),
         mediaKey: String(mediaKey || ''),
-        autoNext: Boolean(autoNext)
+        imdbId: String(imdbId || ''),
+        isSeries: Boolean(isSeries),
+        season: String(season || ''),
+        episode: String(episode || ''),
+        autoNext: Boolean(autoNext),
+        triedUrls: new Set(),
+        freshRefreshTried: false,
+        activeRawUrl: ''
       };
       if (!playerState.streams.length) {
         playerState.streams = [{ quality: 'Auto', url: streamUrl, mp4Url: fallbackUrl }];
@@ -745,9 +888,20 @@
       playerState.hasPrev = Boolean(obj.hasPrev);
       playerState.hasNext = Boolean(obj.hasNext);
       playerState.mediaKey = obj.mediaKey || playerState.mediaKey;
+      playerState.season = obj.season != null ? String(obj.season) : playerState.season;
+      playerState.episode = obj.episode != null ? String(obj.episode) : playerState.episode;
+      playerState.triedUrls = new Set();
+      playerState.freshRefreshTried = false;
       syncPlayerControlsUi();
       const chosen = pickPlayableUrl(obj.streamUrl, obj.fallbackUrl);
       loadVideoSource(chosen, playerState.referer, (Number(obj.resumeMs) || 0) / 1000);
+    },
+
+    updatePlayerTranslators: function (translatorsJson, translatorId) {
+      if (!playerState) return;
+      playerState.translators = parseJsonSafe(translatorsJson, playerState.translators);
+      if (translatorId) playerState.translatorId = String(translatorId);
+      syncPlayerControlsUi();
     },
 
     getSavedProgress: function (mediaKey) {

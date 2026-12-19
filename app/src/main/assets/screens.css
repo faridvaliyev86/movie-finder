@@ -1867,14 +1867,35 @@ dialog::backdrop {
 }
 
 /* ---- iOS SAFE AREAS & iPAD RESPONSIVE LAYOUT ---- */
+body.is-ios {
+  overflow-x: clip;
+}
+
 body.is-ios .nf-topbar {
+  height: calc(54px + env(safe-area-inset-top));
+  padding-top: env(safe-area-inset-top);
+  padding-left: max(var(--sp-4), env(safe-area-inset-left));
+  padding-right: max(var(--sp-4), env(safe-area-inset-right));
+}
+
+body.is-ios #viewSearch {
+  padding-top: env(safe-area-inset-top);
+}
+
+body.is-ios #viewMovie .detail-shell {
+  margin-top: 0;
+}
+
+body.is-ios #viewMovie .detail-banner-top {
   padding-top: max(10px, env(safe-area-inset-top));
+  padding-left: max(12px, env(safe-area-inset-left));
+  padding-right: max(12px, env(safe-area-inset-right));
 }
 
 body.is-ios .nf-bottom-nav {
   grid-template-columns: repeat(4, minmax(0, 1fr));
   height: calc(var(--nav-h) + env(safe-area-inset-bottom));
-  padding-bottom: env(safe-area-inset-bottom);
+  padding-bottom: max(6px, env(safe-area-inset-bottom));
 }
 
 body.is-web .nf-bottom-nav {
@@ -1883,7 +1904,18 @@ body.is-web .nf-bottom-nav {
 }
 
 body.is-ios .nf-shell {
+  padding-left: max(var(--sp-4), env(safe-area-inset-left));
+  padding-right: max(var(--sp-4), env(safe-area-inset-right));
   padding-bottom: calc(var(--nav-h) + 28px + env(safe-area-inset-bottom));
+}
+
+body.is-ios .nf-sheet {
+  padding-bottom: max(16px, env(safe-area-inset-bottom));
+}
+
+body.is-ios dialog {
+  margin-top: max(16px, env(safe-area-inset-top));
+  max-height: calc(100dvh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 24px);
 }
 
 body.is-ios .ios-hide,

@@ -2485,6 +2485,11 @@ public final class MainActivity extends AppCompatActivity {
         }
 
         @JavascriptInterface
+        public void updatePlayerTranslators(String translatorsJson, String translatorId) {
+            PhonePlayerActivity.updateTranslators(translatorsJson, translatorId);
+        }
+
+        @JavascriptInterface
         public boolean isSystemDarkTheme() {
             return isSystemNightMode();
         }

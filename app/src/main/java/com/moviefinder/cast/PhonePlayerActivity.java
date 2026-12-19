@@ -116,6 +116,13 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         }
     }
 
+    public static void updateTranslators(String translatorsJson, String translatorId) {
+        PhonePlayerActivity inst = activeInstance;
+        if (inst != null && !inst.isFinishing() && !inst.isDestroyed()) {
+            inst.runOnUiThread(() -> inst.applyUpdatedTranslators(translatorsJson, translatorId));
+        }
+    }
+
     public static final String EXTRA_URL = "url";
     public static final String EXTRA_FALLBACK_URL = "fallbackUrl";
     public static final String EXTRA_TITLE = "title";
@@ -415,7 +422,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         @Override
         public void run() {
             if (player != null) {
-                boolean liveNow = explicitLiveStream || player.isCurrentMediaItemLive();
+                boolean liveNow = explicitLiveStream;
                 if (liveNow != isLiveStream) {
                     isLiveStream = liveNow;
                     applyLiveStreamUi(liveNow);
@@ -753,6 +760,15 @@ public final class PhonePlayerActivity extends AppCompatActivity {
                         closeTvSideDrawer();
                         return true;
                     }
+                    if (code == android.view.KeyEvent.KEYCODE_DPAD_CENTER
+                        || code == android.view.KeyEvent.KEYCODE_ENTER) {
+                        View cur = getCurrentFocus();
+                        if (cur != null && isDescendantOf(cur, tvDrawerList)) {
+                            swallowNextCenterKeyUp = true;
+                            cur.performClick();
+                            return true;
+                        }
+                    }
                     return super.dispatchKeyEvent(event);
                 }
                 if (errorOverlay != null && errorOverlay.getVisibility() == View.VISIBLE) {
@@ -845,12 +861,16 @@ public final class PhonePlayerActivity extends AppCompatActivity {
                             scheduleHideControls();
                             return true;
                         }
-                        if (!isValidPlayerFocus(cur)) {
+                        if (isValidPlayerFocus(cur)) {
                             swallowNextCenterKeyUp = true;
-                            focusDefaultPlayerControl();
+                            cur.performClick();
                             scheduleHideControls();
                             return true;
                         }
+                        swallowNextCenterKeyUp = true;
+                        focusDefaultPlayerControl();
+                        scheduleHideControls();
+                        return true;
                     }
                     scheduleHideControls();
                 }
@@ -1542,7 +1562,12 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         topBar.setClipToPadding(false);
         topBar.setOrientation(LinearLayout.HORIZONTAL);
         topBar.setGravity(Gravity.CENTER_VERTICAL);
-        topBar.setPadding(dp(14), dp(14), dp(14), dp(18));
+        topBar.setPadding(
+            dp(isTvDevice ? 28 : 14),
+            dp(isTvDevice ? 22 : 14),
+            dp(isTvDevice ? 28 : 14),
+            dp(18)
+        );
         topBar.setBackground(new GradientDrawable(
             GradientDrawable.Orientation.TOP_BOTTOM,
             new int[]{Color.parseColor("#E0000000"), Color.TRANSPARENT}
@@ -1594,7 +1619,12 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         bottomBar.setClipChildren(false);
         bottomBar.setClipToPadding(false);
         bottomBar.setOrientation(LinearLayout.VERTICAL);
-        bottomBar.setPadding(dp(16), dp(22), dp(16), dp(14));
+        bottomBar.setPadding(
+            dp(isTvDevice ? 28 : 16),
+            dp(22),
+            dp(isTvDevice ? 28 : 16),
+            dp(isTvDevice ? 28 : 14)
+        );
         bottomBar.setBackground(new GradientDrawable(
             GradientDrawable.Orientation.BOTTOM_TOP,
             new int[]{Color.parseColor("#E8000000"), Color.TRANSPARENT}
@@ -1713,11 +1743,11 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         addPillSpacing(pillsRow, prevBtn);
 
         qualityBtn = makePillButton(getQualityButtonLabel(), false, v -> showQualityPicker());
-        qualityBtn.setVisibility(qualities.size() > 1 ? View.VISIBLE : View.GONE);
+        qualityBtn.setVisibility(((!isLiveStream && !qualities.isEmpty()) || qualities.size() > 1) ? View.VISIBLE : View.GONE);
         addPillSpacing(pillsRow, qualityBtn);
 
         audioBtn = makePillButton(tr("Audio", "Озвучка"), false, v -> showAudioPicker());
-        audioBtn.setVisibility(translators.size() > 1 ? View.VISIBLE : View.GONE);
+        audioBtn.setVisibility((!isLiveStream && !translators.isEmpty()) ? View.VISIBLE : View.GONE);
         addPillSpacing(pillsRow, audioBtn);
 
         subBtn = makePillButton(getSubtitleButtonLabel(), false, v -> showSubtitlePicker());
@@ -2667,6 +2697,17 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         }, 18_000L);
     }
 
+    private void applyUpdatedTranslators(String translatorsJson, String translatorId) {
+        if (isLiveStream || isFinishing() || isDestroyed()) return;
+        parseTranslatorsArray(safeStr(translatorsJson));
+        if (translatorId != null && !translatorId.isEmpty()) {
+            currentTranslatorId = translatorId;
+        }
+        if (audioBtn != null) {
+            audioBtn.setVisibility((!isLiveStream && !translators.isEmpty()) ? View.VISIBLE : View.GONE);
+        }
+    }
+
     private void applySeamlessStream(String reqId, String payloadJson) {
         if (pendingSwitchReqId.isEmpty() || !pendingSwitchReqId.equals(reqId)) return;
         pendingSwitchReqId = "";
@@ -2700,7 +2741,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
             if (p.has("translatorsJson")) {
                 parseTranslatorsArray(p.optString("translatorsJson", "[]"));
                 if (audioBtn != null) {
-                    audioBtn.setVisibility(translators.size() > 1 ? View.VISIBLE : View.GONE);
+                    audioBtn.setVisibility((!isLiveStream && !translators.isEmpty()) ? View.VISIBLE : View.GONE);
                 }
             }
             if (p.has("translatorId")) currentTranslatorId = p.optString("translatorId", currentTranslatorId);
@@ -2732,7 +2773,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
             if (prevBtn != null) prevBtn.setVisibility(hasPrev ? View.VISIBLE : View.GONE);
             if (nextBtn != null) nextBtn.setVisibility(hasNext ? View.VISIBLE : View.GONE);
             if (qualityBtn != null) {
-                qualityBtn.setVisibility(qualities.size() > 1 ? View.VISIBLE : View.GONE);
+                qualityBtn.setVisibility(((!isLiveStream && !qualities.isEmpty()) || qualities.size() > 1) ? View.VISIBLE : View.GONE);
                 qualityBtn.setText(getQualityButtonLabel());
             }
             if (subBtn != null) subBtn.setText(getSubtitleButtonLabel());
@@ -2933,7 +2974,30 @@ public final class PhonePlayerActivity extends AppCompatActivity {
     private void setControlsVisible(boolean visible) {
         if (inPipMode || screenLocked) visible = false;
         controlsVisible = visible;
-        if (overlay != null) overlay.setVisibility(visible ? View.VISIBLE : View.GONE);
+        if (overlay != null) {
+            if (isTvDevice) {
+                overlay.setVisibility(visible ? View.VISIBLE : View.INVISIBLE);
+                overlay.setDescendantFocusability(
+                    visible
+                        ? android.view.ViewGroup.FOCUS_AFTER_DESCENDANTS
+                        : android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS
+                );
+                if (!visible) {
+                    View cur = getCurrentFocus();
+                    if (cur != null && isDescendantOf(cur, overlay)) {
+                        cur.clearFocus();
+                    }
+                } else {
+                    overlay.post(() -> {
+                        if (!isFinishing() && !isDestroyed() && controlsVisible && !isValidPlayerFocus(getCurrentFocus())) {
+                            focusDefaultPlayerControl();
+                        }
+                    });
+                }
+            } else {
+                overlay.setVisibility(visible ? View.VISIBLE : View.GONE);
+            }
+        }
         handler.removeCallbacks(hideControlsTask);
         if (visible) scheduleHideControls();
         else enterImmersiveMode();
