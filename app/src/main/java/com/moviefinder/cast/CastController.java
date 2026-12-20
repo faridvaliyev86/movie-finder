@@ -146,7 +146,7 @@ public final class CastController {
     private String lastSubtitle = "";
     private String lastPosterUrl = "";
     private static final String PREFS_TV_CACHE = "mf_tv_cache";
-    private static final String PREFS_SUB_STYLE = "mf_tv_sub_style";
+    public static final String PREFS_SUB_STYLE = "mf_tv_sub_style";
     private String lastStreamUrl = "";
     private boolean lastHasNext = false;
     private double currentPlaybackRate = 1.0;

@@ -170,6 +170,8 @@ public final class PhonePlayerActivity extends AppCompatActivity {
 
     private static final float[] SPEEDS = {0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f};
     private static final int[] SUB_SIZES = {15, 18, 22, 26};
+    private static final int[] SUB_SIZES_TV = {18, 22, 26, 30};
+    private static final float[] SUB_FONT_SCALES = {0.85f, 1.0f, 1.15f, 1.4f};
     private static final int[] RESIZE_MODES = {
         AspectRatioFrameLayout.RESIZE_MODE_FIT,
         AspectRatioFrameLayout.RESIZE_MODE_ZOOM,
@@ -261,6 +263,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
     private TextView qualityBtn;
     private TextView audioBtn;
     private TextView subBtn;
+    private TextView subStyleBtn;
     private TextView subMinusBtn;
     private TextView subPlusBtn;
     private TextView speedBtn;
@@ -513,9 +516,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
 
         SharedPreferences prefs = getSharedPreferences(PREFS_PROGRESS, MODE_PRIVATE);
         isTvDevice = isRunningOnTv();
-        subtitleSizeSp = prefs.getInt(PREF_SUB_SIZE_SP, isTvDevice ? 22 : 18);
-        subtitleColorMode = prefs.getInt(PREF_SUB_COLOR, 0);
-        subtitleBgMode = prefs.getInt(PREF_SUB_BG, 1);
+        loadSavedSubtitleStyle(prefs);
         if (subtitleOffsetMs == 0 && !mediaKey.isEmpty()) {
             subtitleOffsetMs = prefs.getInt("sub_off_" + mediaKey, 0);
         }
@@ -1803,6 +1804,9 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         subBtn = makePillButton(getSubtitleButtonLabel(), false, v -> showSubtitlePicker());
         addPillSpacing(pillsRow, subBtn);
 
+        subStyleBtn = makePillButton(tr("CC Style", "Стиль суб."), false, v -> showSubtitleStyleDialog());
+        addPillSpacing(pillsRow, subStyleBtn);
+
         subMinusBtn = makePillButton("CC -0.5s", false, v -> nudgeSubtitleOffset(-500));
         subPlusBtn = makePillButton("CC +0.5s", false, v -> nudgeSubtitleOffset(500));
         addPillSpacing(pillsRow, subMinusBtn);
@@ -1869,6 +1873,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         }
         if (speedBtn != null) speedBtn.setVisibility(live ? View.GONE : View.VISIBLE);
         if (subBtn != null) subBtn.setVisibility((live && subtitles.isEmpty()) ? View.GONE : View.VISIBLE);
+        if (subStyleBtn != null) subStyleBtn.setVisibility((live && subtitles.isEmpty()) ? View.GONE : View.VISIBLE);
     }
 
     /**
@@ -3212,10 +3217,6 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         if (idxOnline >= 0) labels.add(tr("Find more subtitles online…", "Найти субтитры онлайн…"));
         final int idxSync = labels.size();
         labels.add(tr("Timing sync (", "Синхронизация (") + formatOffset(subtitleOffsetMs) + ")");
-        final int idxSize = labels.size();
-        labels.add(tr("Text size (", "Размер текста (") + subtitleSizeSp + "sp)");
-        final int idxStyle = labels.size();
-        labels.add(tr("Style (Color & Background)", "Стиль (Цвет и фон)"));
 
         showPickerMenu(tr("Subtitles", "Субтитры"), labels.toArray(new String[0]), currentSubtitleIndex + 1, which -> {
             if (which == 0) {
@@ -3235,35 +3236,98 @@ public final class PhonePlayerActivity extends AppCompatActivity {
                 searchOnlineSubtitles();
             } else if (which == idxSync) {
                 showSubtitleSyncDialog();
-            } else if (which == idxSize) {
-                showSubtitleSizeDialog();
-            } else if (which == idxStyle) {
-                showSubtitleStyleDialog();
             }
         });
     }
 
+    private int[] activeSubSizeTable() {
+        return isTvDevice ? SUB_SIZES_TV : SUB_SIZES;
+    }
+
+    private int getCurrentSubSizeIndex() {
+        int[] table = activeSubSizeTable();
+        int bestIdx = 1;
+        int bestDist = Integer.MAX_VALUE;
+        for (int i = 0; i < table.length; i++) {
+            int d = Math.abs(table[i] - subtitleSizeSp);
+            if (d < bestDist) {
+                bestDist = d;
+                bestIdx = i;
+            }
+        }
+        return bestIdx;
+    }
+
+    private int fontScaleToSizeIndex(float scale) {
+        int bestIdx = 1;
+        float bestDist = Float.MAX_VALUE;
+        for (int i = 0; i < SUB_FONT_SCALES.length; i++) {
+            float d = Math.abs(SUB_FONT_SCALES[i] - scale);
+            if (d < bestDist) {
+                bestDist = d;
+                bestIdx = i;
+            }
+        }
+        return bestIdx;
+    }
+
+    private void loadSavedSubtitleStyle(SharedPreferences legacyPrefs) {
+        SharedPreferences shared = getSharedPreferences(CastController.PREFS_SUB_STYLE, MODE_PRIVATE);
+        int[] table = activeSubSizeTable();
+        if (shared.contains("fontScale") || shared.contains("colorMode") || shared.contains("bgMode")) {
+            float scale = shared.getFloat("fontScale", 1.0f);
+            subtitleSizeSp = table[fontScaleToSizeIndex(scale)];
+            subtitleColorMode = shared.getInt("colorMode", 0);
+            subtitleBgMode = shared.getInt("bgMode", 1);
+        } else {
+            subtitleSizeSp = legacyPrefs.getInt(PREF_SUB_SIZE_SP, isTvDevice ? 22 : 18);
+            subtitleColorMode = legacyPrefs.getInt(PREF_SUB_COLOR, 0);
+            subtitleBgMode = legacyPrefs.getInt(PREF_SUB_BG, 1);
+        }
+    }
+
+    private void saveSharedSubtitleStyle() {
+        int sizeIdx = getCurrentSubSizeIndex();
+        float fontScale = SUB_FONT_SCALES[Math.max(0, Math.min(SUB_FONT_SCALES.length - 1, sizeIdx))];
+        getSharedPreferences(CastController.PREFS_SUB_STYLE, MODE_PRIVATE)
+            .edit()
+            .putFloat("fontScale", fontScale)
+            .putInt("colorMode", subtitleColorMode)
+            .putInt("bgMode", subtitleBgMode)
+            .apply();
+        getSharedPreferences(PREFS_PROGRESS, MODE_PRIVATE)
+            .edit()
+            .putInt(PREF_SUB_SIZE_SP, subtitleSizeSp)
+            .putInt(PREF_SUB_COLOR, subtitleColorMode)
+            .putInt(PREF_SUB_BG, subtitleBgMode)
+            .apply();
+    }
+
     private void showSubtitleStyleDialog() {
+        handler.removeCallbacks(hideControlsTask);
+        int curSizeIdx = getCurrentSubSizeIndex();
         String[] opts = {
-            (subtitleColorMode == 0 ? "✓ " : "") + tr("White text", "Белый текст"),
-            (subtitleColorMode == 1 ? "✓ " : "") + tr("Yellow text (Cinema)", "Жёлтый текст (Кино)"),
+            (curSizeIdx == 0 ? "✓ " : "") + tr("Size: Small", "Размер: Мелкий"),
+            (curSizeIdx == 1 ? "✓ " : "") + tr("Size: Medium", "Размер: Средний"),
+            (curSizeIdx == 2 ? "✓ " : "") + tr("Size: Large", "Размер: Крупный"),
+            (curSizeIdx == 3 ? "✓ " : "") + tr("Size: Extra Large", "Размер: Очень крупный"),
+            (subtitleColorMode == 0 ? "✓ " : "") + tr("Color: White", "Цвет: Белый"),
+            (subtitleColorMode == 1 ? "✓ " : "") + tr("Color: Yellow", "Цвет: Жёлтый"),
             (subtitleBgMode == 0 ? "✓ " : "") + tr("Background: Transparent", "Фон: Прозрачный"),
             (subtitleBgMode == 1 ? "✓ " : "") + tr("Background: Semi-dark", "Фон: Полупрозрачный"),
             (subtitleBgMode == 2 ? "✓ " : "") + tr("Background: Solid black", "Фон: Чёрный")
         };
-        showPickerMenu(tr("Subtitle Style", "Стиль субтитров"), opts, subtitleColorMode, which -> {
-            if (which == 0) subtitleColorMode = 0;
-            else if (which == 1) subtitleColorMode = 1;
-            else if (which == 2) subtitleBgMode = 0;
-            else if (which == 3) subtitleBgMode = 1;
-            else if (which == 4) subtitleBgMode = 2;
+        showPickerMenu(tr("Subtitle Style", "Стиль субтитров"), opts, curSizeIdx, which -> {
+            int[] table = activeSubSizeTable();
+            if (which >= 0 && which <= 3) subtitleSizeSp = table[which];
+            else if (which == 4) subtitleColorMode = 0;
+            else if (which == 5) subtitleColorMode = 1;
+            else if (which == 6) subtitleBgMode = 0;
+            else if (which == 7) subtitleBgMode = 1;
+            else if (which == 8) subtitleBgMode = 2;
             applySubtitleAppearance();
-            getSharedPreferences(PREFS_PROGRESS, MODE_PRIVATE)
-                .edit()
-                .putInt(PREF_SUB_COLOR, subtitleColorMode)
-                .putInt(PREF_SUB_BG, subtitleBgMode)
-                .apply();
-            showHud(tr("Subtitle style updated", "Стиль субтитров обновлён"));
+            saveSharedSubtitleStyle();
+            showHud(tr("Subtitle style saved", "Стиль субтитров сохранён"));
         });
     }
 
@@ -3284,26 +3348,6 @@ public final class PhonePlayerActivity extends AppCompatActivity {
                     .edit().putInt("sub_off_" + mediaKey, subtitleOffsetMs).apply();
             }
             showHud(tr("Sub sync: ", "Субтитры: ") + formatOffset(subtitleOffsetMs));
-        });
-    }
-
-    private void showSubtitleSizeDialog() {
-        int checked = 1;
-        String[] sizeLabels = {
-            tr("Small", "Мелкий"),
-            tr("Medium (Default)", "Средний"),
-            tr("Large", "Крупный"),
-            tr("Extra Large", "Очень крупный")
-        };
-        for (int i = 0; i < SUB_SIZES.length; i++) {
-            if (SUB_SIZES[i] == subtitleSizeSp) checked = i;
-        }
-        showPickerMenu(tr("Subtitle Text Size", "Размер субтитров"), sizeLabels, checked, which -> {
-            subtitleSizeSp = SUB_SIZES[which];
-            applySubtitleAppearance();
-            getSharedPreferences(PREFS_PROGRESS, MODE_PRIVATE)
-                .edit().putInt(PREF_SUB_SIZE_SP, subtitleSizeSp).apply();
-            showHud(sizeLabels[which]);
         });
     }
 
@@ -3631,8 +3675,11 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         activeCleanStreamUrl = "";
         setIntent(intent);
         readExtras();
+        SharedPreferences legacyPrefs = getSharedPreferences(PREFS_PROGRESS, MODE_PRIVATE);
+        loadSavedSubtitleStyle(legacyPrefs);
+        applySubtitleAppearance();
         if (subtitleOffsetMs == 0 && !mediaKey.isEmpty()) {
-            subtitleOffsetMs = getSharedPreferences(PREFS_PROGRESS, MODE_PRIVATE).getInt("sub_off_" + mediaKey, 0);
+            subtitleOffsetMs = legacyPrefs.getInt("sub_off_" + mediaKey, 0);
         }
         pendingSwitchReqId = "";
         lastAddedSubJson = "";

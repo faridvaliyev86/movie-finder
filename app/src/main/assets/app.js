@@ -9908,16 +9908,17 @@
   }
 
   function openSubStyleSheet() {
-    let st = { fontScale: 1.15, colorMode: 0, bgMode: 1 };
+    let st = { fontScale: 1.0, colorMode: 0, bgMode: 1 };
     try { st = Object.assign(st, JSON.parse(native.getTvSubtitleStyleJson() || '{}')); } catch (_) {}
     const sizes = [{ v: 0.85, k: 'subSizeS' }, { v: 1.0, k: 'subSizeM' }, { v: 1.15, k: 'subSizeL' }, { v: 1.4, k: 'subSizeXL' }];
-    const opts = sizes.map(x => ({ value: 'size:' + x.v, label: t('subStyleSize') + ': ' + t(x.k) }));
-    opts.push({ value: 'color:0', label: t('subStyleColor') + ': ' + t('subColorWhite') });
-    opts.push({ value: 'color:1', label: t('subStyleColor') + ': ' + t('subColorYellow') });
-    opts.push({ value: 'bg:0', label: t('subStyleBg') + ': ' + t('subBgNone') });
-    opts.push({ value: 'bg:1', label: t('subStyleBg') + ': ' + t('subBgSemi') });
-    opts.push({ value: 'bg:2', label: t('subStyleBg') + ': ' + t('subBgSolid') });
-    const curSize = sizes.reduce((best, x) => Math.abs(x.v - st.fontScale) < Math.abs(best.v - st.fontScale) ? x : best, sizes[2]);
+    const curSize = sizes.reduce((best, x) => Math.abs(x.v - st.fontScale) < Math.abs(best.v - st.fontScale) ? x : best, sizes[1]);
+    const mark = (on, lbl) => (on ? '✓ ' : '') + lbl;
+    const opts = sizes.map(x => ({ value: 'size:' + x.v, label: mark(x.v === curSize.v, t('subStyleSize') + ': ' + t(x.k)) }));
+    opts.push({ value: 'color:0', label: mark(st.colorMode === 0, t('subStyleColor') + ': ' + t('subColorWhite')) });
+    opts.push({ value: 'color:1', label: mark(st.colorMode === 1, t('subStyleColor') + ': ' + t('subColorYellow')) });
+    opts.push({ value: 'bg:0', label: mark(st.bgMode === 0, t('subStyleBg') + ': ' + t('subBgNone')) });
+    opts.push({ value: 'bg:1', label: mark(st.bgMode === 1, t('subStyleBg') + ': ' + t('subBgSemi')) });
+    opts.push({ value: 'bg:2', label: mark(st.bgMode === 2, t('subStyleBg') + ': ' + t('subBgSolid')) });
     openSheet(t('subStyleTitle'), opts, 'size:' + curSize.v, (val) => {
       const [kind, raw] = val.split(':');
       if (kind === 'size') st.fontScale = Number(raw);
