@@ -207,18 +207,56 @@ public final class MainActivity extends AppCompatActivity {
     private boolean lastBgCastConnected = false;
     private boolean tvEnterDown = false;
     private boolean tvEnterLongPressed = false;
+    private boolean tvKeyInFlight = false;
+    private String pendingTvDir = null;
+    private long pendingTvDirAtMs = 0L;
+    private long lastTvDpadAtMs = 0L;
     private final android.os.Handler tvKeyHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+    private final Runnable tvKeyWatchdogRunnable = () -> {
+        tvKeyInFlight = false;
+        drainPendingTvDir();
+    };
     private final Runnable tvEnterLongPressRunnable = new Runnable() {
         @Override
         public void run() {
             if (!tvEnterDown || isDestroyed() || activityStopped
                 || (siteContainer != null && siteContainer.getVisibility() == View.VISIBLE)) return;
             tvEnterLongPressed = true;
+            pendingTvDir = null;
             if (MainActivity.this.uiWebView != null) {
                 MainActivity.this.uiWebView.evaluateJavascript("window.__tvKey && window.__tvKey('longpress')", null);
             }
         }
     };
+
+    private void dispatchTvDirToJs(String dir) {
+        if (uiWebView == null || isDestroyed() || activityStopped) return;
+        if (tvKeyInFlight) {
+            pendingTvDir = dir;
+            pendingTvDirAtMs = android.os.SystemClock.uptimeMillis();
+            return;
+        }
+        tvKeyInFlight = true;
+        tvKeyHandler.removeCallbacks(tvKeyWatchdogRunnable);
+        tvKeyHandler.postDelayed(tvKeyWatchdogRunnable, 450L);
+        uiWebView.evaluateJavascript(
+            "window.__tvKey && window.__tvKey(" + JSONObject.quote(dir) + ")",
+            value -> {
+                tvKeyHandler.removeCallbacks(tvKeyWatchdogRunnable);
+                tvKeyInFlight = false;
+                drainPendingTvDir();
+            }
+        );
+    }
+
+    private void drainPendingTvDir() {
+        String next = pendingTvDir;
+        long atMs = pendingTvDirAtMs;
+        pendingTvDir = null;
+        if (next == null || isDestroyed() || activityStopped) return;
+        if (android.os.SystemClock.uptimeMillis() - atMs > 350L) return;
+        dispatchTvDirToJs(next);
+    }
     private boolean uiReady = false;
     private boolean activityStopped = false;
     private Boolean lastCastBtnConnected = null;
@@ -424,6 +462,7 @@ public final class MainActivity extends AppCompatActivity {
 
         siteContainer = createSiteBrowserOverlay();
         siteContainer.setVisibility(View.GONE);
+        if (siteWebView != null) siteWebView.onPause();
         root.addView(siteContainer, new FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT
         ));
@@ -781,8 +820,11 @@ public final class MainActivity extends AppCompatActivity {
     @Override
     protected void onPause() {
         tvKeyHandler.removeCallbacks(tvEnterLongPressRunnable);
+        tvKeyHandler.removeCallbacks(tvKeyWatchdogRunnable);
         tvEnterDown = false;
         tvEnterLongPressed = false;
+        tvKeyInFlight = false;
+        pendingTvDir = null;
         if (castController != null) castController.onPause();
         super.onPause();
     }
@@ -882,6 +924,7 @@ public final class MainActivity extends AppCompatActivity {
                     tvEnterDown = false;
                     tvEnterLongPressed = false;
                     if (fireClick) {
+                        pendingTvDir = null;
                         uiWebView.evaluateJavascript("window.__tvKey && window.__tvKey('enter')", null);
                     }
                 }
@@ -892,8 +935,12 @@ public final class MainActivity extends AppCompatActivity {
                     tvKeyHandler.removeCallbacks(tvEnterLongPressRunnable);
                     tvEnterDown = false;
                     tvEnterLongPressed = false;
-                    final String finalDir = dir;
-                    uiWebView.evaluateJavascript("window.__tvKey && window.__tvKey(" + JSONObject.quote(finalDir) + ")", null);
+                    long now = android.os.SystemClock.uptimeMillis();
+                    if (event.getRepeatCount() > 0 && (now - lastTvDpadAtMs) < 105L) {
+                        return true;
+                    }
+                    lastTvDpadAtMs = now;
+                    dispatchTvDirToJs(dir);
                 }
                 return true;
             }
@@ -968,6 +1015,13 @@ public final class MainActivity extends AppCompatActivity {
         s.setAllowFileAccessFromFileURLs(false);
         s.setAllowUniversalAccessFromFileURLs(false);
         s.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
+        s.setSupportZoom(false);
+        s.setBuiltInZoomControls(false);
+        s.setDisplayZoomControls(false);
+        s.setGeolocationEnabled(false);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            wv.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false);
+        }
         wv.setWebViewClient(new WebViewClient() {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {

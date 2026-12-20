@@ -6093,6 +6093,10 @@
       const s = String(u || '').trim();
       if (!s) return '';
       if (kind === 'bg') {
+        if (tvModeNow) {
+          return s.replace(/\/background\/(small|large)\//i, '/background/medium/')
+            .replace(/_V1_[^.]*\./i, '_V1_UX960_.');
+        }
         return s.replace(/\/background\/(small|medium)\//i, '/background/large/')
           .replace(/_V1_[^.]*\./i, '_V1_UX1600_.');
       }
@@ -6100,14 +6104,15 @@
         .replace(/_V1_[^.]*\./i, '_V1_UX1000_.');
     };
     const hdBg = pick.imdbId
-      ? ('https://images.metahub.space/background/large/' + pick.imdbId + '/img')
+      ? ('https://images.metahub.space/background/' + (tvModeNow ? 'medium/' : 'large/') + pick.imdbId + '/img')
       : upgradeUrl(pick.backdropUrl, 'bg');
     const hdPoster = pick.imdbId
-      ? ('https://images.metahub.space/poster/large/' + pick.imdbId + '/img')
+      ? ('https://images.metahub.space/poster/' + (tvModeNow ? 'medium/' : 'large/') + pick.imdbId + '/img')
       : upgradeUrl(pick.posterUrl, 'poster');
     const heroImg = tvModeNow
       ? (upgradeUrl(pick.backdropUrl, 'bg') || hdBg || hdPoster || '')
       : (hdPoster || upgradeUrl(pick.posterUrl, 'poster') || hdBg || '');
+    els.featuredBackdrop.decoding = 'async';
     els.featuredBackdrop.src = heroImg;
     const fallbackImg = tvModeNow
       ? (hdPoster && hdPoster !== heroImg ? hdPoster : (pick.posterUrl || ''))
@@ -6503,7 +6508,7 @@
       railEl._cleanupInfinite();
     }
     railEl.textContent = '';
-    const BATCH = 14;
+    const BATCH = isTvMode ? 10 : 14;
     const queue = [];
     const seen = new Set();
     const pushUnique = (arr) => {
@@ -7009,7 +7014,7 @@
 
     const missing = genreList.filter(g => !genreRailCache.has(mediaType + ':' + g));
     if (missing.length > 0) {
-      Promise.all(missing.map(async (g) => {
+      const loadOneGenre = async (g) => {
         const raw = await fetchGenreRailItems(mediaType, g);
         if (seq !== genreRailsSeq) return;
         const slot = genreSlots.get(g);
@@ -7020,7 +7025,19 @@
         const gTitle = i18n ? i18n.translateGenre(g, g) : g;
         const startPage = getActiveMlData() ? 1 : 2;
         slot.appendChild(buildRailSection(gTitle, items, createGenreRailLoader(mediaType, g, startPage)));
-      }));
+      };
+      if (isTvMode) {
+        // Stagger genre rails on TV (2 at a time) so initial navigation stays instant without main-thread spikes
+        (async () => {
+          for (let i = 0; i < missing.length; i += 2) {
+            if (seq !== genreRailsSeq) return;
+            await Promise.all(missing.slice(i, i + 2).map(loadOneGenre));
+            await new Promise(r => setTimeout(r, 40));
+          }
+        })();
+      } else {
+        Promise.all(missing.map(loadOneGenre));
+      }
     }
   }
 
@@ -7695,6 +7712,7 @@
       img.src = item.posterUrl;
       img.alt = item.title || '';
       img.loading = 'lazy';
+      img.decoding = 'async';
       img.onerror = () => {
         if (item.fallbackPoster && img.src !== item.fallbackPoster) {
           img.src = item.fallbackPoster;
@@ -10250,16 +10268,19 @@
     }, 45000);
   }
   let tvHeroPreviewTimer = null;
+  let lastHeroPreviewKey = '';
   window.__onTvFocusItem = (item) => {
     if (!isTvMode || !item || !els.featuredHero || els.featuredHero.hidden) return;
-    if (els.featuredHero.getBoundingClientRect().bottom <= 0) return;
+    const previewKey = item.imdbId || getTitleKey(item) || item.title || '';
+    if (previewKey && previewKey === lastHeroPreviewKey) return;
+    if (window.scrollY > 260) return;
     if (tvHeroPreviewTimer) clearTimeout(tvHeroPreviewTimer);
     tvHeroPreviewTimer = setTimeout(() => {
       tvHeroPreviewTimer = null;
-      if (!els.viewFind || els.viewFind.hidden) return;
-      if (els.featuredHero.getBoundingClientRect().bottom <= 0) return;
+      if (!els.viewFind || els.viewFind.hidden || window.scrollY > 260) return;
+      lastHeroPreviewKey = previewKey;
       renderFeaturedHero([item]);
-    }, 140);
+    }, 380);
   };
   const tvSelectDialog = document.getElementById('tvSelectDialog');
   const tvSelectTitle = document.getElementById('tvSelectTitle');
@@ -10409,7 +10430,7 @@
       tvSidebarHoverTimer = setTimeout(() => {
         tvSidebarHoverTimer = null;
         activateTvSection(key, false);
-      }, 380);
+      }, 650);
     };
     window.__onTvSidebarRight = (id) => {
       if (tvSidebarHoverTimer) {

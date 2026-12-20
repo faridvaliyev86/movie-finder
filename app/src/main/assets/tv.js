@@ -1,5 +1,5 @@
 /* ==========================================================================
-   GOOGLE TV D-PAD SPATIAL NAVIGATION ENGINE
+   GOOGLE TV D-PAD SPATIAL NAVIGATION ENGINE (Low-Latency O(1) Fast Paths)
    Runs only when body.is-tv is active.
    ========================================================================== */
 (function () {
@@ -19,30 +19,60 @@
     '.live-card:not([hidden])'
   ].join(',');
 
+  const SKIP_NESTED_CLASSES = ['cw-more-btn', 'cw-play-badge', 'hist-play-badge', 'live-fav-btn'];
+  const HORIZONTAL_STRIP_SELECTOR = '.nf-rail, .home-refine-bar, #myListFiltersRow, .live-cats-row, .detail-stream-bar, .detail-cta-stack, .nf-hero-actions, .detail-tabs, .hist-controls';
+  const VERTICAL_LIST_SELECTOR = '.nf-sheet-list, #tvSelectList, #episodesList, #historyList';
+
   let currentEl = null;
   let lastContentEl = null;
+  let lastFocusParents = [];
+  let lastKeyTs = 0;
   const focusStack = [];
 
   function isTvActive() {
     return document.body && document.body.classList.contains('is-tv');
   }
 
-  function isVisible(el) {
+  function isSkippedNested(el) {
+    if (!el || !el.classList) return false;
+    for (let i = 0; i < SKIP_NESTED_CLASSES.length; i++) {
+      if (el.classList.contains(SKIP_NESTED_CLASSES[i])) return true;
+    }
+    return false;
+  }
+
+  function isFastVisible(el) {
     if (!el || !el.isConnected) return false;
     if (el.hidden || el.getAttribute('aria-hidden') === 'true') return false;
-    const style = window.getComputedStyle(el);
-    if (style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity) === 0) return false;
-    const rect = el.getBoundingClientRect();
-    return rect.width > 4 && rect.height > 4;
+    // Fast path: offsetParent is null for display:none or hidden ancestors (except fixed elements like sidebar).
+    if (el.offsetParent === null) {
+      if (!el.closest('.tv-sidebar') && el.tagName !== 'DIALOG') {
+        const style = window.getComputedStyle(el);
+        if (style.position !== 'fixed' || style.display === 'none' || style.visibility === 'hidden') return false;
+      } else {
+        const style = window.getComputedStyle(el);
+        if (style.display === 'none' || style.visibility === 'hidden') return false;
+      }
+    }
+    return el.offsetWidth > 4 && el.offsetHeight > 4;
   }
 
   function getActiveContainer() {
     const liveLoader = document.getElementById('liveLoadingOverlay');
-    if (liveLoader && !liveLoader.hidden && isVisible(liveLoader)) return liveLoader;
-    const dlgs = Array.from(document.querySelectorAll('dialog[open]')).filter(isVisible);
-    if (dlgs.length > 0) return dlgs[dlgs.length - 1];
+    if (liveLoader && !liveLoader.hidden && isFastVisible(liveLoader)) return liveLoader;
+    const dlgs = document.querySelectorAll('dialog[open]');
+    for (let i = dlgs.length - 1; i >= 0; i--) {
+      if (isFastVisible(dlgs[i])) return dlgs[i];
+    }
     const sheet = document.getElementById('sheetBackdrop');
-    if (sheet && !sheet.hidden && isVisible(sheet)) return sheet;
+    if (sheet && !sheet.hidden && isFastVisible(sheet)) return sheet;
+    return document.body;
+  }
+
+  function getActiveContentScope(container) {
+    if (container !== document.body) return container;
+    const views = document.querySelectorAll('main .view:not([hidden])');
+    if (views.length === 1) return views[0];
     return document.body;
   }
 
@@ -62,27 +92,91 @@
     return false;
   }
 
-  function getCandidates() {
-    const container = getActiveContainer();
-    const raw = Array.from(container.querySelectorAll(FOCUS_SELECTOR));
-    return raw.filter(el => {
-      if (!isVisible(el)) return false;
-      const hiddenParent = el.closest('[hidden], .view[hidden]');
-      if (hiddenParent && container.contains(hiddenParent)) return false;
-      // Avoid focusing nested buttons inside a card if the card itself is the focus target
-      if (el.classList.contains('cw-more-btn') || el.classList.contains('cw-play-badge') || el.classList.contains('hist-play-badge') || el.classList.contains('live-fav-btn')) return false;
-      return true;
-    });
+  function getCandidates(scopeOverride) {
+    const container = scopeOverride || getActiveContainer();
+    const queryRoot = getActiveContentScope(container);
+    const raw = queryRoot.querySelectorAll(FOCUS_SELECTOR);
+    const out = [];
+    for (let i = 0; i < raw.length; i++) {
+      const el = raw[i];
+      if (isSkippedNested(el)) continue;
+      if (!isFastVisible(el)) continue;
+      out.push(el);
+    }
+    if (container === document.body && queryRoot !== document.body) {
+      const sb = document.getElementById('tvSidebar');
+      if (sb) {
+        const navs = sb.querySelectorAll('.tv-nav-btn');
+        for (let i = 0; i < navs.length; i++) {
+          if (isFastVisible(navs[i])) out.push(navs[i]);
+        }
+      }
+    }
+    return out;
+  }
+
+  function updateFocusParentClasses(el) {
+    for (let i = 0; i < lastFocusParents.length; i++) {
+      lastFocusParents[i].classList.remove('tv-has-focus');
+    }
+    lastFocusParents = [];
+    if (!el || !el.closest) return;
+    const p1 = el.closest('.tv-sidebar');
+    if (p1) { p1.classList.add('tv-has-focus'); lastFocusParents.push(p1); }
+    const p2 = el.closest('.search-box');
+    if (p2) { p2.classList.add('tv-has-focus'); lastFocusParents.push(p2); }
+    const p3 = el.closest('.nf-switch-row');
+    if (p3) { p3.classList.add('tv-has-focus'); lastFocusParents.push(p3); }
+  }
+
+  function scrollFocusedIntoView(el, rapid) {
+    try {
+      const rail = el.closest ? el.closest('.nf-rail, .home-refine-bar, #myListFiltersRow, .live-cats-row') : null;
+      if (rail && rail.scrollWidth > rail.clientWidth) {
+        const elLeft = el.offsetLeft;
+        const elRight = elLeft + el.offsetWidth;
+        const pad = 28;
+        const curLeft = rail.scrollLeft;
+        const viewW = rail.clientWidth;
+        if (elLeft - pad < curLeft) {
+          rail.scrollLeft = Math.max(0, elLeft - pad);
+        } else if (elRight + pad > curLeft + viewW) {
+          rail.scrollLeft = Math.max(0, elRight + pad - viewW);
+        }
+        // Only scroll page vertically if the focused card is near/outside the top or bottom edge
+        const r = el.getBoundingClientRect();
+        const vh = window.innerHeight || 540;
+        if (r.top < 84 || r.bottom > vh - 56) {
+          const targetY = Math.max(0, window.scrollY + r.top - (vh - r.height) * 0.44);
+          window.scrollTo({ top: targetY, behavior: rapid ? 'auto' : 'smooth' });
+        }
+        return;
+      }
+      el.scrollIntoView({
+        behavior: rapid ? 'auto' : 'smooth',
+        block: 'center',
+        inline: 'nearest'
+      });
+    } catch (_) {
+      try { el.scrollIntoView(false); } catch (__) {}
+    }
   }
 
   function setFocus(el, shouldScroll) {
-    if (!el || !isVisible(el)) return false;
+    if (!el || !isFastVisible(el)) return false;
+    const now = performance.now();
+    const rapid = (now - lastKeyTs) < 230;
+    lastKeyTs = now;
+
     if (currentEl && currentEl !== el) {
       currentEl.classList.remove('tv-focus');
     }
     currentEl = el;
     currentEl.classList.add('tv-focus');
-    if (!el.closest('.tv-sidebar')) {
+    updateFocusParentClasses(el);
+
+    const inSidebar = Boolean(el.closest && el.closest('.tv-sidebar'));
+    if (!inSidebar) {
       lastContentEl = el;
     }
     try {
@@ -94,31 +188,123 @@
       }
     } catch (_) {}
     if (shouldScroll !== false) {
-      try {
-        const inRail = Boolean(el.closest('.nf-rail'));
-        el.scrollIntoView({
-          behavior: 'smooth',
-          block: 'center',
-          inline: inRail ? 'start' : 'center'
-        });
-      } catch (_) {
-        el.scrollIntoView(false);
-      }
+      scrollFocusedIntoView(el, rapid);
     }
     if (el.__tvItem && window.__onTvFocusItem) {
       try { window.__onTvFocusItem(el.__tvItem); } catch (_) {}
     }
-    if (el.closest('.tv-sidebar') && window.__onTvSidebarFocus) {
+    if (inSidebar && window.__onTvSidebarFocus) {
       try { window.__onTvSidebarFocus(el.id); } catch (_) {}
     }
     return true;
+  }
+
+  function focusActiveSidebarBtn() {
+    const activeNav = document.querySelector('.tv-sidebar .tv-nav-btn[aria-selected="true"]')
+      || document.querySelector('.tv-sidebar .tv-nav-btn');
+    if (activeNav && isFastVisible(activeNav)) {
+      return setFocus(activeNav, false);
+    }
+    return false;
+  }
+
+  function findVisibleSibling(el, step) {
+    let cur = step > 0 ? el.nextElementSibling : el.previousElementSibling;
+    while (cur) {
+      if (!isSkippedNested(cur) && cur.matches && cur.matches(FOCUS_SELECTOR) && isFastVisible(cur)) {
+        return cur;
+      }
+      cur = step > 0 ? cur.nextElementSibling : cur.previousElementSibling;
+    }
+    return null;
+  }
+
+  function tryFastLinearMove(dir) {
+    if (!currentEl) return false;
+
+    // 1. Sidebar Up/Down (O(1) sibling walk)
+    const sb = currentEl.closest && currentEl.closest('.tv-sidebar');
+    if (sb) {
+      if (dir === 'up' || dir === 'down') {
+        const next = findVisibleSibling(currentEl, dir === 'down' ? 1 : -1);
+        if (next) setFocus(next, false);
+        return true;
+      }
+      if (dir === 'left') return true;
+      return false;
+    }
+
+    // 2. Horizontal strips / rails Left/Right (O(1) sibling walk)
+    const strip = currentEl.closest && currentEl.closest(HORIZONTAL_STRIP_SELECTOR);
+    if (strip && currentEl.parentElement === strip && (dir === 'left' || dir === 'right')) {
+      const next = findVisibleSibling(currentEl, dir === 'right' ? 1 : -1);
+      if (next) {
+        setFocus(next, true);
+        return true;
+      }
+      if (dir === 'left' && getActiveContainer() === document.body) {
+        return focusActiveSidebarBtn();
+      }
+      return true;
+    }
+
+    // 3. Vertical modal / episode lists Up/Down (O(1) sibling walk)
+    const vList = currentEl.closest && currentEl.closest(VERTICAL_LIST_SELECTOR);
+    if (vList && currentEl.parentElement === vList && (dir === 'up' || dir === 'down')) {
+      const next = findVisibleSibling(currentEl, dir === 'down' ? 1 : -1);
+      if (next) {
+        setFocus(next, true);
+        return true;
+      }
+      return false;
+    }
+
+    // 4. TV Grids (6-col poster grid / 3-col Live TV grid) — O(1) index arithmetic
+    const grid = currentEl.closest && currentEl.closest('.nf-grid-3, .live-channel-grid');
+    if (grid && currentEl.parentElement === grid) {
+      const children = grid.children;
+      const idx = Array.prototype.indexOf.call(children, currentEl);
+      if (idx >= 0) {
+        const cols = grid.classList.contains('live-channel-grid') ? 3 : 6;
+        if (dir === 'right') {
+          const next = findVisibleSibling(currentEl, 1);
+          if (next) setFocus(next, true);
+          return true;
+        }
+        if (dir === 'left') {
+          if (idx % cols === 0 && getActiveContainer() === document.body) {
+            return focusActiveSidebarBtn();
+          }
+          const prev = findVisibleSibling(currentEl, -1);
+          if (prev) setFocus(prev, true);
+          return true;
+        }
+        if (dir === 'down') {
+          const targetIdx = idx + cols;
+          if (targetIdx < children.length && isFastVisible(children[targetIdx])) {
+            setFocus(children[targetIdx], true);
+            return true;
+          }
+          return false;
+        }
+        if (dir === 'up') {
+          const targetIdx = idx - cols;
+          if (targetIdx >= 0 && isFastVisible(children[targetIdx])) {
+            setFocus(children[targetIdx], true);
+            return true;
+          }
+          return false;
+        }
+      }
+    }
+
+    return false;
   }
 
   function focusFirstIn(containerEl) {
     if (!isTvActive()) return;
     const root = containerEl || getActiveContainer();
     if (root && root.id === 'liveLoadingOverlay') return;
-    // Context-aware priority targets so modals never focus X Close and History never focuses Clear All
     const preferredSelectors = root.id === 'viewLive'
       ? ['.live-card', '.live-cats-row .nf-pill.is-active', '#liveSearchInput']
       : root.id === 'viewHistory'
@@ -126,76 +312,84 @@
         : (root.id === 'sheetBackdrop' || root.tagName === 'DIALOG')
           ? ['.nf-sheet-option.active', '.nf-rate-cell.active', '.nf-sheet-option', '.nf-rate-cell', '#inputDialogField', '.settings-select']
           : ['#featuredPlayBtn', '#detailPlayBtn', '#searchInput'];
-    for (const sel of preferredSelectors) {
-      const p = root.querySelector(sel);
-      if (p && isVisible(p)) {
-        const hiddenParent = p.closest('[hidden], .view[hidden]');
-        if (!(hiddenParent && root.contains(hiddenParent))) {
-          setFocus(p, true);
-          return;
-        }
+    for (let i = 0; i < preferredSelectors.length; i++) {
+      const p = root.querySelector(preferredSelectors[i]);
+      if (p && isFastVisible(p)) {
+        setFocus(p, true);
+        return;
       }
     }
-    const list = Array.from(root.querySelectorAll(FOCUS_SELECTOR)).filter(el => {
-      if (!isVisible(el)) return false;
-      if (root === document.body && el.closest('.tv-sidebar')) return false;
-      if (el.classList.contains('cw-more-btn') || el.classList.contains('cw-play-badge') || el.classList.contains('hist-play-badge') || el.classList.contains('live-fav-btn')) return false;
-      const hiddenParent = el.closest('[hidden], .view[hidden]');
-      return !(hiddenParent && root.contains(hiddenParent));
-    });
-    const primary = list.find(el => !isDeprioritizedControl(el)) || list[0];
-    if (primary) {
-      setFocus(primary, true);
+    const queryRoot = getActiveContentScope(root);
+    const raw = queryRoot.querySelectorAll(FOCUS_SELECTOR);
+    let fallback = null;
+    for (let i = 0; i < raw.length; i++) {
+      const el = raw[i];
+      if (isSkippedNested(el)) continue;
+      if (root === document.body && el.closest && el.closest('.tv-sidebar')) continue;
+      if (!isFastVisible(el)) continue;
+      if (!isDeprioritizedControl(el)) {
+        setFocus(el, true);
+        return;
+      }
+      if (!fallback) fallback = el;
     }
+    if (fallback) setFocus(fallback, true);
   }
 
   function moveDirection(dir) {
     if (!isTvActive()) return;
-    const candidates = getCandidates();
-    if (!candidates.length) return;
 
-    if (!currentEl || !isVisible(currentEl) || !candidates.includes(currentEl)) {
+    if (!currentEl || !isFastVisible(currentEl)) {
       focusFirstIn(null);
       return;
     }
 
-    // Right from sidebar switches into the highlighted section (if changed) or returns to last content element
-    if (dir === 'right' && currentEl.closest('.tv-sidebar')) {
+    // Right from sidebar switches into the highlighted section or returns to last content element
+    if (dir === 'right' && currentEl.closest && currentEl.closest('.tv-sidebar')) {
       if (window.__onTvSidebarRight) {
         try {
           if (window.__onTvSidebarRight(currentEl.id)) return;
         } catch (_) {}
       }
-      if (lastContentEl && isVisible(lastContentEl) && candidates.includes(lastContentEl)) {
+      if (lastContentEl && isFastVisible(lastContentEl)) {
         setFocus(lastContentEl, true);
         return;
       }
-      const nonSidebar = candidates.find(c => !c.closest('.tv-sidebar'));
-      if (nonSidebar) {
-        setFocus(nonSidebar, true);
-        return;
-      }
+      focusFirstIn(null);
+      return;
     }
 
+    // O(1) fast paths cover ~95% of TV navigation without touching spatial geometry
+    if (tryFastLinearMove(dir)) return;
+
+    const container = getActiveContainer();
+    const candidates = getCandidates(container);
+    if (!candidates.length) return;
+
     const r0 = currentEl.getBoundingClientRect();
-    const cx0 = r0.left + r0.width / 2;
-    const cy0 = r0.top + r0.height / 2;
-    const inSidebar = Boolean(currentEl.closest('.tv-sidebar'));
+    const cx0 = r0.left + r0.width * 0.5;
+    const cy0 = r0.top + r0.height * 0.5;
+    const inSidebar = Boolean(currentEl.closest && currentEl.closest('.tv-sidebar'));
+    const vw = window.innerWidth || 960;
+    const isVert = dir === 'up' || dir === 'down';
 
     let best = null;
     let bestScore = Infinity;
 
-    for (const el of candidates) {
+    for (let i = 0; i < candidates.length; i++) {
+      const el = candidates[i];
       if (el === currentEl) continue;
-      // Stay inside sidebar when moving Up/Down in sidebar; never jump into sidebar via generic spatial scoring
-      // (pressing Left at the left edge of content uses the active-section fallback below).
-      const elInSidebar = Boolean(el.closest('.tv-sidebar'));
-      if (inSidebar && (dir === 'up' || dir === 'down') && !elInSidebar) continue;
+      const elInSidebar = Boolean(el.closest && el.closest('.tv-sidebar'));
+      if (inSidebar && isVert && !elInSidebar) continue;
       if (!inSidebar && elInSidebar) continue;
 
       const r = el.getBoundingClientRect();
-      const cx = r.left + r.width / 2;
-      const cy = r.top + r.height / 2;
+      if (r.width <= 4 || r.height <= 4) continue;
+      // Skip horizontally offscreen items in horizontal rails when jumping vertically
+      if (isVert && (r.right < -80 || r.left > vw + 80)) continue;
+
+      const cx = r.left + r.width * 0.5;
+      const cy = r.top + r.height * 0.5;
       const dx = cx - cx0;
       const dy = cy - cy0;
 
@@ -203,13 +397,12 @@
       let cross = 0;
       if (dir === 'right') {
         if (dx <= 6) continue;
-        // Prefer same row when moving horizontally
         if (Math.abs(dy) > Math.max(r0.height, r.height) * 0.9) continue;
         primary = dx;
         cross = Math.abs(dy);
       } else if (dir === 'left') {
         if (dx >= -6) continue;
-        if (!elInSidebar && Math.abs(dy) > Math.max(r0.height, r.height) * 0.9) continue;
+        if (Math.abs(dy) > Math.max(r0.height, r.height) * 0.9) continue;
         primary = -dx;
         cross = Math.abs(dy);
       } else if (dir === 'down') {
@@ -231,16 +424,14 @@
 
     if (best) {
       setFocus(best, true);
-    } else if (dir === 'left' && !inSidebar && getActiveContainer() === document.body) {
-      const activeNav = document.querySelector('.tv-sidebar .tv-nav-btn[aria-selected="true"]')
-        || document.querySelector('.tv-sidebar .tv-nav-btn');
-      if (activeNav && isVisible(activeNav)) setFocus(activeNav, false);
+    } else if (dir === 'left' && !inSidebar && container === document.body) {
+      focusActiveSidebarBtn();
     }
   }
 
   function activateFocused() {
     if (!isTvActive()) return;
-    if (!currentEl || !isVisible(currentEl)) {
+    if (!currentEl || !isFastVisible(currentEl)) {
       focusFirstIn(null);
       return;
     }
@@ -266,7 +457,7 @@
 
   function longPressFocused() {
     if (!isTvActive()) return;
-    if (!currentEl || !isVisible(currentEl)) return;
+    if (!currentEl || !isFastVisible(currentEl)) return;
     if (typeof currentEl.__tvLongPressFn === 'function') {
       try {
         currentEl.__tvLongPressFn();
@@ -315,7 +506,7 @@
     clearLastContent: () => { lastContentEl = null; },
     focusFirst: (container) => {
       if (!isTvActive()) return;
-      setTimeout(() => focusFirstIn(container), 80);
+      requestAnimationFrame(() => focusFirstIn(container));
     },
     rememberFocus: () => {
       if (!isTvActive() || !currentEl) return;
@@ -327,11 +518,11 @@
     },
     restoreFocus: (fallbackContainer) => {
       if (!isTvActive()) return;
-      setTimeout(() => {
+      requestAnimationFrame(() => {
         while (focusStack.length > 0) {
           const entry = focusStack.pop();
           const prev = entry && entry.el ? entry.el : entry;
-          if (prev && isVisible(prev)) {
+          if (prev && isFastVisible(prev)) {
             setFocus(prev, true);
             return;
           }
@@ -358,22 +549,13 @@
           }
         }
         focusFirstIn(fallbackContainer || null);
-      }, 60);
+      });
     },
-    isInSidebar: () => Boolean(currentEl && currentEl.closest('.tv-sidebar')),
-    focusSidebar: () => {
-      if (!isTvActive()) return false;
-      const activeNav = document.querySelector('.tv-sidebar .tv-nav-btn[aria-selected="true"]')
-        || document.querySelector('.tv-sidebar .tv-nav-btn');
-      if (activeNav && isVisible(activeNav)) {
-        setFocus(activeNav, false);
-        return true;
-      }
-      return false;
-    },
+    isInSidebar: () => Boolean(currentEl && currentEl.closest && currentEl.closest('.tv-sidebar')),
+    focusSidebar: () => isTvActive() && focusActiveSidebarBtn(),
     refresh: () => {
       if (!isTvActive()) return;
-      if (!currentEl || !isVisible(currentEl)) {
+      if (!currentEl || !isFastVisible(currentEl)) {
         focusFirstIn(null);
       }
     }

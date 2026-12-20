@@ -9,10 +9,15 @@ body.is-tv {
   --tv-ease: cubic-bezier(0.22, 1, 0.36, 1);
   font-size: 14px;
   overscroll-behavior: none;
-  background:
-    radial-gradient(ellipse 75% 42% at 55% 0%, rgba(229, 9, 20, 0.08) 0%, transparent 70%),
-    #0A0A0D;
+  background: #0A0A0D;
   -webkit-font-smoothing: antialiased;
+}
+
+/* Disable expensive offscreen blur passes on TV GPUs (Mali-G31) */
+body.is-tv *,
+body.is-tv *::backdrop {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
 }
 
 body.is-tv:not(.mf-ready) .nf-shell {
@@ -128,7 +133,6 @@ body.is-tv .tv-brand {
 body.is-tv .tv-brand img {
   width: 28px;
   height: 28px;
-  filter: drop-shadow(0 2px 10px rgba(229, 9, 20, 0.45));
 }
 
 body.is-tv .tv-nav-btn {
@@ -150,7 +154,7 @@ body.is-tv .tv-nav-btn {
   white-space: nowrap;
   cursor: pointer;
   position: relative;
-  transition: transform 0.2s var(--tv-ease), background 0.18s ease, color 0.18s ease, box-shadow 0.2s var(--tv-ease);
+  transition: transform 0.1s ease-out;
 }
 
 body.is-tv .tv-nav-btn svg {
@@ -176,7 +180,7 @@ body.is-tv .tv-nav-btn.tv-focus::before {
   transition: opacity 0.14s ease;
 }
 
-body.is-tv .tv-sidebar:has(.tv-focus) .tv-nav-btn[aria-selected="true"]:not(.tv-focus)::before {
+body.is-tv .tv-sidebar.tv-has-focus .tv-nav-btn[aria-selected="true"]:not(.tv-focus)::before {
   opacity: 0;
 }
 
@@ -185,8 +189,7 @@ body.is-tv .tv-nav-btn.tv-focus,
 body.is-tv .tv-nav-btn:focus {
   background: #FFFFFF !important;
   color: #08080A !important;
-  transform: scale(1.07);
-  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.65);
+  transform: scale(1.06);
   outline: none !important;
 }
 
@@ -213,16 +216,18 @@ body.is-tv .hist-card,
 body.is-tv .ep-card,
 body.is-tv .live-card {
   border-radius: 10px !important;
-  transition: transform 0.22s var(--tv-ease), box-shadow 0.22s var(--tv-ease);
-  will-change: transform;
+  box-shadow: none !important;
+  transition: transform 0.11s ease-out;
+  contain: layout style;
 }
 
 body.is-tv .nf-poster.tv-focus,
 body.is-tv .cw-card.tv-focus,
 body.is-tv .radar-card.tv-focus {
-  outline: none !important;
-  transform: scale(1.09);
-  box-shadow: 0 0 0 2.5px rgba(255, 255, 255, 0.96), 0 18px 36px rgba(0, 0, 0, 0.88) !important;
+  outline: 2.5px solid rgba(255, 255, 255, 0.96) !important;
+  outline-offset: 0;
+  transform: scale(1.08);
+  box-shadow: none !important;
   z-index: 16;
   position: relative;
 }
@@ -230,17 +235,18 @@ body.is-tv .radar-card.tv-focus {
 body.is-tv .hist-card.tv-focus,
 body.is-tv .ep-card.tv-focus,
 body.is-tv .live-card.tv-focus {
-  outline: none !important;
+  outline: 2.5px solid rgba(255, 255, 255, 0.96) !important;
+  outline-offset: 0;
   transform: scale(1.03);
-  box-shadow: 0 0 0 2.5px rgba(255, 255, 255, 0.96), 0 12px 28px rgba(0, 0, 0, 0.85) !important;
+  box-shadow: none !important;
   z-index: 16;
   position: relative;
 }
 
 body.is-tv .live-search-input.tv-focus {
-  outline: none !important;
+  outline: 2.5px solid rgba(255, 255, 255, 0.95) !important;
   border-color: rgba(255, 255, 255, 0.95) !important;
-  box-shadow: 0 0 0 2.5px rgba(255, 255, 255, 0.92), 0 8px 20px rgba(0, 0, 0, 0.72) !important;
+  box-shadow: none !important;
 }
 
 body.is-tv .nf-btn,
@@ -258,7 +264,7 @@ body.is-tv .nf-sheet-option,
 body.is-tv .nf-rate-cell,
 body.is-tv .settings-advanced-toggle {
   border-radius: 999px !important;
-  transition: transform 0.18s var(--tv-ease), background 0.16s ease, color 0.16s ease, box-shadow 0.18s var(--tv-ease);
+  transition: transform 0.1s ease-out;
 }
 
 body.is-tv .nf-btn.tv-focus,
@@ -279,8 +285,8 @@ body.is-tv .settings-advanced-toggle.tv-focus {
   background: #FFFFFF !important;
   color: #08080A !important;
   border-color: transparent !important;
-  transform: scale(1.05);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.72) !important;
+  transform: scale(1.04);
+  box-shadow: none !important;
   z-index: 14;
   position: relative;
 }
@@ -347,14 +353,12 @@ body.is-tv .search-box {
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.08);
   border: 1.5px solid rgba(255, 255, 255, 0.08);
-  transition: background 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease, transform 0.18s var(--tv-ease);
 }
 
 body.is-tv .search-box:focus-within,
-body.is-tv .search-box:has(input.tv-focus) {
+body.is-tv .search-box.tv-has-focus {
   background: rgba(255, 255, 255, 0.16);
   border-color: rgba(255, 255, 255, 0.85);
-  box-shadow: 0 8px 26px rgba(0, 0, 0, 0.65);
 }
 
 body.is-tv input.tv-focus,
@@ -367,16 +371,15 @@ body.is-tv select.tv-focus {
 body.is-tv .nf-switch-row {
   padding: 8px 12px;
   border-radius: 12px;
-  transition: background 0.16s ease, color 0.16s ease, transform 0.16s var(--tv-ease);
 }
 
-body.is-tv .nf-switch-row:has(input.tv-focus) {
+body.is-tv .nf-switch-row.tv-has-focus {
   background: #FFFFFF !important;
   color: #08080A !important;
   transform: scale(1.02);
 }
 
-body.is-tv .nf-switch-row:has(input.tv-focus) span {
+body.is-tv .nf-switch-row.tv-has-focus span {
   color: #08080A !important;
   font-weight: 700;
 }
@@ -387,7 +390,6 @@ body.is-tv #settingsDialog input[type="url"].tv-focus {
   background: #FFFFFF !important;
   color: #08080A !important;
   border-color: #FFFFFF !important;
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.55) !important;
 }
 
 body.is-tv .tv-voice-btn.tv-focus,
@@ -395,8 +397,7 @@ body.is-tv .hide-watched-btn.tv-focus {
   background: #FFFFFF !important;
   color: #08080A !important;
   border-color: transparent !important;
-  transform: scale(1.06);
-  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.65) !important;
+  transform: scale(1.05);
 }
 
 body.is-tv .tv-voice-btn.tv-focus svg {
@@ -449,7 +450,7 @@ body.is-tv .nf-hero {
   display: flex;
   align-items: flex-end;
   border: 1px solid rgba(255, 255, 255, 0.10);
-  box-shadow: 0 20px 48px rgba(0, 0, 0, 0.65);
+  box-shadow: none !important;
 }
 
 body.is-tv .nf-hero-img {
@@ -498,8 +499,7 @@ body.is-tv .nf-hero-actions .nf-btn {
 }
 
 body.is-tv .nf-hero .nf-btn--dark {
-  background: rgba(255, 255, 255, 0.14);
-  backdrop-filter: blur(10px);
+  background: rgba(20, 20, 24, 0.86);
 }
 
 /* --------------------------------------------------------------------------
@@ -507,6 +507,7 @@ body.is-tv .nf-hero .nf-btn--dark {
    -------------------------------------------------------------------------- */
 body.is-tv .nf-section {
   margin-bottom: 26px;
+  contain: layout style;
 }
 
 body.is-tv .nf-section-head {
@@ -535,18 +536,17 @@ body.is-tv .nf-rail {
   scroll-padding-right: 18px;
   overflow-x: auto;
   overflow-y: visible;
+  contain: layout style;
 }
 
 body.is-tv .rail-poster {
   flex: 0 0 130px !important;
   width: 130px !important;
-  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.62);
 }
 
 body.is-tv .cw-card {
   flex: 0 0 136px !important;
   width: 136px !important;
-  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.55);
 }
 
 body.is-tv .nf-poster-rating {
@@ -554,7 +554,7 @@ body.is-tv .nf-poster-rating {
   left: 7px;
   padding: 2px 7px;
   border-radius: 999px;
-  backdrop-filter: blur(6px);
+  background: rgba(10, 10, 14, 0.88);
   font-size: 10.5px;
 }
 
@@ -619,8 +619,7 @@ body.is-tv .nf-sheet-backdrop {
   align-items: center;
   justify-content: center;
   padding: 24px;
-  background: rgba(0, 0, 0, 0.72);
-  backdrop-filter: blur(8px);
+  background: rgba(0, 0, 0, 0.80);
 }
 
 body.is-tv .nf-sheet {
@@ -629,9 +628,8 @@ body.is-tv .nf-sheet {
   max-height: 78vh;
   border-radius: 18px;
   padding: 18px 18px 16px;
-  background: rgba(20, 20, 24, 0.96);
-  border: 1px solid rgba(255, 255, 255, 0.10);
-  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.88);
+  background: #141418;
+  border: 1px solid rgba(255, 255, 255, 0.12);
 }
 
 body.is-tv .nf-sheet-handle {
@@ -651,9 +649,8 @@ body.is-tv #tvSelectDialog {
   width: 86vw;
   max-height: 84vh;
   border-radius: 18px;
-  background: rgba(18, 18, 22, 0.98);
-  border: 1px solid rgba(255, 255, 255, 0.10);
-  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.88);
+  background: #121216;
+  border: 1px solid rgba(255, 255, 255, 0.12);
 }
 
 body.is-tv #inputDialog,
@@ -662,13 +659,12 @@ body.is-tv #tvSelectDialog {
 }
 
 body.is-tv #tvSelectDialog::backdrop {
-  background: rgba(0, 0, 0, 0.72);
-  backdrop-filter: blur(6px);
+  background: rgba(0, 0, 0, 0.80);
 }
 
 body.is-tv #inputDialog input.tv-focus {
   border-color: #FFFFFF !important;
-  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.85) !important;
+  outline: 2px solid rgba(255, 255, 255, 0.9) !important;
 }
 
 /* Phone-only vs TV-only settings rows */
