@@ -241,6 +241,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
     private PhonePlaybackService.PlaybackCommandListener playbackCommandListener;
     private int activeSleepMins = 0;
     private boolean explicitLiveStream = false;
+    private boolean liveBehindEdge = false;
     private String failedLiveUrl = "";
     private FrameLayout overlay;
     private ImageView backBtn;
@@ -434,6 +435,24 @@ public final class PhonePlayerActivity extends AppCompatActivity {
                     seekBar.setProgress((int) Math.min(pos, dur));
                     elapsedText.setText(formatMs((int) pos));
                     durationText.setText(formatMs((int) dur));
+                } else if (liveNow) {
+                    long liveOffset = player.getCurrentLiveOffset();
+                    if (!player.isPlaying()) {
+                        if (!liveBehindEdge) {
+                            liveBehindEdge = true;
+                            updateLiveBadgeStyle();
+                        }
+                    } else if (liveOffset != C.TIME_UNSET) {
+                        boolean behind = liveOffset > 8_000L;
+                        boolean caughtUp = liveOffset <= 5_000L;
+                        if (behind && !liveBehindEdge) {
+                            liveBehindEdge = true;
+                            updateLiveBadgeStyle();
+                        } else if (caughtUp && liveBehindEdge) {
+                            liveBehindEdge = false;
+                            updateLiveBadgeStyle();
+                        }
+                    }
                 }
                 if (!liveNow && dur > 60_000 && pos >= (long) (dur * 0.90)) {
                     completedSent = true;
@@ -1327,7 +1346,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
 
     private boolean isValidPlayerFocus(View v) {
         if (v == null || v.getVisibility() != View.VISIBLE || !v.isShown()) return false;
-        if (v == backBtn || v == playPauseBtn || v == seekBar) return true;
+        if (v == backBtn || v == playPauseBtn || v == seekBar || v == liveBadgeText) return true;
         if (isDescendantOf(v, pillsRow)) return true;
         if (skipIntroBar != null && skipIntroBar.getVisibility() == View.VISIBLE && isDescendantOf(v, skipIntroBar)) return true;
         return nextUpBanner != null && nextUpBanner.getVisibility() == View.VISIBLE && isDescendantOf(v, nextUpBanner);
@@ -1335,6 +1354,10 @@ public final class PhonePlayerActivity extends AppCompatActivity {
 
     private boolean isSeekBarFocusableNow() {
         return !isLiveStream && seekBar != null && seekBar.getVisibility() == View.VISIBLE && seekBar.isFocusable();
+    }
+
+    private boolean isLiveBadgeFocusableNow() {
+        return isLiveStream && liveBadgeText != null && liveBadgeText.getVisibility() == View.VISIBLE && liveBadgeText.isFocusable();
     }
 
     private boolean handleTvOverlayDpad(int code) {
@@ -1354,6 +1377,8 @@ public final class PhonePlayerActivity extends AppCompatActivity {
                     requestTvFocus(playPauseBtn);
                 } else if (isSeekBarFocusableNow()) {
                     requestTvFocus(seekBar);
+                } else if (isLiveBadgeFocusableNow()) {
+                    requestTvFocus(liveBadgeText);
                 } else {
                     focusPreferredPill();
                 }
@@ -1369,9 +1394,24 @@ public final class PhonePlayerActivity extends AppCompatActivity {
             } else if (code == android.view.KeyEvent.KEYCODE_DPAD_DOWN) {
                 if (isSeekBarFocusableNow()) {
                     requestTvFocus(seekBar);
+                } else if (isLiveBadgeFocusableNow()) {
+                    requestTvFocus(liveBadgeText);
                 } else {
                     focusPreferredPill();
                 }
+            }
+            return true;
+        }
+
+        if (cur == liveBadgeText) {
+            if (code == android.view.KeyEvent.KEYCODE_DPAD_UP) {
+                if (playPauseBtn != null && playPauseBtn.getVisibility() == View.VISIBLE) {
+                    requestTvFocus(playPauseBtn);
+                } else if (backBtn != null && backBtn.getVisibility() == View.VISIBLE) {
+                    requestTvFocus(backBtn);
+                }
+            } else if (code == android.view.KeyEvent.KEYCODE_DPAD_DOWN) {
+                focusPreferredPill();
             }
             return true;
         }
@@ -1405,6 +1445,8 @@ public final class PhonePlayerActivity extends AppCompatActivity {
             } else if (code == android.view.KeyEvent.KEYCODE_DPAD_UP) {
                 if (isSeekBarFocusableNow()) {
                     requestTvFocus(seekBar);
+                } else if (isLiveBadgeFocusableNow()) {
+                    requestTvFocus(liveBadgeText);
                 } else {
                     List<View> skipBtns = getVisibleFocusableChildren(skipIntroBar);
                     List<View> nextBtns = getVisibleFocusableChildren(nextUpBanner);
@@ -1696,16 +1738,24 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         scrubRow.addView(durationText);
 
         liveBadgeText = new TextView(this);
-        liveBadgeText.setText("● LIVE");
-        liveBadgeText.setTextColor(Color.WHITE);
-        liveBadgeText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        liveBadgeText.setTextSize(TypedValue.COMPLEX_UNIT_SP, isTvDevice ? 13f : 12f);
         liveBadgeText.setTypeface(Typeface.DEFAULT_BOLD);
-        liveBadgeText.setPadding(dp(10), dp(4), dp(10), dp(4));
-        GradientDrawable liveBg = new GradientDrawable();
-        liveBg.setColor(Color.parseColor("#E50914"));
-        liveBg.setCornerRadius(dp(6));
-        liveBadgeText.setBackground(liveBg);
+        liveBadgeText.setPadding(dp(12), dp(6), dp(12), dp(6));
+        liveBadgeText.setClickable(true);
+        liveBadgeText.setFocusable(true);
+        liveBadgeText.setFocusableInTouchMode(isTvDevice);
+        liveBadgeText.setOnFocusChangeListener((v, hasFocus) -> {
+            updateLiveBadgeStyle();
+            float sc = (isTvDevice && hasFocus) ? 1.08f : 1.0f;
+            liveBadgeText.setScaleX(sc);
+            liveBadgeText.setScaleY(sc);
+        });
+        liveBadgeText.setOnClickListener(v -> {
+            jumpToLive();
+            scheduleHideControls();
+        });
         liveBadgeText.setVisibility(View.GONE);
+        updateLiveBadgeStyle();
         scrubRow.addView(liveBadgeText);
 
         rotateBtn = makeIconPillButton(R.drawable.ic_player_rotate, v -> toggleOrientationManual());
@@ -1811,7 +1861,12 @@ public final class PhonePlayerActivity extends AppCompatActivity {
             seekBar.setFocusableInTouchMode(!live && isTvDevice);
         }
         if (durationText != null) durationText.setVisibility(vodVis);
-        if (liveBadgeText != null) liveBadgeText.setVisibility(live ? View.VISIBLE : View.GONE);
+        if (liveBadgeText != null) {
+            liveBadgeText.setVisibility(live ? View.VISIBLE : View.GONE);
+            liveBadgeText.setFocusable(live);
+            liveBadgeText.setFocusableInTouchMode(live && isTvDevice);
+            if (live) updateLiveBadgeStyle();
+        }
         if (speedBtn != null) speedBtn.setVisibility(live ? View.GONE : View.VISIBLE);
         if (subBtn != null) subBtn.setVisibility((live && subtitles.isEmpty()) ? View.GONE : View.VISIBLE);
     }
@@ -2501,6 +2556,10 @@ public final class PhonePlayerActivity extends AppCompatActivity {
 
             @Override
             public void onPlayerError(@NonNull PlaybackException error) {
+                if (isLiveStream && error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW && player != null) {
+                    jumpToLive();
+                    return;
+                }
                 if (!triedFallback && !fallbackUrl.isEmpty() && !fallbackUrl.equals(streamUrl) && player != null) {
                     long pos = Math.max(0L, player.getCurrentPosition());
                     setLoadingVisible(true, tr("Switching to fallback stream...", "Переход на запасной поток..."));
@@ -2947,10 +3006,60 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         player.play();
     }
 
+    private void updateLiveBadgeStyle() {
+        if (liveBadgeText == null) return;
+        boolean focused = liveBadgeText.hasFocus();
+        boolean pausedOrBehind = liveBehindEdge || (player != null && !player.isPlaying());
+        liveBadgeText.setText(pausedOrBehind
+            ? tr("↻ Go Live", "↻ В эфир")
+            : tr("● LIVE", "● ЭФИР"));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(dp(6));
+        if (focused) {
+            bg.setColor(Color.WHITE);
+            bg.setStroke(dp(3), Color.parseColor("#E50914"));
+            liveBadgeText.setTextColor(Color.BLACK);
+        } else if (pausedOrBehind) {
+            bg.setColor(Color.parseColor("#CC1A1A1F"));
+            bg.setStroke(dp(1), Color.parseColor("#E50914"));
+            liveBadgeText.setTextColor(Color.WHITE);
+        } else {
+            bg.setColor(Color.parseColor("#E50914"));
+            liveBadgeText.setTextColor(Color.WHITE);
+        }
+        liveBadgeText.setBackground(bg);
+    }
+
+    private void jumpToLive() {
+        if (!isLiveStream || player == null) return;
+        liveBehindEdge = false;
+        updateLiveBadgeStyle();
+        showHud(tr("Back to live", "Прямой эфир"));
+        if (player.getPlaybackState() == Player.STATE_READY
+            && player.isCurrentMediaItemLive()
+            && player.isCurrentMediaItemSeekable()) {
+            player.seekToDefaultPosition();
+            player.play();
+        } else {
+            setLoadingVisible(true, tr("Jumping to live...", "Переход в прямой эфир..."));
+            activeCleanStreamUrl = "";
+            loadMediaIntoPlayer(streamUrl, 0L);
+        }
+        updatePlayPauseLabel();
+    }
+
     private void togglePlayPause() {
         if (player == null) return;
-        if (player.isPlaying()) player.pause();
-        else playOrReplay();
+        if (player.isPlaying()) {
+            player.pause();
+            if (isLiveStream) {
+                liveBehindEdge = true;
+                updateLiveBadgeStyle();
+            }
+        } else {
+            playOrReplay();
+            if (isLiveStream) updateLiveBadgeStyle();
+        }
         updatePlayPauseLabel();
         if (controlsVisible) scheduleHideControls();
     }
@@ -3545,10 +3654,11 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         if (prevBtn != null) prevBtn.setVisibility(hasPrev ? View.VISIBLE : View.GONE);
         if (nextBtn != null) nextBtn.setVisibility(hasNext ? View.VISIBLE : View.GONE);
         if (qualityBtn != null) {
-            qualityBtn.setVisibility(qualities.size() > 1 ? View.VISIBLE : View.GONE);
+            qualityBtn.setVisibility(((!isLiveStream && !qualities.isEmpty()) || qualities.size() > 1) ? View.VISIBLE : View.GONE);
             qualityBtn.setText(getQualityButtonLabel());
         }
-        if (audioBtn != null) audioBtn.setVisibility(translators.size() > 1 ? View.VISIBLE : View.GONE);
+        if (audioBtn != null) audioBtn.setVisibility((!isLiveStream && !translators.isEmpty()) ? View.VISIBLE : View.GONE);
+        liveBehindEdge = false;
         if (subBtn != null) subBtn.setText(getSubtitleButtonLabel());
         applyLiveStreamUi(isLiveStream);
         hideErrorOverlay();
