@@ -4141,10 +4141,12 @@
         ? (showTrans || prefAudioMatch)
         : null;
 
+      const hasAnyRezkaSource = currentMovie.translators.length > 0 || Boolean(data.rawStreams && String(data.rawStreams).trim());
+
       // If the user explicitly wants Original (or Russian) audio and HDRezka lacks it completely,
       // check KinoGo before settling on the wrong language on HDRezka (even when reopening from
       // Continue Watching / History where the only previously available HDRezka dub was saved).
-      if (settings.prefAudio && settings.prefAudio !== 'default'
+      if (hasAnyRezkaSource && settings.prefAudio && settings.prefAudio !== 'default'
         && !prefAudioMatch
         && !movieRef._kinogoTried && native && native.loadKinoGoMovie) {
         const kgItem = Object.assign({}, item, { savedTranslatorId: '' });
@@ -4206,7 +4208,7 @@
       syncRemoteMovieControls();
       // Quietly check KinoGo in the background if HDRezka lacks Original/English audio,
       // so the Audio menu can surface Eng.Original (KinoGo) in one tap without touching Source.
-      if (currentMovie.provider === 'rezka'
+      if (hasAnyRezkaSource && currentMovie.provider === 'rezka'
         && !imdb.matchPreferredAudio(currentMovie.translators, 'original')
         && !currentMovie._kinogoAltData && !currentMovie._kinogoAltTried
         && native && native.loadKinoGoMovie) {
@@ -4218,6 +4220,23 @@
       if ((currentMovie.streams.length === 0 || needRestoreSelection) && currentMovie.id && currentMovie.selectedTranslatorId) {
         if (wantAutoPlay) movieRef.autoPlay = false;
         await refreshStreamsForSelection(wantAutoPlay ? (lastCastState.connected ? 'castResume' : 'phoneResume') : null, explicitResumeSec);
+      } else if (currentMovie.streams.length === 0) {
+        // HDRezka "Coming Soon" / placeholder pages have a data-id (and poster/plot) but no player,
+        // no translators, and no streams. Fall back to KinoGo first (mirrors share the same catalog),
+        // then try backup mirrors if KinoGo also lacks the title.
+        if (!movieRef._kinogoTried) {
+          const kgOk = await tryLoadFromKinoGo(movieRef, item);
+          if (kgOk) return;
+          if (currentMovie !== movieRef) return;
+        }
+        if (!movieRef._autoMirrorTried) {
+          const switched = await tryNextBackupMirrorForMovie(movieRef, item);
+          if (switched) return;
+          if (currentMovie !== movieRef) return;
+        }
+        movieRef.isLoadingStreams = false;
+        renderMovieControls();
+        syncRemoteMovieControls();
       } else {
         const mySeq = ++streamReqSeq;
         const probeOutcome = await verifyStreamsNotStubs(currentMovie, new Set(), mySeq);
@@ -5074,7 +5093,8 @@
   async function tryLoadFromKinoGo(movieRef, item, opts) {
     if (!movieRef || !native || !native.loadKinoGoMovie) return false;
     const options = opts || {};
-    movieRef._kinogoTried = true;
+    const isFiltered = Boolean(options.rejectCamrip || options.requirePreferredAudio);
+    if (!isFiltered) movieRef._kinogoTried = true;
     const mySeq = ++streamReqSeq;
     movieRef.isLoadingStreams = true;
     try {
@@ -5090,7 +5110,10 @@
         if (currentMovie !== movieRef || mySeq !== streamReqSeq) return true;
         data = JSON.parse(raw || '{}');
       }
-      if (!data || !data.found) return false;
+      if (!data || !data.found) {
+        movieRef._kinogoTried = true;
+        return false;
+      }
       movieRef._kinogoAltData = data;
       movieRef._kinogoAltTried = true;
 
@@ -5109,6 +5132,7 @@
           return false;
         }
       }
+      movieRef._kinogoTried = true;
 
       snapshotRezkaState(movieRef);
       movieRef.provider = 'kinogo';
@@ -5410,6 +5434,37 @@
         nextSubIdx = imdb.matchPreferredSubtitle(movieRef.subtitles, settings.prefSub);
       }
       movieRef.selectedSubtitleIndex = nextSubIdx;
+
+      if (movieRef.streams.length === 0) {
+        tried.add(String(tr.id));
+        if (tried.size < 6) {
+          const nextTr = pickNextUntriedTranslator(movieRef, tried);
+          if (nextTr) {
+            movieRef.selectedTranslatorId = nextTr.id;
+            return await refreshStreamsForSelection(afterMode, resumeAtSec, tried);
+          }
+        }
+        if (!movieRef._autoMirrorTried) {
+          const switched = await tryNextBackupMirrorForMovie(movieRef, {
+            savedSeason: movieRef.selectedSeason,
+            savedEpisode: movieRef.selectedEpisode,
+            autoPlay: Boolean(afterMode),
+            resumeSec: resumeAtSec
+          });
+          if (switched) return;
+          if (currentMovie !== movieRef) return;
+        }
+        if (!movieRef._kinogoTried) {
+          const kgOk = await tryLoadFromKinoGo(movieRef, {
+            savedSeason: movieRef.selectedSeason,
+            savedEpisode: movieRef.selectedEpisode,
+            autoPlay: Boolean(afterMode),
+            resumeSec: resumeAtSec
+          });
+          if (kgOk) return;
+          if (currentMovie !== movieRef) return;
+        }
+      }
 
       const probeOutcome = await verifyStreamsNotStubs(movieRef, tried, mySeq);
       if (currentMovie !== movieRef || mySeq !== streamReqSeq) return;
