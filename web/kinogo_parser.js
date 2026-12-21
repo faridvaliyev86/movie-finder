@@ -78,12 +78,15 @@
       if (Number.isFinite(n) && n >= 240 && n <= 2160) set.add(Math.round(n));
     }
     const qualities = Array.from(set).sort((a, b) => b - a);
-    return { qualities, maxQuality: qualities.length ? qualities[0] : 0 };
+    if (!qualities.length || qualities[0] < 720) return { qualities: [], maxQuality: 0 };
+    return { qualities, maxQuality: qualities[0] };
   }
 
   function isCamripAudioList(names) {
     if (!Array.isArray(names) || names.length === 0) return false;
-    return names.every(n => /camrip|\bts\b|telesync|экранк|телесинк|dragon money/i.test(String(n || '')));
+    const real = names.map(n => String(n || '').trim()).filter(n => n && n.toLowerCase() !== 'delete');
+    if (real.length === 0) return false;
+    return real.every(n => /camrip|\bhdcam\b|\bhdts\b|\bts\b|telesync|экранк|телесинк|dragon money/i.test(n));
   }
 
   function parseKinoGoEmbedHtml(html, embedUrl) {
@@ -163,7 +166,7 @@
       cc,
       qualities: qInfo.qualities,
       maxQuality: qInfo.maxQuality,
-      isCamrip: (qInfo.maxQuality > 0 && qInfo.maxQuality <= 480) || isCamripAudioList(audioNames)
+      isCamrip: isCamripAudioList(audioNames)
     };
   }
 

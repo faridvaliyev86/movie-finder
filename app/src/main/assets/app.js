@@ -4009,7 +4009,8 @@
       _kinogoAltTried: false,
       _kinogoAltPromise: null,
       _rezkaSnapshot: null,
-      allStubsWarning: false
+      allStubsWarning: false,
+      camripOnly: false
     };
 
     els.episodesList.textContent = '';
@@ -4043,11 +4044,9 @@
     }
 
     movieRef.isLoadingStreams = true;
-    // If resuming a title previously loaded from KinoGo, open directly on KinoGo unless
-    // we're on a native app (HDRezka-capable) and KinoGo only has a low-res CAMrip.
+    // If resuming a title previously loaded from KinoGo, open directly on KinoGo unless it's a CAMrip.
     if (movieRef.url && /datavex\.ws|kinogo\.ec/i.test(movieRef.url)) {
-      const isDirectWeb = Boolean(native && native.isWebApp && native.isWebApp());
-      const kgLoaded = await tryLoadFromKinoGo(movieRef, item, { rejectCamrip: !isDirectWeb });
+      const kgLoaded = await tryLoadFromKinoGo(movieRef, item, { rejectCamrip: true });
       if (kgLoaded) return;
       if (currentMovie !== movieRef) return;
       movieRef.url = '';
@@ -4057,12 +4056,12 @@
       const resolvedUrl = await resolveOnRezka(item.title, item.year, item.type, item.genres);
       if (currentMovie !== movieRef) return;
       if (!resolvedUrl) {
-        if (await tryLoadFromKinoGo(movieRef, item)) return;
+        if (await tryLoadFromKinoGo(movieRef, item, { rejectCamrip: true })) return;
         if (currentMovie !== movieRef) return;
         movieRef.isLoadingStreams = false;
-        els.detailPlayLabel.textContent = t('streamUnavailable');
+        els.detailPlayLabel.textContent = movieRef.camripOnly ? t('notOutInHdYet') : t('streamUnavailable');
         els.detailStatus.hidden = false;
-        els.detailStatus.textContent = t('couldNotAutoMatch');
+        els.detailStatus.textContent = movieRef.camripOnly ? t('camripOnlyMsg') : t('couldNotAutoMatch');
         movieRef.url = catalog.buildSearchUrl(settings.mirror, item.title);
         renderMovieControls();
         return;
@@ -4158,6 +4157,12 @@
         if (currentMovie !== movieRef) return;
       }
       const isCamTr = tr => Boolean(imdb.isCamripTranslator ? imdb.isCamripTranslator(tr) : (String(tr && tr.camrip || '0') === '1'));
+      const rezkaAllCamrip = currentMovie.translators.length > 0 && currentMovie.translators.every(isCamTr);
+      if (rezkaAllCamrip) {
+        currentMovie.camripOnly = true;
+        currentMovie.translators = [];
+        currentMovie.streams = [];
+      }
       const freeTrs = currentMovie.translators.filter(t => !t.premium);
       const freeCleanTrs = freeTrs.filter(t => String(t.ads || '0') !== '1' && !isCamTr(t));
       const bestDefaultPool = freeCleanTrs.length > 0 ? freeCleanTrs : (freeTrs.length > 0 ? freeTrs : currentMovie.translators);
@@ -4196,7 +4201,7 @@
         currentMovie.selectedEpisode = String(item.savedEpisode);
       }
 
-      currentMovie.streams = catalog.parseStreamsString(data.rawStreams || '');
+      currentMovie.streams = rezkaAllCamrip ? [] : catalog.parseStreamsString(data.rawStreams || '');
       currentMovie.subtitles = catalog.parseSubtitlesString(data.rawSubtitles || '');
       currentMovie.selectedQualityIndex = imdb.matchPreferredQuality(currentMovie.streams, settings.prefQuality);
       currentMovie.selectedSubtitleIndex = imdb.matchPreferredSubtitle(currentMovie.subtitles, settings.prefSub);
@@ -4221,15 +4226,14 @@
         if (wantAutoPlay) movieRef.autoPlay = false;
         await refreshStreamsForSelection(wantAutoPlay ? (lastCastState.connected ? 'castResume' : 'phoneResume') : null, explicitResumeSec);
       } else if (currentMovie.streams.length === 0) {
-        // HDRezka "Coming Soon" / placeholder pages have a data-id (and poster/plot) but no player,
-        // no translators, and no streams. Fall back to KinoGo first (mirrors share the same catalog),
-        // then try backup mirrors if KinoGo also lacks the title.
+        // HDRezka "Coming Soon" / CAMrip-only pages have no HD streams.
+        // Fall back to KinoGo for HD first, then try backup mirrors if not CAMrip-only.
         if (!movieRef._kinogoTried) {
-          const kgOk = await tryLoadFromKinoGo(movieRef, item);
+          const kgOk = await tryLoadFromKinoGo(movieRef, item, { rejectCamrip: true });
           if (kgOk) return;
           if (currentMovie !== movieRef) return;
         }
-        if (!movieRef._autoMirrorTried) {
+        if (!movieRef.camripOnly && !movieRef._autoMirrorTried) {
           const switched = await tryNextBackupMirrorForMovie(movieRef, item);
           if (switched) return;
           if (currentMovie !== movieRef) return;
@@ -4840,10 +4844,10 @@
     const hls = String(src.hls || '').trim();
     const hlsFrag = hls ? (hls + '#mf_audio=' + audioIdx + audioNameEnc) : '';
     const parsedQuals = Array.isArray(kg.qualities)
-      ? kg.qualities.map(Number).filter(n => Number.isFinite(n) && n >= 240 && n <= 2160).sort((a, b) => b - a)
+      ? kg.qualities.map(Number).filter(n => Number.isFinite(n) && n >= 720 && n <= 2160).sort((a, b) => b - a)
       : [];
-    const maxQ = Number(kg.maxQuality) || (parsedQuals[0] || 0);
-    const activeIsCam = Boolean(kg.isCamrip || (maxQ > 0 && maxQ <= 480)
+    const maxQ = parsedQuals[0] || 0;
+    const activeIsCam = Boolean(kg.isCamrip
       || (imdb.isCamripTranslator && imdb.isCamripTranslator(activeTrans)));
     const camSuffix = activeIsCam ? ' (CAM)' : '';
     const streams = [];
@@ -4851,7 +4855,7 @@
       const qList = parsedQuals.length > 0 ? parsedQuals : [1080, 720, 480];
       for (const q of qList) {
         streams.push({
-          quality: q + 'p' + (q <= 480 && activeIsCam ? ' (CAM)' : ''),
+          quality: q + 'p' + (activeIsCam ? ' (CAM)' : ''),
           url: dash + '#mf_audio=' + audioIdx + audioNameEnc + '&mf_height=' + q,
           hlsUrl: hlsFrag,
           mp4Url: hlsFrag,
@@ -4971,15 +4975,17 @@
     if (!movieRef) return [];
     const fmt = (raw) => imdb.formatAudioTrackName(raw, settings.lang);
     const allTrs = Array.isArray(movieRef.translators) ? movieRef.translators : [];
+    const isCamTr = tr => Boolean(imdb.isCamripTranslator && imdb.isCamripTranslator(tr));
     const freeTrs = allTrs.filter(tr => !tr.premium);
-    const usableTrs = freeTrs.length > 0 ? freeTrs : allTrs;
+    const nonCamTrs = freeTrs.filter(tr => !isCamTr(tr));
+    const usableTrs = nonCamTrs.length > 0 ? nonCamTrs : (freeTrs.length > 0 ? freeTrs : allTrs);
     const base = usableTrs.map(tr => ({
       value: String(tr.id),
       label: fmt(tr.name)
     }));
     const seenLower = new Set(base.map(o => String(o.label || '').trim().toLowerCase()));
 
-    if (movieRef.provider === 'rezka' && movieRef._kinogoAltData) {
+    if (movieRef.provider === 'rezka' && movieRef._kinogoAltData && !movieRef._kinogoAltData.isCamrip) {
       const kgNames = getKinoGoCandidateAudioNames(movieRef._kinogoAltData, {
         savedSeason: movieRef.selectedSeason,
         savedEpisode: movieRef.selectedEpisode
@@ -5093,7 +5099,8 @@
   async function tryLoadFromKinoGo(movieRef, item, opts) {
     if (!movieRef || !native || !native.loadKinoGoMovie) return false;
     const options = opts || {};
-    const isFiltered = Boolean(options.rejectCamrip || options.requirePreferredAudio);
+    const rejectCamrip = options.rejectCamrip !== false;
+    const isFiltered = Boolean(options.requirePreferredAudio);
     if (!isFiltered) movieRef._kinogoTried = true;
     const mySeq = ++streamReqSeq;
     movieRef.isLoadingStreams = true;
@@ -5117,10 +5124,10 @@
       movieRef._kinogoAltData = data;
       movieRef._kinogoAltTried = true;
 
-      if (options.rejectCamrip) {
-        const kgMaxQ = Number(data.maxQuality) || 0;
-        const kgIsCam = Boolean(data.isCamrip || (kgMaxQ > 0 && kgMaxQ <= 480));
+      if (rejectCamrip) {
+        const kgIsCam = Boolean(data.isCamrip);
         if (kgIsCam) {
+          movieRef.camripOnly = true;
           return false;
         }
       }
@@ -5746,7 +5753,7 @@
     }
 
     // Audio picker pill (standardized Language (Studio), merged across HDRezka & KinoGo)
-    const unifiedAudio = getUnifiedAudioOptions(currentMovie);
+    const unifiedAudio = currentMovie.streams.length > 0 ? getUnifiedAudioOptions(currentMovie) : [];
     if (unifiedAudio.length > 1) {
       const tr = getSelectedTranslator();
       els.audioPickerBtn.hidden = false;
@@ -5757,7 +5764,7 @@
     }
 
     // Subtitles picker pill
-    if (currentMovie.subtitles.length > 0 || currentMovie.imdbId || currentMovie.streams.length > 0) {
+    if (currentMovie.streams.length > 0 || currentMovie.subtitles.length > 0) {
       els.subPickerBtn.hidden = false;
       const sub = currentMovie.selectedSubtitleIndex >= 0
         ? currentMovie.subtitles[currentMovie.selectedSubtitleIndex] : null;
@@ -5830,11 +5837,11 @@
       }
     } else {
       const playWasFocused = isTvMode && els.detailPlayBtn.classList.contains('tv-focus');
-      els.detailPlayLabel.textContent = t('streamUnavailable');
+      els.detailPlayLabel.textContent = currentMovie.camripOnly ? t('notOutInHdYet') : t('streamUnavailable');
       els.detailPlayBtn.disabled = true;
       els.detailDownloadBtn.disabled = true;
       els.detailStatus.hidden = false;
-      els.detailStatus.textContent = t('noDirectStream');
+      els.detailStatus.textContent = currentMovie.camripOnly ? t('camripOnlyMsg') : t('noDirectStream');
       if (playWasFocused && window.TvNav) {
         window.TvNav.focusElement(els.detailWatchlistBtn || els.detailBackBtn);
       }
@@ -7549,6 +7556,110 @@
     }
   }
 
+  const searchAvailCache = new Map();
+
+  async function checkDatavexAvailability(imdbId) {
+    const id = String(imdbId || '').trim();
+    if (!/^tt\d{6,10}$/i.test(id)) return 'none';
+    if (searchAvailCache.has(id)) return searchAvailCache.get(id);
+    const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+    const timer = ctrl ? setTimeout(() => { try { ctrl.abort(); } catch (_) {} }, 3000) : null;
+    try {
+      const resp = await fetch('https://api.datavex.ws/embed/imdb/' + encodeURIComponent(id), {
+        signal: ctrl ? ctrl.signal : undefined
+      });
+      if (resp.status === 404) {
+        if (searchAvailCache.size > 400) searchAvailCache.clear();
+        searchAvailCache.set(id, 'none');
+        return 'none';
+      }
+      if (!resp.ok) return 'error';
+      const html = await resp.text();
+      const status = imdb.classifyDatavexAvailability ? imdb.classifyDatavexAvailability(html) : 'hd';
+      if (searchAvailCache.size > 400) searchAvailCache.clear();
+      searchAvailCache.set(id, status);
+      return status;
+    } catch (_) {
+      return 'error';
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
+  async function mapWithConcurrency(items, limit, fn) {
+    const out = new Array(items.length);
+    let next = 0;
+    const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+      while (next < items.length) {
+        const i = next++;
+        out[i] = await fn(items[i], i);
+      }
+    });
+    await Promise.all(workers);
+    return out;
+  }
+
+  async function filterWatchableSearchItems(items, query, seq) {
+    if (!Array.isArray(items) || items.length === 0) return { items: [], filteredOut: 0 };
+    const curYear = new Date().getFullYear();
+    const candidates = items.filter(it => it && !(Number(it.year) > curYear)).slice(0, 16);
+    if (candidates.length === 0) return { items: [], filteredOut: items.length };
+
+    const isDirectWeb = Boolean(native && native.isWebApp && native.isWebApp());
+    const dvStatuses = await mapWithConcurrency(candidates, 8, (it) =>
+      it.imdbId ? checkDatavexAvailability(it.imdbId) : Promise.resolve('none')
+    );
+    if (seq !== searchSeq) return null;
+
+    const anyOk = dvStatuses.some(s => s !== 'error');
+    if (!anyOk) {
+      const fallback = candidates.filter(it => Number(it.rating) > 0 || Boolean(it.ratingText));
+      return { items: fallback.length > 0 ? fallback : candidates, filteredOut: 0 };
+    }
+
+    // On native apps (HDRezka-capable), if any candidate is CAMrip on Datavex, check HDRezka once
+    // in case HDRezka already has a clean released HD version (not marked "В ожидании выхода...").
+    let releasedRezkaHits = [];
+    if (!isDirectWeb && dvStatuses.includes('camrip')) {
+      try {
+        const mirrors = catalog.parseMirrorList(settings.mirror, settings.backupMirrors);
+        if (mirrors.length > 0) {
+          const html = await Promise.race([
+            nativeFetchText(catalog.buildSearchUrl(mirrors[0], query)),
+            new Promise(resolve => setTimeout(() => resolve(''), 2500))
+          ]);
+          if (seq !== searchSeq) return null;
+          if (html && !catalog.isBotChallenge(html)) {
+            releasedRezkaHits = catalog.parseRezkaListing(html, mirrors[0]).filter(h =>
+              !(imdb.isUnreleasedOrCamripBadge && imdb.isUnreleasedOrCamripBadge(h.badge))
+            );
+          }
+        }
+      } catch (_) {}
+    }
+
+    const kept = [];
+    for (let i = 0; i < candidates.length; i++) {
+      const it = candidates[i];
+      const st = dvStatuses[i];
+      if (st === 'hd') {
+        kept.push(it);
+        continue;
+      }
+      if (st === 'camrip' && releasedRezkaHits.length > 0 && Number(it.year) > 1900) {
+        const wantKind = it.type === 'series' ? 'Series' : 'Movie';
+        const hasExactRezkaRelease = releasedRezkaHits.some(h => {
+          const hm = String(h.meta || '').match(/\b(19\d{2}|20\d{2})\b/);
+          const hy = hm ? Number(hm[1]) : 0;
+          const hKind = h.kind === 'Series' ? 'Series' : 'Movie';
+          return hy === Number(it.year) && hKind === wantKind;
+        });
+        if (hasExactRezkaRelease) kept.push(it);
+      }
+    }
+    return { items: kept, filteredOut: items.length - kept.length };
+  }
+
   async function runSearch(rawQuery, fromDebounce) {
     const query = rawQuery.trim();
     if (!query) {
@@ -7568,6 +7679,8 @@
 
     try {
       let items = [];
+      let hadHiddenNonHd = false;
+      const curYear = new Date().getFullYear();
       if (/[а-яё]/i.test(query)) {
         const mirrors = catalog.parseMirrorList(settings.mirror, settings.backupMirrors);
         let rezkaItems = [];
@@ -7604,9 +7717,13 @@
           if (!anyCineOk) {
             throw new Error(t('toastConnectionError'));
           }
-          items = imdb.applyFiltersAndSort(rawFallback, fallbackState);
+          const rawFiltered = imdb.applyFiltersAndSort(rawFallback, fallbackState);
+          const avail = await filterWatchableSearchItems(rawFiltered, query, seq);
+          if (!avail || seq !== searchSeq) return;
+          items = avail.items;
+          hadHiddenNonHd = avail.filteredOut > 0;
         } else {
-          items = rezkaItems.map(it => {
+          const mapped = rezkaItems.map(it => {
             const ym = String(it.meta || '').match(/\b(19\d{2}|20\d{2})\b/);
             const yr = ym ? Number(ym[1]) : 0;
             return {
@@ -7623,6 +7740,11 @@
               fallbackPoster: it.posterUrl
             };
           });
+          items = mapped.filter(it =>
+            !(it.year > curYear)
+            && !(imdb.isUnreleasedOrCamripBadge && imdb.isUnreleasedOrCamripBadge(it.badge))
+          );
+          hadHiddenNonHd = items.length < mapped.length;
         }
       } else {
         const searchState = { query, type: '', sort: 'popular', minRating: '', genre: '', year: '', page: 1 };
@@ -7653,7 +7775,11 @@
         if (!anyNetworkOk) {
           throw new Error(t('toastConnectionError'));
         }
-        items = imdb.applyFiltersAndSort(rawItems, searchState);
+        const ranked = imdb.applyFiltersAndSort(rawItems, searchState);
+        const avail = await filterWatchableSearchItems(ranked, query, seq);
+        if (!avail || seq !== searchSeq) return;
+        items = avail.items;
+        hadHiddenNonHd = avail.filteredOut > 0;
       }
 
       if (seq !== searchSeq) return;
@@ -7661,7 +7787,9 @@
         lastSearchItems = [];
         els.searchResultCount.textContent = formatTitleCount(0);
         els.searchStatusMsg.hidden = false;
-        els.searchStatusMsg.textContent = t('noMatchesFor', { q: query });
+        els.searchStatusMsg.textContent = hadHiddenNonHd
+          ? t('noHdMatchesFor', { q: query })
+          : t('noMatchesFor', { q: query });
         renderFallbackEmpty(t('tryAnotherSpelling'), catalog.buildSearchUrl(settings.mirror, query), els.searchResults);
       } else {
         renderSearchGrid(items);

@@ -119,4 +119,24 @@ public class KinoGoClientTest {
         assertNotNull(best);
         assertEquals("https://lv.kinogo.ec/2.html", best.url);
     }
+
+    @Test
+    public void parseEmbedHtml_detectsCamripWithoutFalsePositiveOnWidthOverride() throws Exception {
+        String camHtml = "<script>makePlayer({blocked:false,title:\"Дюна: Часть третья\","
+            + "source:{hls:\"https://cdn.example.com/m.m3u8\","
+            + "audio:{\"names\":[\"Dragon Money Studio\",\"Рус. Дубл. (звук с TS)\"]}},"
+            + "qualityByWidth:{\"864\":480}});</script>";
+        JSONObject cam = KinoGoClient.parseEmbedHtml(camHtml, "https://api.datavex.ws/embed/imdb/tt31378509");
+        assertNotNull(cam);
+        assertTrue(cam.getBoolean("isCamrip"));
+
+        String hdHtml = "<script>makePlayer({blocked:false,title:\"Дюна: Часть вторая\","
+            + "source:{hls:\"https://cdn.example.com/m.m3u8\",dash:\"https://cdn.example.com/m.mpd\","
+            + "audio:{\"names\":[\"Рус. Дублированный\",\"Red Head Sound\",\"delete\"]}},"
+            + "qualityByWidth:{\"864\":480}});</script>";
+        JSONObject hd = KinoGoClient.parseEmbedHtml(hdHtml, "https://api.datavex.ws/embed/imdb/tt15239678");
+        assertNotNull(hd);
+        assertFalse(hd.getBoolean("isCamrip"));
+        assertEquals(0, hd.getInt("maxQuality"));
+    }
 }

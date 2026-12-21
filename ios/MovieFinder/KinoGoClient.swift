@@ -244,7 +244,7 @@ enum KinoGoClient {
             "cc": cc,
             "qualities": parsedQualities,
             "maxQuality": maxQuality,
-            "isCamrip": (maxQuality > 0 && maxQuality <= 480) || isAllCamripAudio(audioNames)
+            "isCamrip": isAllCamripAudio(audioNames)
         ]
     }
 
@@ -259,14 +259,18 @@ enum KinoGoClient {
             let n = (val as? Int) ?? Int(String(describing: val)) ?? 0
             if n >= 240 && n <= 2160 { set.insert(n) }
         }
-        return Array(set).sorted(by: >)
+        let sorted = Array(set).sorted(by: >)
+        if (sorted.first ?? 0) < 720 { return [] }
+        return sorted
     }
 
     private static func isAllCamripAudio(_ names: [String]) -> Bool {
-        guard !names.isEmpty else { return false }
-        for raw in names {
-            let n = raw.lowercased()
-            let cam = n.contains("camrip") || n.contains("telesync") || n.contains("экранк")
+        let real = names.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+            .filter { !$0.isEmpty && $0 != "delete" }
+        guard !real.isEmpty else { return false }
+        for n in real {
+            let cam = n.contains("camrip") || n.contains("hdcam") || n.contains("hdts")
+                || n.contains("telesync") || n.contains("экранк")
                 || n.contains("телесинк") || n.contains("dragon money")
                 || n.range(of: "\\bts\\b", options: .regularExpression) != nil
             if !cam { return false }

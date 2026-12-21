@@ -1019,10 +1019,44 @@
     return fmt(ruLang, body);
   }
 
+  const CAMRIP_AUDIO_RE = /\bcamrip\b|\bhdcam\b|\bhdts\b|\bts\b|telesync|экранк|телесинк|dragon money/i;
+  const UNRELEASED_OR_CAM_BADGE_RE = /ожидании выхода|скоро|трейлер|анонс|camrip|\bhdcam\b|\bhdts\b|\bts\b|telesync|экранк|телесинк/i;
+
   function isCamripTranslator(tr) {
     if (!tr) return false;
     if (String(tr.camrip || '0') === '1') return true;
-    return /\bcamrip\b|\bts\b|telesync|экранк|телесинк|dragon money/i.test(String(tr.name || ''));
+    return CAMRIP_AUDIO_RE.test(String(tr.name || ''));
+  }
+
+  function isAllCamripAudioNames(names) {
+    if (!Array.isArray(names) || names.length === 0) return false;
+    const real = names.map(n => String(n || '').trim()).filter(n => n && n.toLowerCase() !== 'delete');
+    if (real.length === 0) return false;
+    return real.every(n => CAMRIP_AUDIO_RE.test(n));
+  }
+
+  function isUnreleasedOrCamripBadge(badge) {
+    return UNRELEASED_OR_CAM_BADGE_RE.test(String(badge || ''));
+  }
+
+  function classifyDatavexAvailability(html) {
+    const raw = String(html || '');
+    const mpIdx = raw.indexOf('makePlayer(');
+    if (mpIdx < 0) return 'none';
+    const block = raw.slice(mpIdx);
+    if (/\bblocked\s*:\s*true\b/.test(block)) return 'none';
+    if (/\bseasons\s*:\s*\[/.test(block)) return 'hd';
+    const srcIdx = block.indexOf('source:');
+    const srcBlock = srcIdx >= 0 ? block.slice(srcIdx) : block;
+    if (!/\b(?:hls|dash)\s*:\s*"https?:/.test(srcBlock)) return 'none';
+    const namesMatch = srcBlock.match(/\bnames\s*:\s*(\[[\s\S]*?\])/);
+    if (namesMatch) {
+      try {
+        const names = JSON.parse(namesMatch[1]);
+        if (isAllCamripAudioNames(names)) return 'camrip';
+      } catch (_) {}
+    }
+    return 'hd';
   }
 
   function matchPreferredAudio(translators, pref) {
@@ -1517,6 +1551,9 @@
     defaultPrefAudioForLang,
     formatAudioTrackName,
     isCamripTranslator,
+    isAllCamripAudioNames,
+    isUnreleasedOrCamripBadge,
+    classifyDatavexAvailability,
     matchPreferredAudio,
     matchPreferredQuality,
     matchPreferredSubtitle,

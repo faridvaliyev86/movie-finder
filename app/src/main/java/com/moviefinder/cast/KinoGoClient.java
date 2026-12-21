@@ -361,7 +361,7 @@ public final class KinoGoClient {
             res.put("cc", ccArr);
             res.put("qualities", qualitiesArr);
             res.put("maxQuality", maxQuality);
-            res.put("isCamrip", (maxQuality > 0 && maxQuality <= 480) || isAllCamripAudio(audioNames));
+            res.put("isCamrip", isAllCamripAudio(audioNames));
             return res;
         } catch (Exception e) {
             return null;
@@ -369,6 +369,8 @@ public final class KinoGoClient {
     }
 
     private static List<Integer> parseQualityByWidth(String block) {
+        // VenomPlayer embeds a constant width-override like qualityByWidth:{"864":480} on every title
+        // (including 1080p HD movies). Only treat it as an explicit quality list when it lists HD tiers.
         List<Integer> list = new ArrayList<>();
         String qStr = extractJsonContainerAfter(block, "qualityByWidth:", '{', '}');
         if (qStr == null || qStr.isEmpty()) return list;
@@ -382,21 +384,28 @@ public final class KinoGoClient {
                 }
             }
             list.sort((a, b) -> Integer.compare(b, a));
+            if (list.isEmpty() || list.get(0) < 720) {
+                list.clear();
+            }
         } catch (Exception ignored) {}
         return list;
     }
 
     private static boolean isAllCamripAudio(JSONArray audioNames) {
         if (audioNames == null || audioNames.length() == 0) return false;
+        int realCount = 0;
         for (int i = 0; i < audioNames.length(); i++) {
-            String n = audioNames.optString(i, "").toLowerCase(Locale.ROOT);
-            if (!(n.contains("camrip") || n.contains("telesync") || n.contains("экранк")
+            String n = audioNames.optString(i, "").trim().toLowerCase(Locale.ROOT);
+            if (n.isEmpty() || "delete".equals(n)) continue;
+            realCount++;
+            if (!(n.contains("camrip") || n.contains("hdcam") || n.contains("hdts")
+                || n.contains("telesync") || n.contains("экранк")
                 || n.contains("телесинк") || n.contains("dragon money")
                 || n.matches(".*\\bts\\b.*"))) {
                 return false;
             }
         }
-        return true;
+        return realCount > 0;
     }
 
     private static String matchJsString(Pattern pattern, String input) {

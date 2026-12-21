@@ -34,21 +34,42 @@ test('KinoGoParser converts SRT to WebVTT with optional timing offset', () => {
   assert.equal(vtt.includes('00:00:03.500 --> 00:00:06.000'), true);
 });
 
-test('KinoGoParser extracts real qualityByWidth and detects 480p CAMrip releases', () => {
+test('KinoGoParser detects CAMrip audio tracks without false-positives on VenomPlayer qualityByWidth override', () => {
   const camHtml = `
-    <script>makePlayer({title:"Рэй Ганн",source:{hls:"https://edge.example/master.m3u8",audio:{names:["Dragon Money Studio","Укр. Проф. багатоголосий"]},cc:[]},qualityByWidth:{"864":480}});</script>`;
-  const parsedCam = KinoGoParser.parseKinoGoEmbedHtml(camHtml, 'https://api.datavex.ws/embed/imdb/18270542');
+    <script>makePlayer({title:"Дюна: Часть третья",source:{hls:"https://edge.example/master.m3u8",audio:{names:["Dragon Money Studio","Рус. Дубл. (звук с TS)","Укр. Дуб. (TS)"]},cc:[]},qualityByWidth:{"864":480}});</script>`;
+  const parsedCam = KinoGoParser.parseKinoGoEmbedHtml(camHtml, 'https://api.datavex.ws/embed/imdb/tt31378509');
   assert.equal(parsedCam.found, true);
-  assert.deepEqual(parsedCam.qualities, [480]);
-  assert.equal(parsedCam.maxQuality, 480);
   assert.equal(parsedCam.isCamrip, true);
+
+  const realHdWithOverride = `
+    <script>makePlayer({title:"Дюна: Часть вторая",source:{hls:"https://edge.example/master.m3u8",dash:"https://edge.example/master.mpd",audio:{names:["Рус. Дублированный","Red Head Sound","delete"]},cc:[]},qualityByWidth:{"864":480}});</script>`;
+  const parsedHdOverride = KinoGoParser.parseKinoGoEmbedHtml(realHdWithOverride, 'https://api.datavex.ws/embed/imdb/tt15239678');
+  assert.equal(parsedHdOverride.found, true);
+  assert.deepEqual(parsedHdOverride.qualities, []);
+  assert.equal(parsedHdOverride.isCamrip, false);
 
   const hdHtml = `
     <script>makePlayer({title:"Dune",source:{hls:"https://edge.example/master.m3u8",dash:"https://edge.example/master.mpd",audio:{names:["Дубляж","Original (English)"]},cc:[]},qualityByWidth:{"1920":1080,"1280":720,"854":480}});</script>`;
-  const parsedHd = KinoGoParser.parseKinoGoEmbedHtml(hdHtml, 'https://api.datavex.ws/embed/imdb/1160419');
+  const parsedHd = KinoGoParser.parseKinoGoEmbedHtml(hdHtml, 'https://api.datavex.ws/embed/imdb/tt1160419');
   assert.deepEqual(parsedHd.qualities, [1080, 720, 480]);
   assert.equal(parsedHd.maxQuality, 1080);
   assert.equal(parsedHd.isCamrip, false);
+});
+
+test('ImdbEngine classifies Datavex availability and HDRezka unreleased/CAMrip badges cleanly', () => {
+  const imdb = require('../app/src/main/assets/imdb.js');
+  assert.equal(imdb.isUnreleasedOrCamripBadge('В ожидании выхода...'), true);
+  assert.equal(imdb.isUnreleasedOrCamripBadge('CAMRip'), true);
+  assert.equal(imdb.isUnreleasedOrCamripBadge('1 сезон, 6 серия'), false);
+  assert.equal(imdb.isUnreleasedOrCamripBadge(''), false);
+
+  const camHtml = `<script>makePlayer({blocked:false,source:{hls:"https://edge/m.m3u8",audio:{names:["Dragon Money Studio","Укр. Дуб. (TS)"]}}});</script>`;
+  const hdHtml = `<script>makePlayer({blocked:false,source:{hls:"https://edge/m.m3u8",audio:{names:["Рус. Дублированный","Eng.Original","delete"]}}});</script>`;
+  const seriesHtml = `<script>makePlayer({blocked:false,playlist:{seasons:[{season:1,episodes:[]}]}});</script>`;
+  assert.equal(imdb.classifyDatavexAvailability(camHtml), 'camrip');
+  assert.equal(imdb.classifyDatavexAvailability(hdHtml), 'hd');
+  assert.equal(imdb.classifyDatavexAvailability(seriesHtml), 'hd');
+  assert.equal(imdb.classifyDatavexAvailability('<html>404</html>'), 'none');
 });
 
 test('ImdbEngine detects CAMrip translators and skips them when HD tracks exist', () => {
