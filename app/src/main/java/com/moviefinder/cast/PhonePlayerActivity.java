@@ -765,6 +765,14 @@ public final class PhonePlayerActivity extends AppCompatActivity {
                     showHud("+10s");
                     return true;
                 }
+                if (isLiveStream && (code == android.view.KeyEvent.KEYCODE_CHANNEL_UP || code == android.view.KeyEvent.KEYCODE_CHANNEL_DOWN)) {
+                    if (code == android.view.KeyEvent.KEYCODE_CHANNEL_UP && hasNext) {
+                        requestEpisodeSwitch("nextEpisode");
+                    } else if (code == android.view.KeyEvent.KEYCODE_CHANNEL_DOWN && hasPrev) {
+                        requestEpisodeSwitch("prevEpisode");
+                    }
+                    return true;
+                }
                 if (code == android.view.KeyEvent.KEYCODE_MEDIA_NEXT && hasNext) {
                     requestEpisodeSwitch("nextEpisode");
                     return true;
@@ -824,8 +832,12 @@ public final class PhonePlayerActivity extends AppCompatActivity {
                     }
                     if (code == android.view.KeyEvent.KEYCODE_DPAD_LEFT) {
                         if (isLiveStream) {
-                            setControlsVisible(true);
-                            focusDefaultPlayerControl();
+                            if (hasPrev) {
+                                requestEpisodeSwitch("prevEpisode");
+                            } else {
+                                setControlsVisible(true);
+                                focusDefaultPlayerControl();
+                            }
                             return true;
                         }
                         int rep = event.getRepeatCount();
@@ -837,8 +849,12 @@ public final class PhonePlayerActivity extends AppCompatActivity {
                     }
                     if (code == android.view.KeyEvent.KEYCODE_DPAD_RIGHT) {
                         if (isLiveStream) {
-                            setControlsVisible(true);
-                            focusDefaultPlayerControl();
+                            if (hasNext) {
+                                requestEpisodeSwitch("nextEpisode");
+                            } else {
+                                setControlsVisible(true);
+                                focusDefaultPlayerControl();
+                            }
                             return true;
                         }
                         int rep = event.getRepeatCount();
@@ -1874,6 +1890,8 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         if (speedBtn != null) speedBtn.setVisibility(live ? View.GONE : View.VISIBLE);
         if (subBtn != null) subBtn.setVisibility((live && subtitles.isEmpty()) ? View.GONE : View.VISIBLE);
         if (subStyleBtn != null) subStyleBtn.setVisibility((live && subtitles.isEmpty()) ? View.GONE : View.VISIBLE);
+        if (prevBtn != null) prevBtn.setText(live ? tr("Prev Ch", "Пред. канал") : tr("Prev", "Пред."));
+        if (nextBtn != null) nextBtn.setText(live ? tr("Next Ch", "След. канал") : tr("Next", "След."));
     }
 
     /**
@@ -2735,7 +2753,9 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         long fromDurSec = player != null && player.getDuration() > 0 ? player.getDuration() / 1000L : 0L;
         String reqId = "sw" + (switchSeq++);
         pendingSwitchReqId = reqId;
-        setLoadingVisible(true, tr("Loading episode...", "Загрузка серии..."));
+        setLoadingVisible(true, isLiveStream
+            ? tr("Switching channel...", "Переключение канала...")
+            : tr("Loading episode...", "Загрузка серии..."));
         scheduleSwitchTimeout(reqId);
         try {
             JSONObject payload = new JSONObject();
@@ -2788,7 +2808,12 @@ public final class PhonePlayerActivity extends AppCompatActivity {
                 setLoadingVisible(false, null);
                 return;
             }
+            streamUrl = nextUrl;
             fallbackUrl = p.optString("fallbackUrl", "");
+            triedFallback = false;
+            triedStreamIndices.clear();
+            liveBehindEdge = false;
+            if (isLiveStream) updateLiveBadgeStyle();
             if (p.has("referer")) {
                 referer = p.optString("referer", "");
             }

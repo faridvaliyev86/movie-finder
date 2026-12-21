@@ -644,7 +644,8 @@ body.is-tv .nf-sheet-option {
 
 body.is-tv #settingsDialog,
 body.is-tv #inputDialog,
-body.is-tv #tvSelectDialog {
+body.is-tv #tvSelectDialog,
+body.is-tv #tvExitDialog {
   max-width: 560px;
   width: 86vw;
   max-height: 84vh;
@@ -654,11 +655,13 @@ body.is-tv #tvSelectDialog {
 }
 
 body.is-tv #inputDialog,
-body.is-tv #tvSelectDialog {
+body.is-tv #tvSelectDialog,
+body.is-tv #tvExitDialog {
   max-width: 440px;
 }
 
-body.is-tv #tvSelectDialog::backdrop {
+body.is-tv #tvSelectDialog::backdrop,
+body.is-tv #tvExitDialog::backdrop {
   background: rgba(0, 0, 0, 0.80);
 }
 

@@ -523,9 +523,14 @@
       liveCastHint: 'Casting live channel to {tv}',
       livePlaylistSaved: 'Playlist updated ({n} channels)',
       liveLoading: 'Loading channels...',
+      liveVerifyingHd: 'Checking live HD channels (720p+)...',
       liveAddedFav: 'Added to Live TV favorites',
       liveRemovedFav: 'Removed from Live TV favorites',
-      liveFavEmpty: 'Tap the star on any channel to save it here.'
+      liveFavEmpty: 'Tap the star on any channel to save it here.',
+      tvExitTitle: 'Exit Movie Finder?',
+      tvExitMessage: 'Are you sure you want to close the app?',
+      tvExitStay: 'Stay',
+      tvExitQuit: 'Exit'
     },
     ru: {
       appTitle: 'Movie Finder',
@@ -1037,9 +1042,14 @@
       liveCastHint: 'Трансляция канала на {tv}',
       livePlaylistSaved: 'Плейлист обновлён ({n} каналов)',
       liveLoading: 'Загрузка каналов...',
+      liveVerifyingHd: 'Проверка HD каналов (720p+)...',
       liveAddedFav: 'Канал добавлен в избранное',
       liveRemovedFav: 'Канал удалён из избранного',
-      liveFavEmpty: 'Нажмите ★ на любом канале, чтобы сохранить сюда.'
+      liveFavEmpty: 'Нажмите ★ на любом канале, чтобы сохранить сюда.',
+      tvExitTitle: 'Выйти из Movie Finder?',
+      tvExitMessage: 'Вы уверены, что хотите закрыть приложение?',
+      tvExitStay: 'Остаться',
+      tvExitQuit: 'Выйти'
     }
   };
 

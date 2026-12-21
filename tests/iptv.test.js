@@ -51,10 +51,12 @@ test('IptvEngine.getChannelInitials creates compact 2-char badge labels', () => 
   assert.equal(Iptv.getChannelInitials(''), 'TV');
 });
 
-test('IptvEngine merges curated AZ streams ahead of @SD iptv-org duplicates and skips YouTube links', () => {
+test('IptvEngine filters out @SD / <720p streams and merges curated HD AZ streams ahead of backups', () => {
   const m3u = [
     '#EXTM3U',
-    '#EXTINF:-1 tvg-id="ARB24.az@SD" group-title="News",ARB 24',
+    '#EXTINF:-1 tvg-id="ARB24.az@SD" group-title="News",ARB 24 (576p)',
+    'https://az.tvstream.az/hls/stream5/sd.m3u8',
+    '#EXTINF:-1 tvg-id="ARB24.az@HD" group-title="News",ARB 24 (1080p)',
     '#EXTVLCOPT:http-user-agent=TestUA/1.0',
     'https://az.tvstream.az/hls/stream5/stream.m3u8',
     '#EXTINF:-1 tvg-id="MTV.az",MTV Azerbaijan',
@@ -64,12 +66,14 @@ test('IptvEngine merges curated AZ streams ahead of @SD iptv-org duplicates and 
   const remote = Iptv.parseM3u(m3u, 'az');
   assert.equal(remote.length, 1);
   assert.equal(remote[0].id, 'arb24.az');
+  assert.equal(remote[0].streams[0].url, 'https://az.tvstream.az/hls/stream5/stream.m3u8');
+  assert.equal(remote[0].heightHint, 1080);
 
   const merged = Iptv.mergeChannels([Iptv.getCuratedChannels('az'), remote]);
   const arb24 = merged.find(c => c.id === 'arb24.az');
   assert.ok(arb24);
   assert.equal(arb24.streams.length, 2);
-  assert.equal(arb24.streams[0].url, 'http://erlyvideo.izone.az:80/arb24/mono.m3u8');
+  assert.equal(arb24.streams[0].url, 'http://erlyvideo.izone.az:80/arb24/index.m3u8');
   assert.equal(arb24.streams[1].url, 'https://az.tvstream.az/hls/stream5/stream.m3u8');
   assert.equal(arb24.streams[1].userAgent, 'TestUA/1.0');
 });
@@ -117,12 +121,11 @@ test('IptvEngine.parseM3u handles commas inside quoted http-user-agent attribute
   assert.ok(channels[0].streams[0].userAgent.includes('KHTML, like Gecko'));
 });
 
-test('IptvEngine provides curated Sports, Documentary/Nature, and Movies channels all with HTTPS logos', () => {
+test('IptvEngine provides curated HD Sports, Documentary/Nature, and Movies channels all with HTTPS logos', () => {
   const sports = Iptv.getCuratedChannels('sports');
   const docs = Iptv.getCuratedChannels('documentary');
   const movies = Iptv.getCuratedChannels('movies');
   assert.ok(sports.map(c => c.id).includes('cbcsport.az'));
-  assert.ok(sports.map(c => c.id).includes('idmantv.az'));
   assert.ok(sports.map(c => c.id).includes('trt1.tr'));
   assert.ok(sports.map(c => c.id).includes('match.ru'));
   assert.ok(sports.map(c => c.id).includes('varzeshtv.ir'));
@@ -138,4 +141,6 @@ test('IptvEngine provides curated Sports, Documentary/Nature, and Movies channel
       assert.ok(ch.streams.length > 0, `Missing streams on ${srcId}/${ch.id}`);
     }
   }
+  assert.equal(Iptv.parseHlsMaxHeight('#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=3000000,RESOLUTION=1920x1080\nhigh.m3u8\n', ''), 1080);
+  assert.equal(Iptv.parseHlsMaxHeight('#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=1024x576\nsd.m3u8\n', ''), 576);
 });

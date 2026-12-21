@@ -2381,6 +2381,11 @@
   let syncTvSidebarState = () => {};
 
   window.__handleBack = () => {
+    const tvExitDlg = document.getElementById('tvExitDialog');
+    if (tvExitDlg && tvExitDlg.open) {
+      tvExitDlg.close();
+      return true;
+    }
     const tvSelDlg = document.getElementById('tvSelectDialog');
     if (tvSelDlg && tvSelDlg.open) {
       tvSelDlg.close();
@@ -2433,9 +2438,14 @@
       if (window.TvNav) window.TvNav.focusFirst(els.viewFind);
       return true;
     }
-    // On TV Home, first Back jumps to the left sidebar (like Netflix/YouTube TV); second Back exits
-    if (document.body && document.body.classList.contains('is-tv') && window.TvNav && !window.TvNav.isInSidebar()) {
-      if (window.TvNav.focusSidebar()) return true;
+    // On TV Home: first Back jumps to left sidebar, second Back opens Exit confirmation modal
+    if (document.body && document.body.classList.contains('is-tv')) {
+      if (window.TvNav && !window.TvNav.isInSidebar() && window.TvNav.focusSidebar()) {
+        return true;
+      }
+      if (typeof openTvExitDialog === 'function' && openTvExitDialog()) {
+        return true;
+      }
     }
     return false;
   };
@@ -2885,6 +2895,10 @@
     };
     try {
       const payload = JSON.parse(payloadJson || '{}');
+      if (liveState && liveState.activeChannel && (action === 'nextEpisode' || action === 'prevEpisode')) {
+        await handleSeamlessLiveChannelSwitch(action === 'nextEpisode' ? 1 : -1, deliver);
+        return;
+      }
       if (!currentMovie) {
         deliver({ error: 'No active title' });
         return;
@@ -2965,8 +2979,18 @@
   window.__phonePlayerAction = (action, payloadJson) => {
     try {
       const payload = JSON.parse(payloadJson || '{}');
+      if (action === 'closed' && liveState) {
+        liveState.activeChannel = null;
+      }
       if (payload.failedUrl && typeof markLiveHealth === 'function') {
         markLiveHealth(payload.failedUrl, 'dead');
+        if (liveState && liveState.verifiedBySource) {
+          for (const entry of liveState.verifiedBySource.values()) {
+            if (entry && Array.isArray(entry.channels)) {
+              entry.channels = entry.channels.filter(c => !(c.streams && c.streams.every(s => liveState.healthMap[s.url] === 'dead')));
+            }
+          }
+        }
         if (activeTab === 'live') renderLiveChannels();
       }
       if (payload.positionSec >= 1 && payload.mediaKey) {
@@ -5808,6 +5832,7 @@
 
   function launchCurrentMovieOnPhone(resumeSec) {
     if (!currentMovie) return;
+    if (liveState) liveState.activeChannel = null;
     if (trySmartOfflinePlay('phone')) return;
     if (currentMovie.streams.length === 0) return;
     const chosen = currentMovie.streams[currentMovie.selectedQualityIndex] || currentMovie.streams[0];
@@ -8495,6 +8520,7 @@
     query: '',
     hideDead: true,
     cacheBySource: new Map(),
+    verifiedBySource: new Map(),
     favMap: null,
     healthMap: Object.create(null),
     healthMeta: Object.create(null),
@@ -8503,8 +8529,12 @@
     autoVerifySeq: 0,
     launchInFlight: false,
     loadingSafetyTimer: null,
-    searchTimer: null
+    searchTimer: null,
+    activeChannel: null,
+    activeList: [],
+    activeIndex: -1
   };
+  const LIVE_VERIFIED_TTL_MS = 20 * 60 * 1000;
 
   function loadLiveHealthCache() {
     try {
@@ -8720,7 +8750,7 @@
     return s.url + sep + frags.join('&');
   }
 
-  async function launchLiveChannel(ch) {
+  async function launchLiveChannel(ch, channelList) {
     if (!ch || !Array.isArray(ch.streams) || !ch.streams.length || liveState.launchInFlight) return;
     const mySeq = (liveState.launchSeq || 0) + 1;
     liveState.launchSeq = mySeq;
@@ -8766,11 +8796,17 @@
       }
 
       if (native && native.playOnPhoneV5) {
+        const list = Array.isArray(channelList) && channelList.length ? channelList : getDisplayedLiveChannels();
+        const idx = list.findIndex(item => item && item.id === ch.id);
+        liveState.activeList = list.slice();
+        liveState.activeIndex = idx >= 0 ? idx : 0;
+        liveState.activeChannel = ch;
+        const canZap = liveState.activeList.length > 1;
         const usableStreams = [chosen].concat(
           ch.streams.filter(s => s && s !== chosen && liveState.healthMap[s.url] !== 'dead')
         );
-        const streamList = usableStreams.map((s, idx) => ({
-          quality: usableStreams.length > 1 ? ('Stream ' + (idx + 1)) : 'Live',
+        const streamList = usableStreams.map((s, idx2) => ({
+          quality: usableStreams.length > 1 ? ('Stream ' + (idx2 + 1)) : (ch.verifiedHeight ? (ch.verifiedHeight + 'p') : 'Live'),
           url: buildLivePlayerUrl(s),
           mp4Url: ''
         }));
@@ -8788,8 +8824,8 @@
           '[]',
           -1,
           0,
-          false,
-          false,
+          canZap,
+          canZap,
           '',
           '',
           false,
@@ -8809,18 +8845,85 @@
     }
   }
 
-  function renderLiveChannels() {
-    if (!els.liveChannelGrid || !iptv) return;
-    const all = liveState.cacheBySource.get(liveState.sourceId)
-      || (liveState.sourceId === 'favorites' ? Object.values(loadLiveFavs()) : []);
+  async function handleSeamlessLiveChannelSwitch(delta, deliver) {
+    const list = Array.isArray(liveState.activeList) ? liveState.activeList : [];
+    if (list.length <= 1) {
+      deliver({ error: t('liveStreamFailed') });
+      return;
+    }
+    const len = list.length;
+    const startIdx = liveState.activeIndex >= 0 ? liveState.activeIndex : 0;
+    const maxTries = Math.min(len - 1, 6);
+    for (let step = 1; step <= maxTries; step++) {
+      const nextIdx = (startIdx + delta * step + len * 10) % len;
+      const nextCh = list[nextIdx];
+      if (!nextCh || !Array.isArray(nextCh.streams) || !nextCh.streams.length) continue;
+      let chosen = null;
+      for (const cand of nextCh.streams) {
+        if (!cand || !cand.url || liveState.healthMap[cand.url] === 'dead') continue;
+        if (liveState.healthMap[cand.url] === 'ok' || await probeLiveUrl(cand.url, 3200)) {
+          chosen = cand;
+          break;
+        }
+      }
+      if (!chosen) continue;
+      liveState.activeIndex = nextIdx;
+      liveState.activeChannel = nextCh;
+      const usableStreams = [chosen].concat(
+        nextCh.streams.filter(s => s && s !== chosen && liveState.healthMap[s.url] !== 'dead')
+      );
+      const streamList = usableStreams.map((s, idx2) => ({
+        quality: usableStreams.length > 1 ? ('Stream ' + (idx2 + 1)) : (nextCh.verifiedHeight ? (nextCh.verifiedHeight + 'p') : 'Live'),
+        url: buildLivePlayerUrl(s),
+        mp4Url: ''
+      }));
+      deliver({
+        streamUrl: buildLivePlayerUrl(chosen),
+        fallbackUrl: '',
+        referer: chosen.referer || '',
+        title: nextCh.name,
+        streamsJson: JSON.stringify(streamList),
+        qualityIndex: 0,
+        translatorsJson: '[]',
+        translatorId: '',
+        subtitlesJson: '[]',
+        subtitleIndex: -1,
+        hasPrev: len > 1,
+        hasNext: len > 1,
+        mediaKey: '',
+        resumeMs: 0
+      });
+      return;
+    }
+    deliver({ error: t('liveStreamFailed') });
+  }
+
+  function getDisplayedLiveChannels() {
+    if (!iptv) return [];
+    const srcId = liveState.sourceId;
+    let pool = [];
+    if (srcId === 'favorites') {
+      pool = Object.values(loadLiveFavs());
+    } else if (srcId === 'custom') {
+      pool = liveState.cacheBySource.get('custom') || [];
+    } else {
+      const ver = liveState.verifiedBySource.get(srcId);
+      pool = (ver && Array.isArray(ver.channels)) ? ver.channels : [];
+    }
     const favMap = loadLiveFavs();
-    const filtered = iptv.filterChannels(all, {
+    return iptv.filterChannels(pool, {
       query: liveState.query,
-      onlyFavorites: liveState.sourceId === 'favorites',
+      onlyFavorites: srcId === 'favorites',
       favIds: Object.keys(favMap),
       hideDead: liveState.hideDead,
       healthMap: liveState.healthMap
     });
+  }
+
+  function renderLiveChannels() {
+    if (!els.liveChannelGrid || !iptv) return;
+    const favMap = loadLiveFavs();
+    const filtered = getDisplayedLiveChannels();
 
     const focusedChId = (isTvMode && document.activeElement && document.activeElement.dataset)
       ? (document.activeElement.dataset.liveId || '')
@@ -8854,6 +8957,7 @@
         img.src = ch.logo;
         img.alt = '';
         img.loading = 'lazy';
+        img.decoding = 'async';
         img.addEventListener('error', () => {
           img.remove();
           logoWrap.classList.add('is-fallback');
@@ -8873,13 +8977,21 @@
       title.textContent = ch.name;
 
       body.appendChild(title);
-      if (ch.group) {
+      if (ch.group || ch.verifiedHeight) {
         const meta = document.createElement('div');
         meta.className = 'live-card-meta';
-        const grp = document.createElement('span');
-        grp.className = 'live-card-group';
-        grp.textContent = ch.group;
-        meta.appendChild(grp);
+        if (ch.verifiedHeight >= 720) {
+          const resBadge = document.createElement('span');
+          resBadge.className = 'live-res-badge' + (ch.verifiedHeight >= 1080 ? ' is-fhd' : '');
+          resBadge.textContent = ch.verifiedHeight >= 1080 ? '1080p' : '720p';
+          meta.appendChild(resBadge);
+        }
+        if (ch.group) {
+          const grp = document.createElement('span');
+          grp.className = 'live-card-group';
+          grp.textContent = ch.group;
+          meta.appendChild(grp);
+        }
         body.appendChild(meta);
       }
 
@@ -8898,12 +9010,12 @@
       card.appendChild(body);
       card.appendChild(favBtn);
 
-      card.addEventListener('click', () => launchLiveChannel(ch));
+      card.addEventListener('click', () => launchLiveChannel(ch, visible));
       card.__tvLongPressFn = () => toggleLiveFavorite(ch);
       card.addEventListener('keydown', (ev) => {
         if (ev.key === 'Enter' || ev.key === ' ') {
           ev.preventDefault();
-          launchLiveChannel(ch);
+          launchLiveChannel(ch, visible);
         }
       });
 
@@ -8917,50 +9029,72 @@
     }
   }
 
-  async function autoVerifyVisibleLiveChannels(sourceId) {
-    if (!iptv || sourceId === 'favorites' || sourceId === 'custom') return;
-    const seq = ++liveState.autoVerifySeq;
-    const all = liveState.cacheBySource.get(sourceId) || [];
-    const unchecked = all.filter(ch =>
-      Array.isArray(ch.streams) && ch.streams.length > 0
-      && !ch.streams.some(s => liveState.healthMap[s.url] === 'ok')
-      && !ch.streams.every(s => liveState.healthMap[s.url] === 'dead')
-    ).slice(0, 36);
-    if (!unchecked.length) return;
-    for (let i = 0; i < unchecked.length; i += 6) {
-      if (seq !== liveState.autoVerifySeq || liveState.sourceId !== sourceId || activeTab !== 'live') return;
-      const batch = unchecked.slice(i, i + 6);
-      const deadIds = [];
-      await Promise.all(batch.map(async (ch) => {
-        const ok = await probeChannelAlive(ch);
-        if (!ok && ch.id) deadIds.push(ch.id);
-      }));
-      if (deadIds.length && seq === liveState.autoVerifySeq && liveState.sourceId === sourceId && activeTab === 'live' && els.liveChannelGrid) {
-        let removedFocused = false;
-        let neighbor = null;
-        for (const id of deadIds) {
-          const card = els.liveChannelGrid.querySelector('.live-card[data-live-id="' + CSS.escape(id) + '"]');
-          if (!card) continue;
-          if (card.classList.contains('tv-focus')) {
-            removedFocused = true;
-            neighbor = card.nextElementSibling || card.previousElementSibling;
-          }
-          card.remove();
-        }
-        const rem = els.liveChannelGrid.querySelectorAll('.live-card').length;
-        if (els.liveStatusMsg) {
-          els.liveStatusMsg.textContent = rem > 0
-            ? (t('liveChannelCount', { n: rem }) + (isTvMode ? ('  ·  ' + t('liveTvFavHint')) : ''))
-            : t('liveEmpty');
-        }
-        if (removedFocused && isTvMode && window.TvNav) {
-          const fb = (neighbor && neighbor.isConnected)
-            ? neighbor
-            : (els.liveChannelGrid.querySelector('.live-card') || els.liveCategoriesRow.querySelector('.nf-pill.is-active'));
-          if (fb) window.TvNav.focusElement(fb, false);
-        }
+  async function probeLiveBatchHd(candidates) {
+    if (!Array.isArray(candidates) || !candidates.length) return {};
+    if (native && native.probeLiveChannels) {
+      try {
+        const payload = candidates.map(ch => ({
+          id: ch.id,
+          curated: Boolean(ch.curated),
+          streams: (ch.streams || []).slice(0, 3).map(s => ({
+            url: s.url,
+            referer: s.referer || '',
+            userAgent: s.userAgent || '',
+            heightHint: Number(s.heightHint || ch.heightHint) || 0
+          }))
+        }));
+        const raw = await callNativeAsync(id => native.probeLiveChannels(id, JSON.stringify(payload), 720));
+        return JSON.parse(raw || '{}') || {};
+      } catch (_) {
+        return {};
       }
     }
+    // Fallback JS prober when running outside Android
+    const out = {};
+    for (let i = 0; i < candidates.length; i += 6) {
+      const slice = candidates.slice(i, i + 6);
+      await Promise.all(slice.map(async (ch) => {
+        for (const s of (ch.streams || []).slice(0, 2)) {
+          if (!s || !s.url) continue;
+          const ok = await probeLiveUrl(s.url, 3500);
+          if (ok) {
+            out[ch.id] = { id: ch.id, ok: true, url: s.url, height: Number(s.heightHint || ch.heightHint) || 720 };
+            break;
+          }
+        }
+      }));
+    }
+    return out;
+  }
+
+  function applyVerifiedProbeResults(candidates, probeMap) {
+    const verified = [];
+    for (const ch of candidates) {
+      const res = probeMap && probeMap[ch.id];
+      if (!res || !res.ok || !res.url) {
+        for (const s of (ch.streams || [])) markLiveHealth(s.url, 'dead');
+        continue;
+      }
+      const h = Number(res.height) || 720;
+      if (h < 720) continue;
+      markLiveHealth(res.url, 'ok');
+      const bestStream = ch.streams.find(s => s.url === res.url) || ch.streams[0];
+      const orderedStreams = [bestStream].concat(ch.streams.filter(s => s !== bestStream));
+      verified.push(Object.assign({}, ch, {
+        verifiedHeight: h,
+        streams: orderedStreams
+      }));
+    }
+    verified.sort((a, b) => {
+      const ac = a.curated ? 1 : 0;
+      const bc = b.curated ? 1 : 0;
+      if (ac !== bc) return bc - ac;
+      const ah = a.verifiedHeight || 0;
+      const bh = b.verifiedHeight || 0;
+      if (ah !== bh) return bh - ah;
+      return 0;
+    });
+    return verified;
   }
 
   async function openLiveTvTab() {
@@ -8972,42 +9106,111 @@
     }
     renderLiveCategoryChips();
     const mySource = liveState.sourceId;
-    if (mySource === 'custom' && !getCustomIptvUrl()) {
-      renderLiveChannels();
-      return;
-    }
-    if (!liveState.cacheBySource.has(mySource) && mySource !== 'favorites') {
-      if (els.liveStatusMsg) {
-        els.liveStatusMsg.hidden = false;
-        els.liveStatusMsg.textContent = t('liveLoading');
-      }
-      if (els.liveChannelGrid) els.liveChannelGrid.textContent = '';
-      try {
-        await loadLiveSource(mySource);
-      } catch (err) {
-        if (liveState.sourceId === mySource && els.liveStatusMsg) {
-          els.liveStatusMsg.textContent = t('toastConnectionError');
-        }
+    if (mySource === 'favorites' || mySource === 'custom') {
+      if (mySource === 'custom' && !getCustomIptvUrl()) {
+        renderLiveChannels();
         return;
       }
+      if (mySource === 'custom' && !liveState.cacheBySource.has('custom')) {
+        if (els.liveStatusMsg) {
+          els.liveStatusMsg.hidden = false;
+          els.liveStatusMsg.textContent = t('liveLoading');
+        }
+        if (els.liveChannelGrid) els.liveChannelGrid.textContent = '';
+        try { await loadLiveSource('custom'); } catch (_) {}
+      }
+      if (liveState.sourceId === mySource) {
+        renderLiveChannels();
+        if (isTvMode && activeTab === 'live' && window.TvNav) window.TvNav.refresh();
+      }
+      return;
     }
-    if (liveState.sourceId === mySource) {
+
+    const cachedVer = liveState.verifiedBySource.get(mySource);
+    if (cachedVer && (Date.now() - cachedVer.ts) < LIVE_VERIFIED_TTL_MS) {
       renderLiveChannels();
       if (isTvMode && activeTab === 'live' && window.TvNav) window.TvNav.refresh();
-      autoVerifyVisibleLiveChannels(mySource);
+      return;
     }
+
+    const seq = ++liveState.autoVerifySeq;
+    if (els.liveStatusMsg) {
+      els.liveStatusMsg.hidden = false;
+      els.liveStatusMsg.textContent = t('liveVerifyingHd');
+    }
+    if (els.liveChannelGrid) els.liveChannelGrid.textContent = '';
+
+    let rawAll = [];
+    try {
+      rawAll = await loadLiveSource(mySource);
+    } catch (_) {
+      if (seq === liveState.autoVerifySeq && liveState.sourceId === mySource && els.liveStatusMsg) {
+        els.liveStatusMsg.textContent = t('toastConnectionError');
+      }
+      return;
+    }
+    if (seq !== liveState.autoVerifySeq || liveState.sourceId !== mySource) return;
+
+    const curatedList = rawAll.filter(ch => ch && ch.curated);
+    const communityList = rawAll
+      .filter(ch => ch && !ch.curated && (!ch.heightHint || ch.heightHint >= 720))
+      .sort((a, b) => (b.heightHint || 0) - (a.heightHint || 0))
+      .slice(0, 40);
+
+    const verifiedMap = new Map();
+    const commitVerified = () => {
+      const arr = Array.from(verifiedMap.values()).sort((a, b) => {
+        const ac = a.curated ? 1 : 0;
+        const bc = b.curated ? 1 : 0;
+        if (ac !== bc) return bc - ac;
+        const ah = a.verifiedHeight || 0;
+        const bh = b.verifiedHeight || 0;
+        if (ah !== bh) return bh - ah;
+        return 0;
+      });
+      liveState.verifiedBySource.set(mySource, { ts: Date.now(), channels: arr });
+      if (seq === liveState.autoVerifySeq && liveState.sourceId === mySource) {
+        renderLiveChannels();
+        if (isTvMode && activeTab === 'live' && window.TvNav) window.TvNav.refresh();
+      }
+    };
+
+    // Phase 1: Verify curated HD channels first (~1-2s) so top 1080p channels appear fast
+    if (curatedList.length) {
+      const p1 = await probeLiveBatchHd(curatedList);
+      if (seq !== liveState.autoVerifySeq || liveState.sourceId !== mySource) return;
+      for (const ch of applyVerifiedProbeResults(curatedList, p1)) {
+        verifiedMap.set(ch.id, ch);
+      }
+      if (verifiedMap.size > 0) commitVerified();
+    }
+
+    // Phase 2: Verify community HD candidates in parallel batches and only append live >=720p channels
+    if (communityList.length) {
+      if (els.liveStatusMsg && verifiedMap.size === 0) {
+        els.liveStatusMsg.textContent = t('liveVerifyingHd');
+      }
+      for (let i = 0; i < communityList.length; i += 20) {
+        if (seq !== liveState.autoVerifySeq || liveState.sourceId !== mySource) return;
+        const batch = communityList.slice(i, i + 20).filter(ch => !verifiedMap.has(ch.id));
+        if (!batch.length) continue;
+        const p2 = await probeLiveBatchHd(batch);
+        if (seq !== liveState.autoVerifySeq || liveState.sourceId !== mySource) return;
+        let added = 0;
+        for (const ch of applyVerifiedProbeResults(batch, p2)) {
+          if (!verifiedMap.has(ch.id)) {
+            verifiedMap.set(ch.id, ch);
+            added++;
+          }
+        }
+        if (added > 0) commitVerified();
+      }
+    }
+    commitVerified();
   }
 
   async function checkVisibleLiveChannels() {
     if (!iptv || liveState.isChecking) return;
-    const all = liveState.cacheBySource.get(liveState.sourceId)
-      || (liveState.sourceId === 'favorites' ? Object.values(loadLiveFavs()) : []);
-    const candidates = iptv.filterChannels(all, {
-      query: liveState.query,
-      onlyFavorites: liveState.sourceId === 'favorites',
-      favIds: Object.keys(loadLiveFavs())
-    }).slice(0, 36);
-    if (!candidates.length) return;
     liveState.isChecking = true;
     if (els.liveCheckBtn) {
       if (isTvMode && els.liveCheckBtn.classList.contains('tv-focus') && window.TvNav) {
@@ -9015,26 +9218,14 @@
       }
       els.liveCheckBtn.disabled = true;
     }
-    if (els.liveStatusMsg) {
-      els.liveStatusMsg.hidden = false;
-      els.liveStatusMsg.textContent = t('liveCheckingStreams', { n: candidates.length });
-    }
-    let liveCount = 0;
-    let deadCount = 0;
-    for (let i = 0; i < candidates.length; i += 6) {
-      const batch = candidates.slice(i, i + 6);
-      await Promise.all(batch.map(async (ch) => {
-        const ok = await probeChannelAlive(ch);
-        if (ok) liveCount++;
-        else deadCount++;
-      }));
-    }
-    liveState.hideDead = true;
-    liveState.isChecking = false;
-    if (els.liveCheckBtn) els.liveCheckBtn.disabled = false;
-    renderLiveChannels();
-    if (els.liveStatusMsg) {
-      els.liveStatusMsg.textContent = t('liveCheckedStats', { live: liveCount, dead: deadCount });
+    try {
+      const srcId = liveState.sourceId;
+      liveState.verifiedBySource.delete(srcId);
+      liveState.cacheBySource.delete(srcId);
+      await openLiveTvTab();
+    } finally {
+      liveState.isChecking = false;
+      if (els.liveCheckBtn) els.liveCheckBtn.disabled = false;
     }
   }
 
@@ -10283,6 +10474,36 @@
       renderFeaturedHero([item]);
     }, 380);
   };
+  const tvExitDialog = document.getElementById('tvExitDialog');
+  const tvExitStayBtn = document.getElementById('tvExitStayBtn');
+  const tvExitQuitBtn = document.getElementById('tvExitQuitBtn');
+  function openTvExitDialog() {
+    if (!tvExitDialog) return false;
+    if (tvExitDialog.open) return true;
+    try {
+      tvExitDialog.showModal();
+      if (tvExitStayBtn && window.TvNav) {
+        requestAnimationFrame(() => window.TvNav.focusElement(tvExitStayBtn, false));
+      }
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+  if (tvExitDialog) {
+    if (tvExitStayBtn) tvExitStayBtn.addEventListener('click', () => tvExitDialog.close());
+    if (tvExitQuitBtn) tvExitQuitBtn.addEventListener('click', () => {
+      tvExitDialog.close();
+      if (native && native.exitApp) native.exitApp();
+    });
+    tvExitDialog.addEventListener('close', () => {
+      if (window.TvNav) requestAnimationFrame(() => window.TvNav.focusSidebar());
+    });
+    tvExitDialog.addEventListener('click', (e) => {
+      if (e.target === tvExitDialog) tvExitDialog.close();
+    });
+  }
+
   const tvSelectDialog = document.getElementById('tvSelectDialog');
   const tvSelectTitle = document.getElementById('tvSelectTitle');
   const tvSelectList = document.getElementById('tvSelectList');

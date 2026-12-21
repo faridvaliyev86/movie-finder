@@ -2076,6 +2076,24 @@ body.is-web .web-hide {
   color: var(--nf-text-3);
 }
 
+.live-res-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  background: rgba(255, 255, 255, 0.12);
+  color: rgba(255, 255, 255, 0.88);
+  flex-shrink: 0;
+}
+
+.live-res-badge.is-fhd {
+  background: rgba(229, 9, 20, 0.28);
+  color: #ffffff;
+}
+
 .live-badge {
   display: inline-block;
   padding: 1px 6px;

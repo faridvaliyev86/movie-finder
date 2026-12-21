@@ -56,17 +56,6 @@
         streams: [{ url: 'https://cbcsports-live.lg.mncdn.com/cbcsports_live/cbcsports/playlist.m3u8', referer: '', userAgent: '' }]
       },
       {
-        id: 'idmantv.az',
-        name: 'İdman TV',
-        logo: 'https://yodaplayer.yodacdn.net/idman/idman_logo.png',
-        group: 'Sports',
-        sourceId: 'sports',
-        streams: [
-          { url: 'https://str2.yodacdn.net/idmantele/index.m3u8', referer: '', userAgent: '' },
-          { url: 'https://str.yodacdn.net/idmantele/index.m3u8', referer: '', userAgent: '' }
-        ]
-      },
-      {
         id: 'trt1.tr',
         name: 'TRT 1',
         logo: 'https://i.imgur.com/j786OLG.png',
@@ -89,23 +78,12 @@
         ]
       },
       {
-        id: 'matchpremier.ru',
-        name: 'Матч! Премьер',
-        logo: 'https://i.imgur.com/GQPyHYK.png',
-        group: 'Sports',
-        sourceId: 'sports',
-        streams: [
-          { url: 'http://185.23.80.23:8080/MATCH_PREMIER/index.m3u8', referer: '', userAgent: '' }
-        ]
-      },
-      {
         id: 'matchfootball3.ru',
         name: 'Матч! Футбол 3',
         logo: 'https://iptvx.one/picons/match-football3.png',
         group: 'Sports',
         sourceId: 'sports',
         streams: [
-          { url: 'http://185.57.68.33/110/index.m3u8', referer: '', userAgent: '' },
           { url: 'http://176.100.46.245:90/matchfootball3/index.m3u8', referer: '', userAgent: '' }
         ]
       },
@@ -124,8 +102,7 @@
         group: 'Sports',
         sourceId: 'sports',
         streams: [
-          { url: 'https://live.itv.az/itv.m3u8', referer: '', userAgent: '' },
-          { url: 'http://erlyvideo.izone.az:80/ictimaitv/mono.m3u8', referer: '', userAgent: '' }
+          { url: 'https://live.itv.az/itv.m3u8', referer: '', userAgent: '' }
         ]
       },
       {
@@ -259,22 +236,6 @@
         streams: [{ url: 'https://9e754fa707344ccca6d84955c8fcaf36.mediatailor.us-east-1.amazonaws.com/v1/master/44f73ba4d03e9607dcd9bebdcb8494d86964f1d8/RlaxxTV-eu_AutenticHistory/playlist.m3u8', referer: '', userAgent: '' }]
       },
       {
-        id: 'viasatnature.ru',
-        name: 'Viju Nature',
-        logo: 'https://ngrch.github.io/iptv/logos/viju_nature.png',
-        group: 'Nature',
-        sourceId: 'documentary',
-        streams: [{ url: 'https://flussonic.mkpnet.ru/tv-7a85ea25208f5bf7/video.m3u8', referer: '', userAgent: '' }]
-      },
-      {
-        id: 'viasathistory.ru',
-        name: 'Viju History',
-        logo: 'https://ngrch.github.io/iptv/logos/viju_history.png',
-        group: 'History',
-        sourceId: 'documentary',
-        streams: [{ url: 'http://flussonic.mkpnet.ru/tv-687ba838ca927b9a/video.m3u8', referer: '', userAgent: '' }]
-      },
-      {
         id: 'cgtndocumentary.cn',
         name: 'CGTN Documentary',
         logo: 'https://i.imgur.com/JHv0WxM.png',
@@ -302,22 +263,6 @@
         group: 'Thrillers',
         sourceId: 'movies',
         streams: [{ url: 'https://amc-rushbyamc-1-us.vizio.wurl.tv/playlist.m3u8', referer: '', userAgent: '' }]
-      },
-      {
-        id: 'tv1000action.ru',
-        name: 'Viju TV1000 Action',
-        logo: 'https://ngrch.github.io/iptv/logos/viju_action.png',
-        group: 'Action Movies',
-        sourceId: 'movies',
-        streams: [{ url: 'https://flussonic.mkpnet.ru/tv-0991ea2ac6292de8/video.m3u8', referer: '', userAgent: '' }]
-      },
-      {
-        id: 'tv1000russkoekino.ru',
-        name: 'Viju TV1000 Русское',
-        logo: 'https://ngrch.github.io/iptv/logos/viju_russkoe.png',
-        group: 'Russian Movies',
-        sourceId: 'movies',
-        streams: [{ url: 'https://flussonic.mkpnet.ru/tv-7510472b0133abb2/video.m3u8', referer: '', userAgent: '' }]
       },
       {
         id: 'artflix.nl',
@@ -370,58 +315,12 @@
         streams: [{ url: 'https://cbcsports-live.lg.mncdn.com/cbcsports_live/cbcsports/playlist.m3u8', referer: '', userAgent: '' }]
       },
       {
-        id: 'idmantv.az',
-        name: 'İdman TV',
-        logo: 'https://yodaplayer.yodacdn.net/idman/idman_logo.png',
-        group: 'Sports',
-        sourceId: 'az',
-        streams: [
-          { url: 'https://str2.yodacdn.net/idmantele/index.m3u8', referer: '', userAgent: '' },
-          { url: 'https://str.yodacdn.net/idmantele/index.m3u8', referer: '', userAgent: '' }
-        ]
-      },
-      {
-        id: 'arb24.az',
-        name: 'ARB 24',
-        logo: 'https://i.imgur.com/mtvIFyq.png',
-        group: 'News',
-        sourceId: 'az',
-        streams: [{ url: 'http://erlyvideo.izone.az:80/arb24/mono.m3u8', referer: '', userAgent: '' }]
-      },
-      {
-        id: 'arb.az',
-        name: 'ARB TV',
-        logo: 'https://i.imgur.com/mtvIFyq.png',
-        group: 'General',
-        sourceId: 'az',
-        streams: [{ url: 'http://erlyvideo.izone.az:80/arb/mono.m3u8', referer: '', userAgent: '' }]
-      },
-      {
-        id: 'arbgunesh.az',
-        name: 'ARB Günəş',
-        logo: 'https://i.imgur.com/mtvIFyq.png',
-        group: 'Kids',
-        sourceId: 'az',
-        streams: [{ url: 'http://erlyvideo.izone.az:80/arbgunesh/mono.m3u8', referer: '', userAgent: '' }]
-      },
-      {
-        id: 'xezertv.az',
-        name: 'Xezer TV',
-        logo: 'https://upload.wikimedia.org/wikipedia/en/0/05/Xazar_TV_Logo.png',
-        group: 'General',
-        sourceId: 'az',
-        streams: [{ url: 'http://erlyvideo.izone.az:80/xezertv/mono.m3u8', referer: '', userAgent: '' }]
-      },
-      {
         id: 'ictimaitv.az',
         name: 'İctimai TV',
         logo: 'https://upload.wikimedia.org/wikipedia/commons/thumb/4/43/%C4%B0ctimai_TV_%282021%29.png/120px-%C4%B0ctimai_TV_%282021%29.png',
         group: 'General',
         sourceId: 'az',
-        streams: [
-          { url: 'https://live.itv.az/itv.m3u8', referer: '', userAgent: '' },
-          { url: 'http://erlyvideo.izone.az:80/ictimaitv/mono.m3u8', referer: '', userAgent: '' }
-        ]
+        streams: [{ url: 'https://live.itv.az/itv.m3u8', referer: '', userAgent: '' }]
       },
       {
         id: 'aztv.az',
@@ -429,17 +328,9 @@
         logo: 'https://yodaplayer.yodacdn.net/idman/aztv_logo.png',
         group: 'General',
         sourceId: 'az',
-        streams: [{ url: 'https://str.yodacdn.net/azertv/index.m3u8', referer: '', userAgent: '' }]
-      },
-      {
-        id: 'medeniyyettv.az',
-        name: 'Mədəniyyət TV',
-        logo: 'https://yodaplayer.yodacdn.net/idman/medeniyyet_logo.png',
-        group: 'Culture',
-        sourceId: 'az',
         streams: [
-          { url: 'https://str.yodacdn.net/medeniyyettele/index.m3u8', referer: '', userAgent: '' },
-          { url: 'http://erlyvideo.izone.az:80/medeniyyet/mono.m3u8', referer: '', userAgent: '' }
+          { url: 'http://erlyvideo.izone.az:80/aztv/index.m3u8', referer: '', userAgent: '' },
+          { url: 'https://operativmm.az/tvs/az/stream9/index.m3u8', referer: '', userAgent: '' }
         ]
       },
       {
@@ -449,6 +340,46 @@
         group: 'News',
         sourceId: 'az',
         streams: [{ url: 'https://rtmp.baku.tv/hls/bakutv.m3u8', referer: '', userAgent: '' }]
+      },
+      {
+        id: 'arb24.az',
+        name: 'ARB 24',
+        logo: 'https://i.imgur.com/mtvIFyq.png',
+        group: 'News',
+        sourceId: 'az',
+        streams: [{ url: 'http://erlyvideo.izone.az:80/arb24/index.m3u8', referer: '', userAgent: '' }]
+      },
+      {
+        id: 'arb.az',
+        name: 'ARB TV',
+        logo: 'https://i.imgur.com/mtvIFyq.png',
+        group: 'General',
+        sourceId: 'az',
+        streams: [{ url: 'http://erlyvideo.izone.az:80/arb/index.m3u8', referer: '', userAgent: '' }]
+      },
+      {
+        id: 'medeniyyettv.az',
+        name: 'Mədəniyyət TV',
+        logo: 'https://yodaplayer.yodacdn.net/idman/medeniyyet_logo.png',
+        group: 'Culture',
+        sourceId: 'az',
+        streams: [{ url: 'http://erlyvideo.izone.az:80/medeniyyet/index.m3u8', referer: '', userAgent: '' }]
+      },
+      {
+        id: 'spacetv.az',
+        name: 'Space TV',
+        logo: 'https://upload.wikimedia.org/wikipedia/az/2/26/Space_TV_logo.png',
+        group: 'General',
+        sourceId: 'az',
+        streams: [{ url: 'http://erlyvideo.izone.az:80/spacetv/index.m3u8', referer: '', userAgent: '' }]
+      },
+      {
+        id: 'cbc.az',
+        name: 'CBC Azerbaijan',
+        logo: 'https://upload.wikimedia.org/wikipedia/commons/thumb/3/37/CBC_Azerbaijan_logo.png/320px-CBC_Azerbaijan_logo.png',
+        group: 'News',
+        sourceId: 'az',
+        streams: [{ url: 'http://erlyvideo.izone.az:80/cbc/index.m3u8', referer: '', userAgent: '' }]
       }
     ],
     tr: [
@@ -507,23 +438,12 @@
         ]
       },
       {
-        id: 'matchpremier.ru',
-        name: 'Матч! Премьер',
-        logo: 'https://i.imgur.com/GQPyHYK.png',
-        group: 'Sports',
-        sourceId: 'ru',
-        streams: [
-          { url: 'http://185.23.80.23:8080/MATCH_PREMIER/index.m3u8', referer: '', userAgent: '' }
-        ]
-      },
-      {
         id: 'matchfootball3.ru',
         name: 'Матч! Футбол 3',
         logo: 'https://iptvx.one/picons/match-football3.png',
         group: 'Sports',
         sourceId: 'ru',
         streams: [
-          { url: 'http://185.57.68.33/110/index.m3u8', referer: '', userAgent: '' },
           { url: 'http://176.100.46.245:90/matchfootball3/index.m3u8', referer: '', userAgent: '' }
         ]
       },
@@ -535,8 +455,7 @@
         sourceId: 'ru',
         streams: [
           { url: 'https://cdn.ntv.ru/ntv-msk_hd/index.m3u8', referer: '', userAgent: '' },
-          { url: 'https://bl.rutube.ru/livestream/c37cd74192c6bc3d6cd6077c0c4fd686/index.m3u8?e=2077050299&s=HSWg81JrQ3OqmwuWkEIDAQ', referer: '', userAgent: '' },
-          { url: 'https://cdn.ntv.ru/ntv1/playlist.m3u8', referer: '', userAgent: '' }
+          { url: 'https://bl.rutube.ru/livestream/c37cd74192c6bc3d6cd6077c0c4fd686/index.m3u8?e=2077050299&s=HSWg81JrQ3OqmwuWkEIDAQ', referer: '', userAgent: '' }
         ]
       },
       {
@@ -591,17 +510,6 @@
         ]
       },
       {
-        id: 'tvcentr.ru',
-        name: 'ТВ Центр',
-        logo: 'https://i.imgur.com/ZP0D6Rd.png',
-        group: 'General',
-        sourceId: 'ru',
-        streams: [
-          { url: 'https://tvc-hls.cdnvideo.ru/tvc-res/smil:vd9221.smil/playlist.m3u8', referer: '', userAgent: '' },
-          { url: 'http://stitch.teletarget.ru/vintera/tvcsd/index.m3u8', referer: '', userAgent: '' }
-        ]
-      },
-      {
         id: 'otr.ru',
         name: 'ОТР',
         logo: 'https://ngrch.github.io/iptv/logos/otr.png',
@@ -633,16 +541,6 @@
         ]
       },
       {
-        id: 'telekanalspas.ru',
-        name: 'Спас',
-        logo: 'https://ngrch.github.io/iptv/logos/spas.png',
-        group: 'General',
-        sourceId: 'ru',
-        streams: [
-          { url: 'https://bl.rutube.ru/livestream/2bbfa9ebf9d79ade480d7281fcef1008/index.m3u8?s=ZdqXeZ9-89UzU_VaIUkiBQ&e=2097192870', referer: '', userAgent: '' }
-        ]
-      },
-      {
         id: 'tnt4.ru',
         name: 'ТНТ4',
         logo: 'https://ngrch.github.io/iptv/logos/tnt4.png',
@@ -650,16 +548,6 @@
         sourceId: 'ru',
         streams: [
           { url: 'https://bl.rutube.ru/livestream/c801a7087e29a097192d74c270fbc6c1/index.m3u8?s=zhnm9INH7ysOhS2LQStm2A&e=2070623480', referer: '', userAgent: '' }
-        ]
-      },
-      {
-        id: 'ctclove.ru',
-        name: 'СТС Love',
-        logo: 'https://ngrch.github.io/iptv/logos/sts_love.png',
-        group: 'Entertainment',
-        sourceId: 'ru',
-        streams: [
-          { url: 'https://bl.rutube.ru/livestream/32dc45cf878497abe1c9695e228f039b/index.m3u8?s=29aA4KNn1aV6d_vJSvKt7Q&e=2097153902', referer: '', userAgent: '' }
         ]
       },
       {
@@ -671,46 +559,6 @@
         streams: [
           { url: 'https://bl.rutube.ru/livestream/392b4686b770bae2da6bf5ac4574add5/index.m3u8?e=2068731801&s=tenr-yHXUv1wibfka78s2A', referer: '', userAgent: '' }
         ]
-      },
-      {
-        id: 'tv1000action.ru',
-        name: 'Viju TV1000 Action',
-        logo: 'https://ngrch.github.io/iptv/logos/viju_action.png',
-        group: 'Movies',
-        sourceId: 'ru',
-        streams: [
-          { url: 'https://flussonic.mkpnet.ru/tv-0991ea2ac6292de8/video.m3u8', referer: '', userAgent: '' }
-        ]
-      },
-      {
-        id: 'tv1000russkoekino.ru',
-        name: 'Viju TV1000 Русское',
-        logo: 'https://ngrch.github.io/iptv/logos/viju_russkoe.png',
-        group: 'Movies',
-        sourceId: 'ru',
-        streams: [
-          { url: 'https://flussonic.mkpnet.ru/tv-7510472b0133abb2/video.m3u8', referer: '', userAgent: '' }
-        ]
-      },
-      {
-        id: 'viasatnature.ru',
-        name: 'Viju Nature',
-        logo: 'https://ngrch.github.io/iptv/logos/viju_nature.png',
-        group: 'Documentary',
-        sourceId: 'ru',
-        streams: [
-          { url: 'https://flussonic.mkpnet.ru/tv-7a85ea25208f5bf7/video.m3u8', referer: '', userAgent: '' }
-        ]
-      },
-      {
-        id: 'viasathistory.ru',
-        name: 'Viju History',
-        logo: 'https://ngrch.github.io/iptv/logos/viju_history.png',
-        group: 'Documentary',
-        sourceId: 'ru',
-        streams: [
-          { url: 'http://flussonic.mkpnet.ru/tv-687ba838ca927b9a/video.m3u8', referer: '', userAgent: '' }
-        ]
       }
     ]
   };
@@ -718,7 +566,7 @@
   function getCuratedChannels(sourceId) {
     const list = CURATED_STREAMS_BY_SOURCE[sourceId];
     if (!Array.isArray(list)) return [];
-    return list.map(ch => Object.assign({}, ch, { streams: ch.streams.map(s => Object.assign({}, s)) }));
+    return list.map(ch => Object.assign({}, ch, { curated: true, streams: ch.streams.map(s => Object.assign({}, s)) }));
   }
 
   function extractAttr(line, attr) {
@@ -794,19 +642,51 @@
     return true;
   }
 
+  function extractDeclaredHeight(name, tvgId, url) {
+    const combined = String(name || '') + ' ' + String(tvgId || '') + ' ' + String(url || '');
+    const m = combined.match(/\b(2160|1440|1080|720|576|540|480|360|240)p\b/i);
+    if (m) return Number(m[1]) || 0;
+    if (/@sd\b/i.test(String(tvgId || '')) || /\b(?:sd|low)\b/i.test(String(name || ''))) return 480;
+    if (/@(?:4k|uhd)\b/i.test(String(tvgId || ''))) return 2160;
+    if (/@(?:fhd|1080)\b/i.test(String(tvgId || ''))) return 1080;
+    if (/@hd\b/i.test(String(tvgId || ''))) return 720;
+    return 0;
+  }
+
+  function isLowResOrOfflineLabel(name, tvgId, url) {
+    if (/\[(?:not 24\/7|offline)\]/i.test(String(name || ''))) return true;
+    const h = extractDeclaredHeight(name, tvgId, url);
+    return h > 0 && h < 720;
+  }
+
+  function parseHlsMaxHeight(m3uBody, url) {
+    const body = String(m3uBody || '');
+    let maxH = 0;
+    const re = /RESOLUTION\s*=\s*(\d+)\s*x\s*(\d+)/gi;
+    let match;
+    while ((match = re.exec(body)) !== null) {
+      const h = Number(match[2]) || 0;
+      if (h > maxH) maxH = h;
+    }
+    if (maxH > 0) return maxH;
+    return extractDeclaredHeight('', '', url);
+  }
+
   function addChannelEntry(byKey, out, entry) {
     if (!entry || !entry.name || !isSafeStreamUrl(entry.url)) return;
     const key = entry.id;
+    const hHint = Number(entry.heightHint) || extractDeclaredHeight(entry.name, '', entry.url);
     const existing = byKey.get(key);
     if (existing) {
       if (!existing.logo && entry.logo) existing.logo = entry.logo;
       if (!existing.group && entry.group) existing.group = entry.group;
+      if (hHint > (existing.heightHint || 0)) existing.heightHint = hHint;
       const existingStream = existing.streams.find(s => s.url === entry.url);
       if (existingStream) {
         if (!existingStream.referer && entry.referer) existingStream.referer = entry.referer;
         if (!existingStream.userAgent && entry.userAgent) existingStream.userAgent = entry.userAgent;
       } else {
-        existing.streams.push({ url: entry.url, referer: entry.referer || '', userAgent: entry.userAgent || '' });
+        existing.streams.push({ url: entry.url, referer: entry.referer || '', userAgent: entry.userAgent || '', heightHint: hHint });
       }
       return;
     }
@@ -816,7 +696,9 @@
       logo: entry.logo || '',
       group: entry.group || '',
       sourceId: entry.sourceId || '',
-      streams: [{ url: entry.url, referer: entry.referer || '', userAgent: entry.userAgent || '' }]
+      curated: Boolean(entry.curated),
+      heightHint: hHint,
+      streams: [{ url: entry.url, referer: entry.referer || '', userAgent: entry.userAgent || '', heightHint: hHint }]
     };
     byKey.set(key, ch);
     out.push(ch);
@@ -864,6 +746,7 @@
         pending = {
           id: chId,
           name,
+          tvgId,
           logo: safeLogo || logoByKey.get(chId) || '',
           group: cleanDisplayName(group),
           referer: inlineRef || pendingReferer,
@@ -898,14 +781,18 @@
         const entry = pending || {
           id: normalizeChannelKey(line, '') || ('ch_' + out.length),
           name: line.replace(/^https?:\/\//i, '').split('/')[0],
+          tvgId: '',
           logo: '',
           group: pendingGroup,
           referer: pendingReferer,
           userAgent: pendingUa,
           sourceId: sourceId || ''
         };
-        entry.url = line;
-        addChannelEntry(byKey, out, entry);
+        if (sourceId === 'custom' || !isLowResOrOfflineLabel(entry.name, entry.tvgId, line)) {
+          entry.url = line;
+          entry.heightHint = extractDeclaredHeight(entry.name, entry.tvgId, line);
+          addChannelEntry(byKey, out, entry);
+        }
       }
       pending = null;
       pendingReferer = '';
@@ -928,6 +815,8 @@
             logo: ch.logo || '',
             group: ch.group || '',
             sourceId: ch.sourceId || '',
+            curated: Boolean(ch.curated),
+            heightHint: Number(st.heightHint || ch.heightHint) || 0,
             url: st.url,
             referer: st.referer || '',
             userAgent: st.userAgent || ''
@@ -978,6 +867,8 @@
     mergeChannels,
     filterChannels,
     normalizeChannelKey,
-    getChannelInitials
+    getChannelInitials,
+    parseHlsMaxHeight,
+    extractDeclaredHeight
   };
 });

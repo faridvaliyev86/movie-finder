@@ -174,7 +174,7 @@ public final class MainActivity extends AppCompatActivity {
         + "})();";
 
     private final ExecutorService workers = Executors.newFixedThreadPool(6);
-    private final ExecutorService probeWorkers = Executors.newFixedThreadPool(6);
+    private final ExecutorService probeWorkers = Executors.newFixedThreadPool(10);
     private final ExecutorService mdSyncExecutor = Executors.newSingleThreadExecutor();
     private final java.util.concurrent.atomic.AtomicBoolean seedImportConsumed = new java.util.concurrent.atomic.AtomicBoolean(false);
     private final java.util.Set<String> pendingRezkaAjaxIds = java.util.concurrent.ConcurrentHashMap.newKeySet();
@@ -733,7 +733,7 @@ public final class MainActivity extends AppCompatActivity {
         if (isFinishing() || isDestroyed()) return;
         if (exitConfirmDialog != null && exitConfirmDialog.isShowing()) return;
         boolean ru = "ru".equalsIgnoreCase(currentAppLang);
-        AlertDialog dialog = new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+        AlertDialog dialog = new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
             .setTitle(ru ? "Выйти из Movie Finder?" : "Exit Movie Finder?")
             .setMessage(ru ? "Закрыть приложение?" : "Are you sure you want to close the app?")
             .setPositiveButton(ru ? "Остаться" : "Stay", null)
@@ -751,7 +751,6 @@ public final class MainActivity extends AppCompatActivity {
             dialog.show();
         } catch (Exception e) {
             exitConfirmDialog = null;
-            finish();
         }
     }
 
@@ -3372,6 +3371,184 @@ public final class MainActivity extends AppCompatActivity {
                 if (dlnaController != null && dlnaController.isConnected()) dlnaController.disconnect();
                 if (castController != null && castController.isConnected()) castController.disconnect();
             });
+        }
+
+        @JavascriptInterface
+        public void exitApp() {
+            runOnUiThread(MainActivity.this::finish);
+        }
+
+        @JavascriptInterface
+        public void probeLiveChannels(String requestId, String channelsJson, int minHeight) {
+            workers.execute(() -> {
+                JSONObject resultMap = new JSONObject();
+                try {
+                    JSONArray arr = new JSONArray(channelsJson == null ? "[]" : channelsJson);
+                    int n = Math.min(arr.length(), 80);
+                    List<java.util.concurrent.Future<JSONObject>> futures = new ArrayList<>();
+                    final int reqMinH = Math.max(0, minHeight);
+                    for (int i = 0; i < n; i++) {
+                        JSONObject ch = arr.optJSONObject(i);
+                        if (ch == null) continue;
+                        final String chId = ch.optString("id", "");
+                        final boolean curated = ch.optBoolean("curated", false);
+                        final JSONArray streams = ch.optJSONArray("streams");
+                        if (chId.isEmpty() || streams == null || streams.length() == 0) continue;
+                        futures.add(probeWorkers.submit(() -> {
+                            String bestUrl = "";
+                            int bestH = -1;
+                            int limit = Math.min(streams.length(), 3);
+                            for (int sIdx = 0; sIdx < limit; sIdx++) {
+                                JSONObject st = streams.optJSONObject(sIdx);
+                                if (st == null) continue;
+                                String u = st.optString("url", "").trim();
+                                if (u.isEmpty()) continue;
+                                String ref = st.optString("referer", "");
+                                String ua = st.optString("userAgent", "");
+                                int hintH = st.optInt("heightHint", 0);
+                                int h = probeSingleLiveStream(u, ref, ua, hintH, curated, reqMinH);
+                                if (h >= 0) {
+                                    if (bestUrl.isEmpty() || h > bestH) {
+                                        bestUrl = u;
+                                        bestH = h;
+                                    }
+                                    if (bestH >= 1080) break;
+                                }
+                            }
+                            if (!bestUrl.isEmpty()) {
+                                JSONObject item = new JSONObject();
+                                item.put("id", chId);
+                                item.put("ok", true);
+                                item.put("url", bestUrl);
+                                item.put("height", bestH);
+                                return item;
+                            }
+                            return null;
+                        }));
+                    }
+                    for (java.util.concurrent.Future<JSONObject> f : futures) {
+                        try {
+                            JSONObject item = f.get(7_000L, java.util.concurrent.TimeUnit.MILLISECONDS);
+                            if (item != null) {
+                                resultMap.put(item.optString("id", ""), item);
+                            }
+                        } catch (Exception ignored) {}
+                    }
+                    replyToJs(requestId, true, resultMap.toString());
+                } catch (Exception e) {
+                    replyToJs(requestId, true, resultMap.toString());
+                }
+            });
+        }
+
+        private int probeSingleLiveStream(String urlStr, String referer, String userAgent, int hintH, boolean curated, int minHeight) {
+            HttpURLConnection conn = null;
+            try {
+                if (!urlStr.startsWith("http://") && !urlStr.startsWith("https://")) return -1;
+                String current = urlStr;
+                int code = -1;
+                for (int hops = 0; hops < 4; hops++) {
+                    URL reqUrl = new URL(current);
+                    conn = (HttpURLConnection) reqUrl.openConnection();
+                    conn.setConnectTimeout(2_800);
+                    conn.setReadTimeout(3_000);
+                    conn.setInstanceFollowRedirects(false);
+                    conn.setRequestProperty("User-Agent", (userAgent != null && !userAgent.isEmpty()) ? userAgent : DEFAULT_UA);
+                    if (referer != null && !referer.isEmpty()) {
+                        conn.setRequestProperty("Referer", referer);
+                    }
+                    code = conn.getResponseCode();
+                    if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+                        String loc = conn.getHeaderField("Location");
+                        conn.disconnect();
+                        conn = null;
+                        if (loc == null || loc.isEmpty()) return -1;
+                        current = new URL(reqUrl, loc).toString();
+                        continue;
+                    }
+                    break;
+                }
+                if (conn == null || code < 200 || code >= 300) return -1;
+                InputStream in = conn.getInputStream();
+                if (in == null) return -1;
+                ByteArrayOutputStream buf = new ByteArrayOutputStream();
+                byte[] chunk = new byte[4096];
+                int n;
+                int total = 0;
+                while ((n = in.read(chunk)) != -1) {
+                    buf.write(chunk, 0, n);
+                    total += n;
+                    if (total >= 16 * 1024) break;
+                }
+                in.close();
+                String body = buf.toString(StandardCharsets.UTF_8.name()).trim();
+                if (body.isEmpty()) return -1;
+                String head = body.substring(0, Math.min(body.length(), 400)).toLowerCase(java.util.Locale.ROOT);
+                if (head.startsWith("<!doctype") || head.startsWith("<html") || head.contains("<title>403") || head.contains("<title>404")) {
+                    return -1;
+                }
+                if (body.matches("(?is).*(rtk_block|zabava-block|/blocked/|geo[-_]?block).*")) {
+                    return -1;
+                }
+                boolean isM3u = current.toLowerCase(java.util.Locale.ROOT).contains(".m3u") || body.startsWith("#EXTM3U");
+                if (!isM3u) return -1;
+                if (!body.contains("#EXTM3U") || body.contains("#EXT-X-ENDLIST")) return -1;
+
+                int maxH = 0;
+                Matcher rm = Pattern.compile("RESOLUTION\\s*=\\s*(\\d+)\\s*x\\s*(\\d+)", Pattern.CASE_INSENSITIVE).matcher(body);
+                while (rm.find()) {
+                    try {
+                        int h = Integer.parseInt(rm.group(2));
+                        if (h > maxH) maxH = h;
+                    } catch (Exception ignored) {}
+                }
+                if (maxH > 0) {
+                    if (minHeight > 0 && maxH < minHeight) return -1;
+                    return maxH;
+                }
+                // Single-variant media playlist: infer height from hint/URL and verify first segment is live
+                int inferred = hintH;
+                if (inferred <= 0) {
+                    String uLow = current.toLowerCase(java.util.Locale.ROOT);
+                    if (uLow.contains("1080") || uLow.contains("hdhigh") || uLow.contains("fullhd") || uLow.contains("fhd")) inferred = 1080;
+                    else if (uLow.contains("720") || uLow.contains("_hd") || uLow.contains("-hd")) inferred = 720;
+                    else if (uLow.contains("576") || uLow.contains("480") || uLow.contains("360") || uLow.contains("_sd")) inferred = 480;
+                }
+                if (inferred > 0 && minHeight > 0 && inferred < minHeight) return -1;
+                if (inferred == 0 && minHeight >= 720 && !curated) return -1;
+
+                String[] lines = body.split("\\r?\\n");
+                String firstEntry = "";
+                for (String ln : lines) {
+                    String t = ln.trim();
+                    if (!t.isEmpty() && !t.startsWith("#")) {
+                        firstEntry = t;
+                        break;
+                    }
+                }
+                if (firstEntry.isEmpty()) return -1;
+                HttpURLConnection segConn = null;
+                try {
+                    URL segUrl = new URL(new URL(current), firstEntry);
+                    segConn = (HttpURLConnection) segUrl.openConnection();
+                    segConn.setRequestMethod("HEAD");
+                    segConn.setConnectTimeout(2_200);
+                    segConn.setReadTimeout(2_200);
+                    segConn.setRequestProperty("User-Agent", (userAgent != null && !userAgent.isEmpty()) ? userAgent : DEFAULT_UA);
+                    if (referer != null && !referer.isEmpty()) segConn.setRequestProperty("Referer", referer);
+                    int sc = segConn.getResponseCode();
+                    if (sc >= 400 && sc != 405) return -1;
+                } catch (Exception ignored) {
+                    return -1;
+                } finally {
+                    if (segConn != null) segConn.disconnect();
+                }
+                return inferred > 0 ? inferred : 720;
+            } catch (Exception e) {
+                return -1;
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
         }
 
         @JavascriptInterface

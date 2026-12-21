@@ -755,6 +755,19 @@
     </div>
   </dialog>
 
+  <dialog id="tvExitDialog" class="tv-select-dialog">
+    <div class="settings-card">
+      <div class="nf-section-head">
+        <h2 id="tvExitTitle" data-i18n="tvExitTitle">Exit Movie Finder?</h2>
+      </div>
+      <p id="tvExitMessage" class="hint" style="font-size:13.5px;color:var(--nf-text-2)" data-i18n="tvExitMessage">Are you sure you want to close the app?</p>
+      <div class="inline-row" style="margin-top:12px;gap:10px">
+        <button id="tvExitStayBtn" type="button" class="nf-btn nf-btn--sm nf-btn--white" style="flex:1" data-i18n="tvExitStay">Stay</button>
+        <button id="tvExitQuitBtn" type="button" class="nf-btn nf-btn--sm nf-btn--dark" style="flex:1" data-i18n="tvExitQuit">Exit</button>
+      </div>
+    </div>
+  </dialog>
+
   <!-- IN-APP INPUT MODAL (replaces window.prompt which doesn't show in Android WebView) -->
   <dialog id="inputDialog">
     <form id="inputDialogForm" method="dialog" class="settings-card">
