@@ -1494,6 +1494,7 @@
     normalizeYtsMovie,
     normalizeCinemetaItem,
     buildImdbSuggestUrl,
+    resizeImdbImageUrl,
     normalizeImdbSuggestItem,
     isComicsItem,
     buildYtsUrl,

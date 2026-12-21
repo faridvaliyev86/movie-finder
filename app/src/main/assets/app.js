@@ -7773,30 +7773,59 @@
     const card = document.createElement('article');
     card.className = extraClass ? ('nf-poster ' + extraClass) : 'nf-poster';
 
-    if (item.posterUrl) {
+    const posterCache = window.__mfImdbPosterCache || (window.__mfImdbPosterCache = new Map());
+    const cachedImdbPoster = (item.imdbId && posterCache.get(item.imdbId)) || '';
+    const initialPoster = cachedImdbPoster || item.posterUrl || '';
+
+    const showFallbackPlaceholder = (existingImg) => {
+      if (existingImg) {
+        existingImg.onerror = null;
+        existingImg.remove();
+      }
+      if (!card.querySelector('.nf-poster-fallback')) {
+        const ph = document.createElement('div');
+        ph.className = 'nf-poster-fallback';
+        ph.textContent = item.title || 'Movie';
+        card.prepend(ph);
+      }
+    };
+
+    if (initialPoster) {
       const img = document.createElement('img');
-      img.src = item.posterUrl;
+      img.src = initialPoster;
       img.alt = item.title || '';
       img.loading = 'lazy';
       img.decoding = 'async';
+      let triedImdbLookup = Boolean(cachedImdbPoster);
       img.onerror = () => {
         if (item.fallbackPoster && img.src !== item.fallbackPoster) {
           img.src = item.fallbackPoster;
-        } else {
-          img.onerror = null;
-          img.remove();
-          const ph = document.createElement('div');
-          ph.className = 'nf-poster-fallback';
-          ph.textContent = item.title || 'Movie';
-          card.prepend(ph);
+          return;
         }
+        if (!triedImdbLookup && item.imdbId && /^tt\d+$/i.test(item.imdbId) && imdb.buildImdbSuggestUrl) {
+          triedImdbLookup = true;
+          const sugUrl = imdb.buildImdbSuggestUrl(item.imdbId);
+          fetchJsonSafe(sugUrl).then((data) => {
+            const first = data && Array.isArray(data.d)
+              ? (data.d.find(x => x && String(x.id || '').toLowerCase() === item.imdbId.toLowerCase()) || data.d[0])
+              : null;
+            const rawUrl = first && first.i && first.i.imageUrl ? String(first.i.imageUrl) : '';
+            const resized = rawUrl && imdb.resizeImdbImageUrl ? imdb.resizeImdbImageUrl(rawUrl, 400) : rawUrl;
+            if (resized && resized !== img.src && card.isConnected) {
+              posterCache.set(item.imdbId, resized);
+              item.posterUrl = resized;
+              img.src = resized;
+            } else {
+              showFallbackPlaceholder(img);
+            }
+          }).catch(() => showFallbackPlaceholder(img));
+          return;
+        }
+        showFallbackPlaceholder(img);
       };
       card.appendChild(img);
     } else {
-      const ph = document.createElement('div');
-      ph.className = 'nf-poster-fallback';
-      ph.textContent = item.title || 'Movie';
-      card.appendChild(ph);
+      showFallbackPlaceholder(null);
     }
 
     const ratingCacheKey = 'mf_imdb_ratings_v1';
