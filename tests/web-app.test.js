@@ -51,6 +51,12 @@ test('build-web produces standalone GitHub Pages bundle with PWA manifest and br
   assert.equal(bridge.includes("document.body.classList.add('is-ios', 'is-web')"), true);
   assert.equal(bridge.includes('crossorigin="anonymous"'), false);
   assert.equal(bridge.includes('handleVideoPlaybackError'), true);
+  assert.equal(bridge.includes('mf-chrome-hidden'), true);
+  assert.equal(bridge.includes('webkitEnterFullscreen'), true);
+
+  const playerCss = fs.readFileSync(path.join(siteDir, 'web_player.css'), 'utf8');
+  assert.equal(playerCss.includes('#mfWebPlayer.mf-chrome-hidden .mf-web-bar'), true);
+  assert.equal(playerCss.includes('#mfWebPlayer.mf-chrome-hidden .mf-web-sub-bar'), true);
 
   const screensCss = fs.readFileSync(path.join(siteDir, 'screens.css'), 'utf8');
   assert.equal(screensCss.includes('height: calc(54px + env(safe-area-inset-top));'), true);

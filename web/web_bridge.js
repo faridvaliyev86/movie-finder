@@ -186,6 +186,7 @@
       '    <select id="mfWebAudioSel" class="mf-web-select" aria-label="Audio" hidden></select>' +
       '    <select id="mfWebQualitySel" class="mf-web-select" aria-label="Quality" hidden></select>' +
       '    <select id="mfWebSubSel" class="mf-web-select" aria-label="Subtitles" hidden></select>' +
+      '    <button type="button" id="mfWebFsBtn" class="mf-web-btn" aria-label="Fullscreen">⛶</button>' +
       '  </div>' +
       '</div>' +
       '<div class="mf-web-stage">' +
@@ -207,8 +208,80 @@
     const audioSel = document.getElementById('mfWebAudioSel');
     const qualitySel = document.getElementById('mfWebQualitySel');
     const subSel = document.getElementById('mfWebSubSel');
+    const fsBtn = document.getElementById('mfWebFsBtn');
     const subMinus = document.getElementById('mfWebSubMinus');
     const subPlus = document.getElementById('mfWebSubPlus');
+    const barEl = root.querySelector('.mf-web-bar');
+    const subBarEl = document.getElementById('mfWebSubBar');
+    const stageEl = root.querySelector('.mf-web-stage');
+
+    let chromeHideTimer = null;
+    let selectOpenCount = 0;
+
+    function clearChromeHideTimer() {
+      if (chromeHideTimer) {
+        clearTimeout(chromeHideTimer);
+        chromeHideTimer = null;
+      }
+    }
+
+    function setChromeVisible(visible, autoHide) {
+      clearChromeHideTimer();
+      root.classList.toggle('mf-chrome-hidden', !visible);
+      if (visible && autoHide && !video.paused && !video.ended && selectOpenCount === 0) {
+        chromeHideTimer = setTimeout(() => {
+          chromeHideTimer = null;
+          if (root.hidden || video.paused || video.ended || selectOpenCount > 0) return;
+          root.classList.add('mf-chrome-hidden');
+        }, 3200);
+      }
+    }
+    root._setChromeVisible = setChromeVisible;
+
+    function wakeChrome() {
+      setChromeVisible(true, true);
+    }
+
+    if (stageEl) {
+      stageEl.addEventListener('pointerdown', wakeChrome, { passive: true });
+      stageEl.addEventListener('mousemove', () => {
+        if (!root.hidden) wakeChrome();
+      }, { passive: true });
+    }
+    if (barEl) {
+      barEl.addEventListener('pointerdown', wakeChrome, { passive: true });
+    }
+    if (subBarEl) {
+      subBarEl.addEventListener('pointerdown', wakeChrome, { passive: true });
+    }
+    [audioSel, qualitySel, subSel].forEach(sel => {
+      if (!sel) return;
+      sel.addEventListener('focus', () => {
+        selectOpenCount++;
+        setChromeVisible(true, false);
+      });
+      sel.addEventListener('blur', () => {
+        selectOpenCount = Math.max(0, selectOpenCount - 1);
+        setChromeVisible(true, true);
+      });
+    });
+
+    if (fsBtn) {
+      fsBtn.addEventListener('click', () => {
+        try {
+          if (document.fullscreenElement || document.webkitFullscreenElement) {
+            if (document.exitFullscreen) document.exitFullscreen();
+            else if (document.webkitExitFullscreen) document.webkitExitFullscreen();
+          } else if (typeof video.webkitEnterFullscreen === 'function') {
+            video.webkitEnterFullscreen();
+          } else if (root.requestFullscreen) {
+            root.requestFullscreen();
+          } else if (root.webkitRequestFullscreen) {
+            root.webkitRequestFullscreen();
+          }
+        } catch (_) {}
+      });
+    }
 
     let lastSaveTs = 0;
     function flushProgress(completed) {
@@ -241,23 +314,35 @@
         flushProgress(false);
       }
     });
-    video.addEventListener('pause', () => flushProgress(false));
-    video.addEventListener('webkitendfullscreen', () => flushProgress(false));
+    video.addEventListener('playing', () => setChromeVisible(true, true));
+    video.addEventListener('play', () => setChromeVisible(true, true));
+    video.addEventListener('pause', () => {
+      flushProgress(false);
+      setChromeVisible(true, false);
+    });
+    video.addEventListener('webkitendfullscreen', () => {
+      flushProgress(false);
+      setChromeVisible(true, true);
+    });
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) flushProgress(false);
     });
     window.addEventListener('pagehide', () => flushProgress(false));
     video.addEventListener('ended', () => {
       flushProgress(true);
+      setChromeVisible(true, false);
       if (playerState && playerState.autoNext && playerState.hasNext) {
         triggerPlayerSwitch('nextEpisode', {});
       }
     });
     video.addEventListener('error', () => {
+      setChromeVisible(true, false);
       handleVideoPlaybackError();
     });
 
     closeBtn.addEventListener('click', () => {
+      clearChromeHideTimer();
+      selectOpenCount = 0;
       flushProgress(false);
       revokeSubBlob();
       try {
@@ -265,6 +350,7 @@
         video.removeAttribute('src');
         video.load();
       } catch (_) {}
+      root.classList.remove('mf-chrome-hidden');
       root.hidden = true;
       playerState = null;
     });
@@ -634,7 +720,7 @@
     isWebApp: function () { return true; },
     isIosApp: function () { return true; },
     isTvMode: function () { return false; },
-    getAppVersion: function () { return '7.25.8'; },
+    getAppVersion: function () { return '7.25.9'; },
     isSystemDarkTheme: function () {
       return Boolean(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
     },
@@ -861,6 +947,7 @@
         playerState.streams = [{ quality: 'Auto', url: streamUrl, mp4Url: fallbackUrl }];
       }
       root.hidden = false;
+      if (typeof root._setChromeVisible === 'function') root._setChromeVisible(true, true);
       syncPlayerControlsUi();
       loadVideoSource(pickPlayableUrl(streamUrl, fallbackUrl), playerState.referer, Number(resumeSec) || 0);
     },
