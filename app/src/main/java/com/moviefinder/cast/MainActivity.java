@@ -3156,42 +3156,174 @@ public final class MainActivity extends AppCompatActivity {
             String season, String episode, String camrip, String ads, String director
         ) {
             if (requestId != null && !requestId.isEmpty()) pendingRezkaAjaxIds.add(requestId);
-            runOnUiThread(() -> {
-                if (siteWebView == null || isDestroyed()) {
+            String action = isSeries ? "get_stream" : "get_movie";
+            StringBuilder body = new StringBuilder();
+            body.append("id=").append(Uri.encode(movieId))
+                .append("&translator_id=").append(Uri.encode(translatorId))
+                .append("&action=").append(action);
+            if (isSeries) {
+                body.append("&season=").append(Uri.encode(season == null || season.isEmpty() ? "1" : season))
+                    .append("&episode=").append(Uri.encode(episode == null || episode.isEmpty() ? "1" : episode));
+            } else {
+                body.append("&is_camrip=").append(Uri.encode(camrip == null ? "0" : camrip))
+                    .append("&is_ads=").append(Uri.encode(ads == null ? "0" : ads))
+                    .append("&is_director=").append(Uri.encode(director == null ? "0" : director));
+            }
+            final String formBody = body.toString();
+            final String siteRef = (currentSiteUrl != null && currentSiteUrl.startsWith("http"))
+                ? currentSiteUrl
+                : "https://hdrezka.me/";
+
+            // Perform AJAX POST directly on a background thread so audio/episode switches work
+            // reliably even while MainActivity is stopped behind fullscreen PhonePlayerActivity on TV.
+            workers.execute(() -> {
+                String directResult = fetchRezkaStreamsHttp(siteRef, formBody);
+                if (directResult != null) {
                     if (requestId != null) pendingRezkaAjaxIds.remove(requestId);
-                    replyToJs(requestId, false, "Browser unavailable");
+                    replyToJs(requestId, true, directResult);
                     return;
                 }
-                String action = isSeries ? "get_stream" : "get_movie";
-                StringBuilder body = new StringBuilder();
-                body.append("id=").append(Uri.encode(movieId))
-                    .append("&translator_id=").append(Uri.encode(translatorId))
-                    .append("&action=").append(action);
-                if (isSeries) {
-                    body.append("&season=").append(Uri.encode(season == null || season.isEmpty() ? "1" : season))
-                        .append("&episode=").append(Uri.encode(episode == null || episode.isEmpty() ? "1" : episode));
-                } else {
-                    body.append("&is_camrip=").append(Uri.encode(camrip == null ? "0" : camrip))
-                        .append("&is_ads=").append(Uri.encode(ads == null ? "0" : ads))
-                        .append("&is_director=").append(Uri.encode(director == null ? "0" : director));
-                }
-                String js = "(function(){"
-                    + "fetch('/ajax/get_cdn_series/?t='+Date.now(),{"
-                    + "  method:'POST',credentials:'include',"
-                    + "  headers:{'Content-Type':'application/x-www-form-urlencoded; charset=UTF-8','X-Requested-With':'XMLHttpRequest'},"
-                    + "  body:" + JSONObject.quote(body.toString())
-                    + "}).then(function(r){return r.text();}).then(function(txt){"
-                    + "  try{"
-                    + "    var j=JSON.parse(txt);"
-                    + "    var seasons=[];var episodes=[];"
-                    + "    if(j.seasons){var d1=document.createElement('div');d1.innerHTML=j.seasons;d1.querySelectorAll('.b-simple_season__item').forEach(function(el){seasons.push({id:el.getAttribute('data-tab_id')||'',name:(el.textContent||'').trim(),active:el.classList.contains('active')});});}"
-                    + "    if(j.episodes){var d2=document.createElement('div');d2.innerHTML=j.episodes;d2.querySelectorAll('.b-simple_episode__item').forEach(function(el){episodes.push({season:el.getAttribute('data-season_id')||'',episode:el.getAttribute('data-episode_id')||'',name:(el.textContent||'').trim(),active:el.classList.contains('active')});});}"
-                    + "    window.__mfNative.onRezkaAjax(" + JSONObject.quote(requestId) + ",true,JSON.stringify({success:!!j.success,message:j.message||'',rawStreams:j.url||'',rawSubtitles:j.subtitle||'',seasons:seasons,episodes:episodes}));"
-                    + "  }catch(e){window.__mfNative.onRezkaAjax(" + JSONObject.quote(requestId) + ",false,'Invalid response from rezka');}"
-                    + "}).catch(function(e){window.__mfNative.onRezkaAjax(" + JSONObject.quote(requestId) + ",false,String(e));});"
-                    + "})();";
-                siteWebView.evaluateJavascript(js, null);
+                // Fallback to siteWebView if the mirror requires active browser JS cookies.
+                runOnUiThread(() -> {
+                    if (siteWebView == null || isDestroyed()) {
+                        if (requestId != null) pendingRezkaAjaxIds.remove(requestId);
+                        replyToJs(requestId, false, "Browser unavailable");
+                        return;
+                    }
+                    siteWebView.onResume();
+                    String js = "(function(){"
+                        + "fetch('/ajax/get_cdn_series/?t='+Date.now(),{"
+                        + "  method:'POST',credentials:'include',"
+                        + "  headers:{'Content-Type':'application/x-www-form-urlencoded; charset=UTF-8','X-Requested-With':'XMLHttpRequest'},"
+                        + "  body:" + JSONObject.quote(formBody)
+                        + "}).then(function(r){return r.text();}).then(function(txt){"
+                        + "  try{"
+                        + "    var j=JSON.parse(txt);"
+                        + "    var seasons=[];var episodes=[];"
+                        + "    if(j.seasons){var d1=document.createElement('div');d1.innerHTML=j.seasons;d1.querySelectorAll('.b-simple_season__item').forEach(function(el){seasons.push({id:el.getAttribute('data-tab_id')||'',name:(el.textContent||'').trim(),active:el.classList.contains('active')});});}"
+                        + "    if(j.episodes){var d2=document.createElement('div');d2.innerHTML=j.episodes;d2.querySelectorAll('.b-simple_episode__item').forEach(function(el){episodes.push({season:el.getAttribute('data-season_id')||'',episode:el.getAttribute('data-episode_id')||'',name:(el.textContent||'').trim(),active:el.classList.contains('active')});});}"
+                        + "    window.__mfNative.onRezkaAjax(" + JSONObject.quote(requestId) + ",true,JSON.stringify({success:!!j.success,message:j.message||'',rawStreams:j.url||'',rawSubtitles:j.subtitle||'',seasons:seasons,episodes:episodes}));"
+                        + "  }catch(e){window.__mfNative.onRezkaAjax(" + JSONObject.quote(requestId) + ",false,'Invalid response from rezka');}"
+                        + "}).catch(function(e){window.__mfNative.onRezkaAjax(" + JSONObject.quote(requestId) + ",false,String(e));});"
+                        + "})();";
+                    siteWebView.evaluateJavascript(js, null);
+                });
             });
+        }
+
+        private String fetchRezkaStreamsHttp(String siteRef, String formBody) {
+            HttpURLConnection conn = null;
+            try {
+                URL base = new URL(siteRef);
+                String origin = base.getProtocol() + "://" + base.getAuthority();
+                URL ajaxUrl = new URL(origin + "/ajax/get_cdn_series/?t=" + System.currentTimeMillis());
+                conn = (HttpURLConnection) ajaxUrl.openConnection();
+                conn.setRequestMethod("POST");
+                conn.setDoOutput(true);
+                conn.setConnectTimeout(10_000);
+                conn.setReadTimeout(12_000);
+                conn.setInstanceFollowRedirects(true);
+                conn.setRequestProperty("User-Agent", DEFAULT_UA);
+                conn.setRequestProperty("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8");
+                conn.setRequestProperty("X-Requested-With", "XMLHttpRequest");
+                conn.setRequestProperty("Origin", origin);
+                conn.setRequestProperty("Referer", siteRef);
+                conn.setRequestProperty("Accept", "application/json, text/javascript, */*; q=0.01");
+                conn.setRequestProperty("Accept-Language", "ru-RU,ru;q=0.9,en-US;q=0.8,en;q=0.7");
+                String cookie = CookieManager.getInstance().getCookie(siteRef);
+                if (cookie != null && !cookie.isEmpty()) {
+                    conn.setRequestProperty("Cookie", cookie);
+                }
+                byte[] bytes = formBody.getBytes(StandardCharsets.UTF_8);
+                try (OutputStream os = conn.getOutputStream()) {
+                    os.write(bytes);
+                }
+                int code = conn.getResponseCode();
+                if (code < 200 || code >= 300) return null;
+                ByteArrayOutputStream bos = new ByteArrayOutputStream();
+                byte[] buf = new byte[8192];
+                int n;
+                int total = 0;
+                try (InputStream is = conn.getInputStream()) {
+                    while ((n = is.read(buf)) != -1 && total < 2 * 1024 * 1024) {
+                        bos.write(buf, 0, n);
+                        total += n;
+                    }
+                }
+                String txt = bos.toString("UTF-8");
+                if (txt == null || txt.isEmpty() || txt.contains("Проверяем") || txt.contains("within.website")) {
+                    return null;
+                }
+                JSONObject j = new JSONObject(txt);
+                if (!j.optBoolean("success", false) && j.optString("url", "").isEmpty()) {
+                    return null;
+                }
+                JSONObject out = new JSONObject();
+                out.put("success", j.optBoolean("success", false));
+                out.put("message", j.optString("message", ""));
+                out.put("rawStreams", j.optString("url", ""));
+                out.put("rawSubtitles", j.optString("subtitle", ""));
+                out.put("seasons", parseRezkaSeasonsHtml(j.optString("seasons", "")));
+                out.put("episodes", parseRezkaEpisodesHtml(j.optString("episodes", "")));
+                return out.toString();
+            } catch (Exception ignored) {
+                return null;
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
+        }
+
+        private JSONArray parseRezkaSeasonsHtml(String html) {
+            JSONArray arr = new JSONArray();
+            if (html == null || html.isEmpty()) return arr;
+            Matcher m = Pattern.compile(
+                "<li[^>]*class=\"([^\"]*b-simple_season__item[^\"]*)\"[^>]*>(.*?)</li>",
+                Pattern.CASE_INSENSITIVE | Pattern.DOTALL
+            ).matcher(html);
+            Pattern idPat = Pattern.compile("data-tab_id=\"([^\"]+)\"", Pattern.CASE_INSENSITIVE);
+            while (m.find()) {
+                String tag = m.group(0);
+                String cls = m.group(1) != null ? m.group(1) : "";
+                String inner = m.group(2) != null ? m.group(2) : "";
+                Matcher im = idPat.matcher(tag);
+                if (!im.find()) continue;
+                try {
+                    JSONObject o = new JSONObject();
+                    o.put("id", im.group(1));
+                    o.put("name", inner.replaceAll("<[^>]+>", " ").replaceAll("\\s+", " ").trim());
+                    o.put("active", cls.contains("active"));
+                    arr.put(o);
+                } catch (Exception ignored) {}
+            }
+            return arr;
+        }
+
+        private JSONArray parseRezkaEpisodesHtml(String html) {
+            JSONArray arr = new JSONArray();
+            if (html == null || html.isEmpty()) return arr;
+            Matcher m = Pattern.compile(
+                "<li[^>]*class=\"([^\"]*b-simple_episode__item[^\"]*)\"[^>]*>(.*?)</li>",
+                Pattern.CASE_INSENSITIVE | Pattern.DOTALL
+            ).matcher(html);
+            Pattern sPat = Pattern.compile("data-season_id=\"([^\"]+)\"", Pattern.CASE_INSENSITIVE);
+            Pattern ePat = Pattern.compile("data-episode_id=\"([^\"]+)\"", Pattern.CASE_INSENSITIVE);
+            while (m.find()) {
+                String tag = m.group(0);
+                String cls = m.group(1) != null ? m.group(1) : "";
+                String inner = m.group(2) != null ? m.group(2) : "";
+                Matcher em = ePat.matcher(tag);
+                if (!em.find()) continue;
+                Matcher sm = sPat.matcher(tag);
+                try {
+                    JSONObject o = new JSONObject();
+                    o.put("season", sm.find() ? sm.group(1) : "");
+                    o.put("episode", em.group(1));
+                    o.put("name", inner.replaceAll("<[^>]+>", " ").replaceAll("\\s+", " ").trim());
+                    o.put("active", cls.contains("active"));
+                    arr.put(o);
+                } catch (Exception ignored) {}
+            }
+            return arr;
         }
 
         @JavascriptInterface

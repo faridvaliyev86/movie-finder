@@ -4951,7 +4951,10 @@
   function getUnifiedAudioOptions(movieRef) {
     if (!movieRef) return [];
     const fmt = (raw) => imdb.formatAudioTrackName(raw, settings.lang);
-    const base = (movieRef.translators || []).map(tr => ({
+    const allTrs = Array.isArray(movieRef.translators) ? movieRef.translators : [];
+    const freeTrs = allTrs.filter(tr => !tr.premium);
+    const usableTrs = freeTrs.length > 0 ? freeTrs : allTrs;
+    const base = usableTrs.map(tr => ({
       value: String(tr.id),
       label: fmt(tr.name)
     }));

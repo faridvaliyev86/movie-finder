@@ -284,6 +284,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
     private long lastSensorRotateMs = 0L;
     private FrameLayout rootLayout;
     private FrameLayout tvDrawerBackdrop;
+    private android.widget.ScrollView tvDrawerScroll;
     private LinearLayout tvDrawerList;
     private TextView tvDrawerTitle;
     private LinearLayout nextUpBanner;
@@ -595,12 +596,17 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         tvDrawerTitle.setPadding(dp(4), 0, dp(4), dp(14));
         panel.addView(tvDrawerTitle);
 
-        android.widget.ScrollView scroll = new android.widget.ScrollView(this);
-        scroll.setVerticalScrollBarEnabled(false);
+        tvDrawerScroll = new android.widget.ScrollView(this);
+        tvDrawerScroll.setVerticalScrollBarEnabled(false);
+        tvDrawerScroll.setFocusable(false);
+        tvDrawerScroll.setFocusableInTouchMode(false);
+        tvDrawerScroll.setDescendantFocusability(android.view.ViewGroup.FOCUS_AFTER_DESCENDANTS);
         tvDrawerList = new LinearLayout(this);
         tvDrawerList.setOrientation(LinearLayout.VERTICAL);
-        scroll.addView(tvDrawerList);
-        panel.addView(scroll, new LinearLayout.LayoutParams(
+        tvDrawerList.setFocusable(false);
+        tvDrawerList.setFocusableInTouchMode(false);
+        tvDrawerScroll.addView(tvDrawerList);
+        panel.addView(tvDrawerScroll, new LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f
         ));
 
@@ -620,14 +626,39 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         if (nextUpBanner != null) nextUpBanner.setDescendantFocusability(android.view.ViewGroup.FOCUS_AFTER_DESCENDANTS);
         if (skipIntroBar != null) skipIntroBar.setDescendantFocusability(android.view.ViewGroup.FOCUS_AFTER_DESCENDANTS);
         scheduleHideControls();
-        View restore = tvDrawerOpener;
+        final View restore = tvDrawerOpener;
         tvDrawerOpener = null;
         if (controlsVisible) {
-            if (restore != null && restore.getVisibility() == View.VISIBLE && restore.isFocusable()) {
-                requestTvFocus(restore);
-            } else {
-                focusDefaultPlayerControl();
-            }
+            handler.post(() -> {
+                if (isFinishing() || isDestroyed() || !controlsVisible) return;
+                if (tvDrawerBackdrop != null && tvDrawerBackdrop.getVisibility() == View.VISIBLE) return;
+                if (restore != null && restore.getVisibility() == View.VISIBLE && restore.isFocusable()) {
+                    requestTvFocus(restore);
+                } else {
+                    focusDefaultPlayerControl();
+                }
+            });
+        }
+    }
+
+    private void focusTvDrawerRow(View row) {
+        if (row == null || !row.isFocusable()) return;
+        row.requestFocus();
+        if (tvDrawerScroll != null) {
+            tvDrawerScroll.post(() -> {
+                if (tvDrawerScroll == null || row.getHeight() <= 0) return;
+                int top = row.getTop();
+                int bottom = row.getBottom();
+                int scrollY = tvDrawerScroll.getScrollY();
+                int viewH = tvDrawerScroll.getHeight();
+                int pad = dp(16);
+                if (viewH <= 0) return;
+                if (top - pad < scrollY) {
+                    tvDrawerScroll.smoothScrollTo(0, Math.max(0, top - pad));
+                } else if (bottom + pad > scrollY + viewH) {
+                    tvDrawerScroll.smoothScrollTo(0, Math.max(0, bottom + pad - viewH));
+                }
+            });
         }
     }
 
@@ -690,7 +721,10 @@ public final class PhonePlayerActivity extends AppCompatActivity {
             tvDrawerList.addView(row, lp);
             if (i == selectedIdx || initialFocus == null) initialFocus = row;
         }
-        tvDrawerOpener = getCurrentFocus();
+        View curFocus = getCurrentFocus();
+        if (tvDrawerOpener == null || (curFocus != null && !isDescendantOf(curFocus, tvDrawerList))) {
+            tvDrawerOpener = curFocus;
+        }
         if (overlay != null) overlay.setDescendantFocusability(android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS);
         if (nextUpBanner != null) nextUpBanner.setDescendantFocusability(android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS);
         if (skipIntroBar != null) skipIntroBar.setDescendantFocusability(android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS);
@@ -698,7 +732,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         tvDrawerBackdrop.bringToFront();
         if (initialFocus != null) {
             final View target = initialFocus;
-            target.post(target::requestFocus);
+            target.post(() -> focusTvDrawerRow(target));
         }
     }
 
@@ -788,6 +822,20 @@ public final class PhonePlayerActivity extends AppCompatActivity {
                         closeTvSideDrawer();
                         return true;
                     }
+                    if (code == android.view.KeyEvent.KEYCODE_DPAD_UP || code == android.view.KeyEvent.KEYCODE_DPAD_DOWN) {
+                        List<View> rows = getVisibleFocusableChildren(tvDrawerList);
+                        if (!rows.isEmpty()) {
+                            View cur = getCurrentFocus();
+                            int idx = rows.indexOf(cur);
+                            int nextIdx = idx < 0
+                                ? 0
+                                : (code == android.view.KeyEvent.KEYCODE_DPAD_DOWN
+                                    ? Math.min(rows.size() - 1, idx + 1)
+                                    : Math.max(0, idx - 1));
+                            focusTvDrawerRow(rows.get(nextIdx));
+                        }
+                        return true;
+                    }
                     if (code == android.view.KeyEvent.KEYCODE_DPAD_CENTER
                         || code == android.view.KeyEvent.KEYCODE_ENTER) {
                         View cur = getCurrentFocus();
@@ -796,8 +844,13 @@ public final class PhonePlayerActivity extends AppCompatActivity {
                             cur.performClick();
                             return true;
                         }
+                        List<View> rows = getVisibleFocusableChildren(tvDrawerList);
+                        if (!rows.isEmpty()) {
+                            focusTvDrawerRow(rows.get(0));
+                            return true;
+                        }
                     }
-                    return super.dispatchKeyEvent(event);
+                    return true;
                 }
                 if (errorOverlay != null && errorOverlay.getVisibility() == View.VISIBLE) {
                     return super.dispatchKeyEvent(event);
@@ -2286,29 +2339,45 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         if (desiredAudioIdx >= 0 || !desiredAudioName.isEmpty()) {
             List<Tracks.Group> primaryGroups = new ArrayList<>();
             List<Tracks.Group> allAudioGroups = new ArrayList<>();
+            boolean hasZeroBasedAudioId = false;
+            boolean hasNumericAudioIds = false;
+            for (Tracks.Group g : tracks.getGroups()) {
+                if (g.getType() != C.TRACK_TYPE_AUDIO || g.length == 0) continue;
+                allAudioGroups.add(g);
+                if (!isFailoverAudioGroup(g)) primaryGroups.add(g);
+                for (int i = 0; i < g.length; i++) {
+                    Format f = g.getTrackFormat(i);
+                    if (f.id != null) {
+                        if ("0".equals(f.id)) hasZeroBasedAudioId = true;
+                        if (f.id.matches("\\d+")) hasNumericAudioIds = true;
+                    }
+                }
+            }
+
             Tracks.Group matchedGroup = null;
             int matchedTrackIdx = -1;
             int bestPriority = 0;
 
-            for (Tracks.Group g : tracks.getGroups()) {
-                if (g.getType() != C.TRACK_TYPE_AUDIO || g.length == 0) continue;
-                allAudioGroups.add(g);
+            for (Tracks.Group g : allAudioGroups) {
                 boolean isFailover = isFailoverAudioGroup(g);
-                if (!isFailover) {
-                    primaryGroups.add(g);
-                }
                 for (int i = 0; i < g.length; i++) {
                     if (!g.isTrackSupported(i)) continue;
                     Format f = g.getTrackFormat(i);
                     int prio = 0;
                     if (!desiredAudioName.isEmpty() && matchesAudioName(f, desiredAudioName)) {
                         prio = isFailover ? 5 : 6;
-                    } else if (desiredAudioIdx >= 0 && (
-                        String.valueOf(desiredAudioIdx).equals(f.id)
-                        || parseTrailingDigits(f.language) == desiredAudioIdx
-                        || parseTrailingDigits(f.label) == desiredAudioIdx
-                    )) {
-                        prio = isFailover ? 3 : 4;
+                    } else if (desiredAudioIdx >= 0) {
+                        boolean idMatch = false;
+                        if (hasZeroBasedAudioId) {
+                            idMatch = String.valueOf(desiredAudioIdx).equals(f.id);
+                        } else if (!hasNumericAudioIds && f.id != null) {
+                            idMatch = parseTrailingDigits(f.id) == desiredAudioIdx;
+                        }
+                        if (idMatch
+                            || parseTrailingDigits(f.language) == desiredAudioIdx
+                            || parseTrailingDigits(f.label) == desiredAudioIdx) {
+                            prio = isFailover ? 3 : 4;
+                        }
                     }
                     if (prio > bestPriority) {
                         bestPriority = prio;
@@ -2833,6 +2902,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
                     audioBtn.setVisibility((!isLiveStream && !translators.isEmpty()) ? View.VISIBLE : View.GONE);
                 }
             }
+            String prevTranslatorId = currentTranslatorId;
             if (p.has("translatorId")) currentTranslatorId = p.optString("translatorId", currentTranslatorId);
             if (p.has("subtitlesJson")) {
                 parseSubtitlesArray(p.optString("subtitlesJson", "[]"));
@@ -2874,6 +2944,14 @@ public final class PhonePlayerActivity extends AppCompatActivity {
             }
             lastSubtitleText = "";
             loadMediaIntoPlayer(nextUrl, seekMs);
+            if (!isLiveStream && !currentTranslatorId.equals(prevTranslatorId)) {
+                for (AudioTrack t : translators) {
+                    if (t.id.equals(currentTranslatorId)) {
+                        showHud(tr("Audio: ", "Озвучка: ") + t.name);
+                        break;
+                    }
+                }
+            }
 
             if (currentSubtitleIndex >= 0 && currentSubtitleIndex < subtitles.size()) {
                 loadSubtitleTrack(currentSubtitleIndex);
