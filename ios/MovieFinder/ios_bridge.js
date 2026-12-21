@@ -20,10 +20,16 @@
     } catch (_) {}
   }
 
+  function ensureIosBodyClass() {
+    if (document.body) document.body.classList.add('is-ios');
+  }
+  if (document.body) ensureIosBodyClass();
+  else document.addEventListener('DOMContentLoaded', ensureIosBodyClass, { once: true });
+
   window.MovieFinderNative = {
     isIosApp: function () { return true; },
     isTvMode: function () { return false; },
-    getAppVersion: function () { return syncCall('getAppVersion') || '7.22.1'; },
+    getAppVersion: function () { return syncCall('getAppVersion') || '7.26.2'; },
     isSystemDarkTheme: function () { return Boolean(syncCall('isSystemDarkTheme')); },
     setThemeMode: function (mode) { asyncCall('setThemeMode', [String(mode || 'dark')]); },
     setAppLang: function (lang) { asyncCall('setAppLang', [String(lang || 'en')]); },
@@ -80,6 +86,9 @@
     probeStreamDurations: function (requestId, urlsJson, referer) {
       asyncCall('probeStreamDurations', [String(requestId || ''), String(urlsJson || '[]'), String(referer || '')]);
     },
+    probeLiveChannels: function (requestId, channelsJson, minHeight) {
+      asyncCall('probeLiveChannels', [String(requestId || ''), String(channelsJson || '[]'), Number(minHeight) || 720]);
+    },
     openWebPage: function (url, title, posterUrl) {
       asyncCall('openWebPage', [String(url || ''), String(title || ''), String(posterUrl || '')]);
     },
@@ -110,6 +119,9 @@
     },
     deliverSeamlessStream: function (reqId, payloadJson) {
       asyncCall('deliverSeamlessStream', [String(reqId || ''), String(payloadJson || '{}')]);
+    },
+    updatePlayerTranslators: function (translatorsJson, translatorId) {
+      asyncCall('updatePlayerTranslators', [String(translatorsJson || '[]'), String(translatorId || '')]);
     },
 
     getSavedProgress: function (mediaKey) {

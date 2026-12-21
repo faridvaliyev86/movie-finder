@@ -69,12 +69,15 @@ final class PlayerViewController: UIViewController, AVPictureInPictureController
 
     private let audioChip = UIButton(type: .system)
     private let subChip = UIButton(type: .system)
+    private let subStyleChip = UIButton(type: .system)
     private let qualityChip = UIButton(type: .system)
     private let speedChip = UIButton(type: .system)
     private let prevEpBtn = UIButton(type: .system)
     private let nextEpBtn = UIButton(type: .system)
+    private let liveBadgeLabel = UILabel()
+    private var seekRowStack: UIStackView?
 
-    private var controlsVisible = true
+    private var controlsVisible = false
     private var isSeeking = false
     private var isLocked = false
     private var isZoomFill = false
@@ -86,6 +89,7 @@ final class PlayerViewController: UIViewController, AVPictureInPictureController
     private var lastReportedSec = -1
     private var cues: [VttCue] = []
     private var isPortraitMode = UIDevice.current.userInterfaceIdiom == .pad
+    private var isLiveStream: Bool { payload.mediaKey.hasPrefix("live_") }
 
     private let isRu: Bool
 
@@ -114,6 +118,7 @@ final class PlayerViewController: UIViewController, AVPictureInPictureController
         }
 
         setupViews()
+        applySavedSubtitleStyle()
         setupGestures()
         setupRemoteCommands()
         updateChipTitles()
@@ -121,7 +126,8 @@ final class PlayerViewController: UIViewController, AVPictureInPictureController
         if payload.subtitleIndex >= 0 && payload.subtitleIndex < payload.subtitles.count {
             loadSubtitle(at: payload.subtitleIndex)
         }
-        scheduleHideControls()
+        // Start fullscreen with controls hidden (same as Android / Netflix / YouTube): tap video to show
+        setControlsVisible(false)
     }
 
     override func viewDidLayoutSubviews() {
@@ -192,6 +198,7 @@ final class PlayerViewController: UIViewController, AVPictureInPictureController
         controlsOverlay.frame = view.bounds
         controlsOverlay.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         controlsOverlay.backgroundColor = UIColor.black.withAlphaComponent(0.32)
+        controlsOverlay.isHidden = true
         view.addSubview(controlsOverlay)
 
         topBar.translatesAutoresizingMaskIntoConstraints = false
@@ -256,14 +263,29 @@ final class PlayerViewController: UIViewController, AVPictureInPictureController
         seekRow.axis = .horizontal
         seekRow.spacing = 10
         seekRow.alignment = .center
+        seekRow.isHidden = isLiveStream
+        self.seekRowStack = seekRow
 
-        configureChip(prevEpBtn, title: tr("‹ Prev", "‹ Пред."), action: #selector(onPrevEpisode))
-        configureChip(nextEpBtn, title: tr("Next ›", "След. ›"), action: #selector(onNextEpisode))
+        liveBadgeLabel.text = "  ● LIVE  "
+        liveBadgeLabel.font = .systemFont(ofSize: 12, weight: .bold)
+        liveBadgeLabel.textColor = .white
+        liveBadgeLabel.backgroundColor = UIColor(red: 0.9, green: 0.04, blue: 0.08, alpha: 1.0)
+        liveBadgeLabel.layer.cornerRadius = 11
+        liveBadgeLabel.layer.masksToBounds = true
+        liveBadgeLabel.isHidden = !isLiveStream
+        let liveRow = UIStackView(arrangedSubviews: [liveBadgeLabel, UIView()])
+        liveRow.axis = .horizontal
+        liveRow.alignment = .center
+        liveRow.isHidden = !isLiveStream
+
+        configureChip(prevEpBtn, title: isLiveStream ? tr("‹ Prev Ch", "‹ Пред.") : tr("‹ Prev", "‹ Пред."), action: #selector(onPrevEpisode))
+        configureChip(nextEpBtn, title: isLiveStream ? tr("Next Ch ›", "След. ›") : tr("Next ›", "След. ›"), action: #selector(onNextEpisode))
         prevEpBtn.isHidden = !payload.hasPrev
         nextEpBtn.isHidden = !payload.hasNext
 
         configureChip(audioChip, title: tr("Audio", "Звук"), action: #selector(onAudioTapped))
         configureChip(subChip, title: "CC", action: #selector(onSubTapped))
+        configureChip(subStyleChip, title: tr("CC Style", "Стиль CC"), action: #selector(onSubStyleTapped))
         configureChip(qualityChip, title: tr("Quality", "Качество"), action: #selector(onQualityTapped))
         configureChip(speedChip, title: "1x", action: #selector(onSpeedTapped))
         configureChip(fitBtn, title: tr("Fit", "Экран"), action: #selector(onFitTapped))
@@ -271,7 +293,7 @@ final class PlayerViewController: UIViewController, AVPictureInPictureController
         configureChip(rotateBtn, title: tr("Rotate", "Поворот"), action: #selector(onRotateTapped))
         rotateBtn.isHidden = UIDevice.current.userInterfaceIdiom == .pad
 
-        let chipsRow = UIStackView(arrangedSubviews: [prevEpBtn, nextEpBtn, audioChip, subChip, qualityChip, speedChip, fitBtn, rotateBtn, lockBtn])
+        let chipsRow = UIStackView(arrangedSubviews: [prevEpBtn, nextEpBtn, audioChip, subChip, subStyleChip, qualityChip, speedChip, fitBtn, rotateBtn, lockBtn])
         chipsRow.axis = .horizontal
         chipsRow.spacing = 8
         chipsRow.alignment = .center
@@ -282,7 +304,7 @@ final class PlayerViewController: UIViewController, AVPictureInPictureController
         chipsRow.translatesAutoresizingMaskIntoConstraints = false
         chipsScroll.addSubview(chipsRow)
 
-        let bottomStack = UIStackView(arrangedSubviews: [seekRow, chipsScroll])
+        let bottomStack = UIStackView(arrangedSubviews: [liveRow, seekRow, chipsScroll])
         bottomStack.axis = .vertical
         bottomStack.spacing = 10
         bottomStack.translatesAutoresizingMaskIntoConstraints = false
@@ -381,8 +403,64 @@ final class PlayerViewController: UIViewController, AVPictureInPictureController
         qualityChip.isHidden = payload.qualities.count <= 1
 
         audioChip.isHidden = payload.translators.count <= 1
+        speedChip.isHidden = isLiveStream
         speedChip.configuration?.title = currentSpeed == 1.0 ? "1x" : String(format: "%.2gx", currentSpeed)
+        subChip.isHidden = isLiveStream
+        subStyleChip.isHidden = isLiveStream
         subChip.configuration?.title = payload.subtitleIndex >= 0 ? "CC: On" : "CC: Off"
+    }
+
+    func updateTranslators(_ list: [[String: Any]], translatorId: String) {
+        if !list.isEmpty { payload.translators = list }
+        if !translatorId.isEmpty { payload.translatorId = translatorId }
+        updateChipTitles()
+    }
+
+    private func applySavedSubtitleStyle() {
+        let sp = UserDefaults.standard
+        let sizeIdx = sp.object(forKey: "mf_ios_sub_size") as? Int ?? 1
+        let isPad = UIDevice.current.userInterfaceIdiom == .pad
+        let sizes: [CGFloat] = isPad ? [18, 22, 26, 30] : [14, 17, 21, 25]
+        let clamped = max(0, min(sizes.count - 1, sizeIdx))
+        let color = sp.string(forKey: "mf_ios_sub_color") ?? "white"
+        let bg = sp.string(forKey: "mf_ios_sub_bg") ?? "box"
+        subtitleLabel.font = .systemFont(ofSize: sizes[clamped], weight: .semibold)
+        subtitleLabel.textColor = color == "yellow" ? UIColor(red: 1.0, green: 0.84, blue: 0.31, alpha: 1.0) : .white
+        subtitleLabel.backgroundColor = bg == "none" ? .clear : UIColor.black.withAlphaComponent(0.65)
+    }
+
+    @objc private func onSubStyleTapped() {
+        let sp = UserDefaults.standard
+        let curSize = sp.object(forKey: "mf_ios_sub_size") as? Int ?? 1
+        let curColor = sp.string(forKey: "mf_ios_sub_color") ?? "white"
+        let curBg = sp.string(forKey: "mf_ios_sub_bg") ?? "box"
+        let sizeLabels = ["S", "M", "L", "XL"]
+        let alert = UIAlertController(title: tr("Subtitle Style", "Стиль субтитров"), message: nil, preferredStyle: .actionSheet)
+        for (i, lbl) in sizeLabels.enumerated() {
+            let mark = i == curSize ? "✓ " : ""
+            alert.addAction(UIAlertAction(title: mark + tr("Size: \(lbl)", "Размер: \(lbl)"), style: .default) { [weak self] _ in
+                sp.set(i, forKey: "mf_ios_sub_size")
+                self?.applySavedSubtitleStyle()
+            })
+        }
+        alert.addAction(UIAlertAction(title: (curColor == "white" ? "✓ " : "") + tr("Color: White", "Цвет: Белый"), style: .default) { [weak self] _ in
+            sp.set("white", forKey: "mf_ios_sub_color")
+            self?.applySavedSubtitleStyle()
+        })
+        alert.addAction(UIAlertAction(title: (curColor == "yellow" ? "✓ " : "") + tr("Color: Yellow", "Цвет: Жёлтый"), style: .default) { [weak self] _ in
+            sp.set("yellow", forKey: "mf_ios_sub_color")
+            self?.applySavedSubtitleStyle()
+        })
+        alert.addAction(UIAlertAction(title: (curBg == "box" ? "✓ " : "") + tr("Background: Box", "Фон: Подложка"), style: .default) { [weak self] _ in
+            sp.set("box", forKey: "mf_ios_sub_bg")
+            self?.applySavedSubtitleStyle()
+        })
+        alert.addAction(UIAlertAction(title: (curBg == "none" ? "✓ " : "") + tr("Background: Transparent", "Фон: Прозрачный"), style: .default) { [weak self] _ in
+            sp.set("none", forKey: "mf_ios_sub_bg")
+            self?.applySavedSubtitleStyle()
+        })
+        alert.addAction(UIAlertAction(title: tr("Cancel", "Отмена"), style: .cancel))
+        presentPopover(alert, from: subStyleChip)
     }
 
     private func setupGestures() {

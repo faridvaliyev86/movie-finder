@@ -150,6 +150,8 @@ enum KinoGoClient {
         if block.range(of: "\\bblocked\\s*:\\s*true\\b", options: .regularExpression) != nil {
             return nil
         }
+        let parsedQualities = parseQualityByWidth(block)
+        let maxQuality = parsedQualities.first ?? 0
 
         if let seasonsStr = extractJsonContainerAfter(block, marker: "seasons:", openChar: "[", closeChar: "]"),
            let data = seasonsStr.data(using: .utf8),
@@ -199,6 +201,8 @@ enum KinoGoClient {
                     "title": matchJsString(field: "title", in: block),
                     "pageUrl": embedUrl,
                     "referer": streamReferer,
+                    "qualities": parsedQualities,
+                    "maxQuality": maxQuality,
                     "seasons": outSeasons
                 ]
             }
@@ -237,8 +241,37 @@ enum KinoGoClient {
             "dash": dash,
             "hls": hls,
             "audioNames": audioNames,
-            "cc": cc
+            "cc": cc,
+            "qualities": parsedQualities,
+            "maxQuality": maxQuality,
+            "isCamrip": (maxQuality > 0 && maxQuality <= 480) || isAllCamripAudio(audioNames)
         ]
+    }
+
+    private static func parseQualityByWidth(_ block: String) -> [Int] {
+        guard let qStr = extractJsonContainerAfter(block, marker: "qualityByWidth:", openChar: "{", closeChar: "}"),
+              let data = qStr.data(using: .utf8),
+              let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+            return []
+        }
+        var set = Set<Int>()
+        for val in obj.values {
+            let n = (val as? Int) ?? Int(String(describing: val)) ?? 0
+            if n >= 240 && n <= 2160 { set.insert(n) }
+        }
+        return Array(set).sorted(by: >)
+    }
+
+    private static func isAllCamripAudio(_ names: [String]) -> Bool {
+        guard !names.isEmpty else { return false }
+        for raw in names {
+            let n = raw.lowercased()
+            let cam = n.contains("camrip") || n.contains("telesync") || n.contains("экранк")
+                || n.contains("телесинк") || n.contains("dragon money")
+                || n.range(of: "\\bts\\b", options: .regularExpression) != nil
+            if !cam { return false }
+        }
+        return true
     }
 
     private static func matchJsString(field: String, in text: String) -> String {

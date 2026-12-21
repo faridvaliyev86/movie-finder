@@ -451,6 +451,11 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
             let urlsJson = strArg(args, 1)
             let referer = strArg(args, 2)
             Task { await self.probeDurations(reqId: reqId, urlsJson: urlsJson, referer: referer) }
+        case "probeLiveChannels":
+            let reqId = strArg(args, 0)
+            let channelsJson = strArg(args, 1)
+            let minHeight = max(0, intArg(args, 2))
+            Task { await self.probeLiveChannels(reqId: reqId, channelsJson: channelsJson, minHeight: minHeight) }
         case "openWebPage":
             let urlStr = strArg(args, 0)
             siteOverlay.isHidden = false
@@ -511,6 +516,10 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
             if reqId == activeSeamlessReqId, let obj = parseJsonDict(pJson) {
                 activePlayerVC?.applySeamlessSwitch(json: obj)
             }
+        case "updatePlayerTranslators":
+            let tArr = parseJsonArray(strArg(args, 0))
+            let tid = strArg(args, 1)
+            activePlayerVC?.updateTranslators(tArr, translatorId: tid)
         case "saveProgressWithTs":
             let key = strArg(args, 0)
             guard !key.isEmpty else { return }
@@ -625,7 +634,13 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
     private func handleRezkaExtractResult(_ json: String) {
         guard let reqId = pendingExtractReqId else { return }
         if let dict = parseJsonDict(json), (dict["challenge"] as? Bool) == true {
-            siteOverlay.isHidden = false
+            // Let JS auto-fall back to backup mirrors (hdrezka.me / hdrezka.ag) if challenge does not clear in 3.5s
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3.5) { [weak self] in
+                guard let self, self.pendingExtractReqId == reqId else { return }
+                self.pendingExtractReqId = nil
+                self.siteOverlay.isHidden = true
+                self.replyToJs(reqId: reqId, ok: false, payload: "Mirror challenged")
+            }
             return
         }
         pendingExtractReqId = nil
@@ -704,6 +719,84 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
         } catch {
             return nil
         }
+    }
+
+    private func probeLiveChannels(reqId: String, channelsJson: String, minHeight: Int) async {
+        guard let data = channelsJson.data(using: .utf8),
+              let arr = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]], !arr.isEmpty else {
+            replyToJs(reqId: reqId, ok: true, payload: "{}")
+            return
+        }
+        var results: [String: [String: Any]] = [:]
+        await withTaskGroup(of: (String, [String: Any]).self) { group in
+            for item in arr {
+                let key = (item["key"] as? String) ?? ""
+                guard !key.isEmpty else { continue }
+                let urls = (item["urls"] as? [String]) ?? []
+                let referer = (item["referer"] as? String) ?? ""
+                let ua = (item["userAgent"] as? String) ?? ""
+                let heightHint = (item["heightHint"] as? Int) ?? 0
+                group.addTask {
+                    let res = await self.probeBestLiveCandidate(urls: urls, referer: referer, userAgent: ua, minHeight: minHeight, heightHint: heightHint)
+                    return (key, res)
+                }
+            }
+            for await (k, val) in group {
+                results[k] = val
+            }
+        }
+        if let outData = try? JSONSerialization.data(withJSONObject: results),
+           let s = String(data: outData, encoding: .utf8) {
+            replyToJs(reqId: reqId, ok: true, payload: s)
+        } else {
+            replyToJs(reqId: reqId, ok: true, payload: "{}")
+        }
+    }
+
+    private func probeBestLiveCandidate(urls: [String], referer: String, userAgent: String, minHeight: Int, heightHint: Int) async -> [String: Any] {
+        var bestUrl = ""
+        var bestHeight = -1
+        for rawUrl in urls {
+            guard let u = URL(string: rawUrl), rawUrl.hasPrefix("http://") || rawUrl.hasPrefix("https://") else { continue }
+            var req = URLRequest(url: u, timeoutInterval: 3.5)
+            req.setValue(userAgent.isEmpty ? LocalStreamProxy.defaultUserAgent : userAgent, forHTTPHeaderField: "User-Agent")
+            if !referer.isEmpty { req.setValue(referer, forHTTPHeaderField: "Referer") }
+            do {
+                let (data, resp) = try await URLSession.shared.data(for: req)
+                guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { continue }
+                let body = String(data: data.prefix(65_536), encoding: .utf8) ?? ""
+                guard body.contains("#EXTM3U"), !body.contains("#EXT-X-ENDLIST") else { continue }
+                let lower = body.lowercased()
+                if lower.contains("geo-block") || lower.contains("offline.ts") || lower.contains("stub.ts") { continue }
+                var h = parseMaxHlsHeight(body)
+                if h > 0 && h < minHeight { continue }
+                if h == 0 { h = heightHint }
+                if h > 0 && h < minHeight { continue }
+                if h > bestHeight {
+                    bestHeight = h
+                    bestUrl = rawUrl
+                    if h >= 1080 { break }
+                }
+            } catch {
+                continue
+            }
+        }
+        if !bestUrl.isEmpty {
+            return ["ok": true, "url": bestUrl, "height": max(0, bestHeight)]
+        }
+        return ["ok": false, "url": "", "height": 0]
+    }
+
+    private func parseMaxHlsHeight(_ body: String) -> Int {
+        guard let re = try? NSRegularExpression(pattern: "RESOLUTION\\s*=\\s*\\d+x(\\d+)", options: .caseInsensitive) else { return 0 }
+        let ns = body as NSString
+        var best = 0
+        for m in re.matches(in: body, range: NSRange(location: 0, length: ns.length)) {
+            if let h = Int(ns.substring(with: m.range(at: 1))), h > best {
+                best = h
+            }
+        }
+        return best
     }
 
     func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
