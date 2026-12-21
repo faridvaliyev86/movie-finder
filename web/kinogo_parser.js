@@ -67,11 +67,31 @@
     }
   }
 
+  function parseQualityByWidth(text) {
+    const qStr = extractJsonContainerAfter(text, 'qualityByWidth:', '{', '}');
+    if (!qStr) return { qualities: [], maxQuality: 0 };
+    const obj = parseJsObjectLoose(qStr);
+    if (!obj || typeof obj !== 'object') return { qualities: [], maxQuality: 0 };
+    const set = new Set();
+    for (const val of Object.values(obj)) {
+      const n = Number(val);
+      if (Number.isFinite(n) && n >= 240 && n <= 2160) set.add(Math.round(n));
+    }
+    const qualities = Array.from(set).sort((a, b) => b - a);
+    return { qualities, maxQuality: qualities.length ? qualities[0] : 0 };
+  }
+
+  function isCamripAudioList(names) {
+    if (!Array.isArray(names) || names.length === 0) return false;
+    return names.every(n => /camrip|\bts\b|telesync|экранк|телесинк|dragon money/i.test(String(n || '')));
+  }
+
   function parseKinoGoEmbedHtml(html, embedUrl) {
     const idx = String(html || '').indexOf('makePlayer(');
     if (idx < 0) return null;
     const block = html.slice(idx);
     if (/\bblocked\s*:\s*true\b/.test(block)) return null;
+    const qInfo = parseQualityByWidth(block);
 
     const seasonsStr = extractJsonContainerAfter(block, 'seasons:', '[', ']');
     if (seasonsStr) {
@@ -104,6 +124,8 @@
             title: matchJsString('title', block),
             pageUrl: embedUrl,
             referer: DATAVEX_REFERER,
+            qualities: qInfo.qualities,
+            maxQuality: qInfo.maxQuality,
             seasons: outSeasons
           };
         }
@@ -138,7 +160,10 @@
       dash,
       hls,
       audioNames,
-      cc
+      cc,
+      qualities: qInfo.qualities,
+      maxQuality: qInfo.maxQuality,
+      isCamrip: (qInfo.maxQuality > 0 && qInfo.maxQuality <= 480) || isCamripAudioList(audioNames)
     };
   }
 

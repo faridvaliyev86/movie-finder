@@ -1019,11 +1019,17 @@
     return fmt(ruLang, body);
   }
 
+  function isCamripTranslator(tr) {
+    if (!tr) return false;
+    if (String(tr.camrip || '0') === '1') return true;
+    return /\bcamrip\b|\bts\b|telesync|экранк|телесинк|dragon money/i.test(String(tr.name || ''));
+  }
+
   function matchPreferredAudio(translators, pref) {
     if (!Array.isArray(translators) || translators.length === 0 || !pref || pref === 'default') return null;
     const freePool = translators.filter(t => !t.premium);
     const basePool = freePool.length > 0 ? freePool : translators;
-    const cleanPool = basePool.filter(t => String(t.ads || '0') !== '1' && String(t.camrip || '0') !== '1');
+    const cleanPool = basePool.filter(t => String(t.ads || '0') !== '1' && !isCamripTranslator(t));
     const pool = cleanPool.length > 0 ? cleanPool : basePool;
     if (pref === 'original') {
       return pool.find(t => /оригинал|original|\beng|англ|субтитр/i.test(t.name || ''))
@@ -1509,6 +1515,7 @@
     getRecentEpisodes,
     defaultPrefAudioForLang,
     formatAudioTrackName,
+    isCamripTranslator,
     matchPreferredAudio,
     matchPreferredQuality,
     matchPreferredSubtitle,

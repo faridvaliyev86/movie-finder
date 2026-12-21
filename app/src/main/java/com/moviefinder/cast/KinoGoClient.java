@@ -252,6 +252,12 @@ public final class KinoGoClient {
         if (block.matches("(?s).*\\bblocked\\s*:\\s*true\\b.*")) {
             return null;
         }
+        List<Integer> parsedQualities = parseQualityByWidth(block);
+        int maxQuality = parsedQualities.isEmpty() ? 0 : parsedQualities.get(0);
+        JSONArray qualitiesArr = new JSONArray();
+        for (Integer qVal : parsedQualities) {
+            qualitiesArr.put(qVal.intValue());
+        }
 
         // Series check: playlist: { ... seasons: [...] }
         String seasonsArrStr = extractJsonContainerAfter(block, "seasons:", '[', ']');
@@ -306,6 +312,8 @@ public final class KinoGoClient {
                     res.put("isSeries", true);
                     res.put("pageUrl", embedUrl != null ? embedUrl : "");
                     res.put("referer", STREAM_REFERER);
+                    res.put("qualities", qualitiesArr);
+                    res.put("maxQuality", maxQuality);
                     res.put("seasons", outSeasons);
                     return res;
                 }
@@ -351,10 +359,44 @@ public final class KinoGoClient {
             res.put("hls", hls);
             res.put("audioNames", audioNames);
             res.put("cc", ccArr);
+            res.put("qualities", qualitiesArr);
+            res.put("maxQuality", maxQuality);
+            res.put("isCamrip", (maxQuality > 0 && maxQuality <= 480) || isAllCamripAudio(audioNames));
             return res;
         } catch (Exception e) {
             return null;
         }
+    }
+
+    private static List<Integer> parseQualityByWidth(String block) {
+        List<Integer> list = new ArrayList<>();
+        String qStr = extractJsonContainerAfter(block, "qualityByWidth:", '{', '}');
+        if (qStr == null || qStr.isEmpty()) return list;
+        try {
+            JSONObject obj = new JSONObject(qStr);
+            java.util.Iterator<String> keys = obj.keys();
+            while (keys.hasNext()) {
+                int v = obj.optInt(keys.next(), 0);
+                if (v >= 240 && v <= 2160 && !list.contains(v)) {
+                    list.add(v);
+                }
+            }
+            list.sort((a, b) -> Integer.compare(b, a));
+        } catch (Exception ignored) {}
+        return list;
+    }
+
+    private static boolean isAllCamripAudio(JSONArray audioNames) {
+        if (audioNames == null || audioNames.length() == 0) return false;
+        for (int i = 0; i < audioNames.length(); i++) {
+            String n = audioNames.optString(i, "").toLowerCase(Locale.ROOT);
+            if (!(n.contains("camrip") || n.contains("telesync") || n.contains("экранк")
+                || n.contains("телесинк") || n.contains("dragon money")
+                || n.matches(".*\\bts\\b.*"))) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private static String matchJsString(Pattern pattern, String input) {

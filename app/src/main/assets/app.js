@@ -4043,9 +4043,12 @@
     }
 
     movieRef.isLoadingStreams = true;
-    // If resuming a title previously loaded from KinoGo, open directly on KinoGo
+    // If resuming a title previously loaded from KinoGo, open directly on KinoGo unless
+    // we're on a native app (HDRezka-capable) and KinoGo only has a low-res CAMrip.
     if (movieRef.url && /datavex\.ws|kinogo\.ec/i.test(movieRef.url)) {
-      if (await tryLoadFromKinoGo(movieRef, item)) return;
+      const isDirectWeb = Boolean(native && native.isWebApp && native.isWebApp());
+      const kgLoaded = await tryLoadFromKinoGo(movieRef, item, { rejectCamrip: !isDirectWeb });
+      if (kgLoaded) return;
       if (currentMovie !== movieRef) return;
       movieRef.url = '';
     }
@@ -4145,14 +4148,31 @@
         && !prefAudioMatch
         && !movieRef._kinogoTried && native && native.loadKinoGoMovie) {
         const kgItem = Object.assign({}, item, { savedTranslatorId: '' });
-        const kgHasPref = await tryLoadFromKinoGo(movieRef, kgItem, { requirePreferredAudio: settings.prefAudio });
+        const kgHasPref = await tryLoadFromKinoGo(movieRef, kgItem, {
+          requirePreferredAudio: settings.prefAudio,
+          rejectCamrip: true
+        });
         if (kgHasPref) return;
         if (currentMovie !== movieRef) return;
       }
-      const activeTrans = (item.savedTranslatorId && currentMovie.translators.find(t => String(t.id) === String(item.savedTranslatorId)))
+      const isCamTr = tr => Boolean(imdb.isCamripTranslator ? imdb.isCamripTranslator(tr) : (String(tr && tr.camrip || '0') === '1'));
+      const freeTrs = currentMovie.translators.filter(t => !t.premium);
+      const freeCleanTrs = freeTrs.filter(t => String(t.ads || '0') !== '1' && !isCamTr(t));
+      const bestDefaultPool = freeCleanTrs.length > 0 ? freeCleanTrs : (freeTrs.length > 0 ? freeTrs : currentMovie.translators);
+      const savedTrans = item.savedTranslatorId
+        ? currentMovie.translators.find(t => String(t.id) === String(item.savedTranslatorId))
+        : null;
+      // If a previously saved track was a CAMrip/VIP stub and a clean HD track now exists, upgrade automatically.
+      const keepSavedTrans = savedTrans && (!isCamTr(savedTrans) || freeCleanTrs.length === 0) && (!savedTrans.premium || freeTrs.length === 0)
+        ? savedTrans
+        : null;
+      const activeTrans = keepSavedTrans
         || prefTrans
-        || currentMovie.translators.find(t => t.active) || currentMovie.translators[0];
-      const switchedByPrefAudio = Boolean(prefTrans && !prefTrans.active);
+        || bestDefaultPool.find(t => t.active)
+        || bestDefaultPool[0]
+        || currentMovie.translators.find(t => t.active)
+        || currentMovie.translators[0];
+      const switchedByPrefAudio = Boolean(activeTrans && !activeTrans.active);
       currentMovie.selectedTranslatorId = activeTrans ? activeTrans.id : '';
 
       const activeSeason = (item.savedSeason && currentMovie.seasons.find(s => String(s.id) === String(item.savedSeason)))
@@ -4800,26 +4820,37 @@
     const dash = String(src.dash || '').trim();
     const hls = String(src.hls || '').trim();
     const hlsFrag = hls ? (hls + '#mf_audio=' + audioIdx + audioNameEnc) : '';
+    const parsedQuals = Array.isArray(kg.qualities)
+      ? kg.qualities.map(Number).filter(n => Number.isFinite(n) && n >= 240 && n <= 2160).sort((a, b) => b - a)
+      : [];
+    const maxQ = Number(kg.maxQuality) || (parsedQuals[0] || 0);
+    const activeIsCam = Boolean(kg.isCamrip || (maxQ > 0 && maxQ <= 480)
+      || (imdb.isCamripTranslator && imdb.isCamripTranslator(activeTrans)));
+    const camSuffix = activeIsCam ? ' (CAM)' : '';
     const streams = [];
     if (dash) {
-      for (const q of [1080, 720, 480]) {
+      const qList = parsedQuals.length > 0 ? parsedQuals : [1080, 720, 480];
+      for (const q of qList) {
         streams.push({
-          quality: q + 'p',
+          quality: q + 'p' + (q <= 480 && activeIsCam ? ' (CAM)' : ''),
           url: dash + '#mf_audio=' + audioIdx + audioNameEnc + '&mf_height=' + q,
           hlsUrl: hlsFrag,
           mp4Url: hlsFrag,
           mimeType: 'application/dash+xml',
-          isPremium: false
+          isPremium: false,
+          isCamrip: activeIsCam
         });
       }
     } else if (hls) {
+      const hlsLabel = (maxQ > 0 ? (maxQ + 'p') : 'Auto') + camSuffix;
       streams.push({
-        quality: '720p',
+        quality: hlsLabel,
         url: hlsFrag,
         hlsUrl: hlsFrag,
         mp4Url: '',
         mimeType: 'application/vnd.apple.mpegurl',
-        isPremium: false
+        isPremium: false,
+        isCamrip: activeIsCam
       });
     }
     movieRef.streams = streams;
@@ -5060,6 +5091,14 @@
       movieRef._kinogoAltData = data;
       movieRef._kinogoAltTried = true;
 
+      if (options.rejectCamrip) {
+        const kgMaxQ = Number(data.maxQuality) || 0;
+        const kgIsCam = Boolean(data.isCamrip || (kgMaxQ > 0 && kgMaxQ <= 480));
+        if (kgIsCam) {
+          return false;
+        }
+      }
+
       if (options.requirePreferredAudio) {
         const audioNames = getKinoGoCandidateAudioNames(data, item);
         const tempTranslators = audioNames.map((name, idx) => ({ id: String(idx), name: String(name || '') }));
@@ -5217,8 +5256,10 @@
   function pickNextUntriedTranslator(movieRef, triedSet) {
     const list = (movieRef.translators || []).filter(t => t && !triedSet.has(String(t.id)));
     if (!list.length) return null;
+    const isCamTr = tr => Boolean(imdb.isCamripTranslator ? imdb.isCamripTranslator(tr) : (String(tr && tr.camrip || '0') === '1'));
     const free = list.filter(t => !t.premium);
-    const pool = free.length > 0 ? free : list;
+    const freeClean = free.filter(t => String(t.ads || '0') !== '1' && !isCamTr(t));
+    const pool = freeClean.length > 0 ? freeClean : (free.length > 0 ? free : list);
     const prefMatch = imdb.matchPreferredAudio(pool, settings.prefAudio);
     if (prefMatch) return prefMatch;
     const active = pool.find(t => t.active);

@@ -15,6 +15,9 @@
   padding-right: env(safe-area-inset-right);
   box-sizing: border-box;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
 }
 
 .mf-web-overlay[hidden] {
@@ -24,55 +27,94 @@
 .mf-web-bar {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 10px 12px;
+  gap: 10px;
+  padding: 10px 14px;
   background: rgba(16, 16, 16, 0.94);
   border-bottom: 1px solid rgba(255, 255, 255, 0.08);
   flex-shrink: 0;
-  flex-wrap: wrap;
 }
 
 .mf-web-close {
-  width: 34px;
-  height: 34px;
+  width: 44px;
+  height: 44px;
   border-radius: 50%;
   border: 1px solid rgba(255, 255, 255, 0.22);
-  background: rgba(255, 255, 255, 0.1);
+  background: rgba(0, 0, 0, 0.45);
   color: #ffffff;
-  font-size: 18px;
+  font-size: 20px;
   line-height: 1;
   cursor: pointer;
   flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 0.15s ease, transform 0.12s ease;
+}
+
+.mf-web-close:hover {
+  background: rgba(255, 255, 255, 0.2);
+}
+
+.mf-web-close:active {
+  transform: scale(0.94);
 }
 
 .mf-web-title {
-  flex: 1 1 160px;
+  flex: 1 1 120px;
   min-width: 0;
-  font-size: 14px;
-  font-weight: 600;
+  font-size: 15px;
+  font-weight: 700;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-
-.mf-web-controls {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.85);
 }
 
 .mf-web-btn,
 .mf-web-select {
-  height: 32px;
+  min-height: 36px;
   border-radius: 999px;
-  border: 1px solid rgba(255, 255, 255, 0.2);
-  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(20, 20, 20, 0.72);
   color: #ffffff;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 600;
-  padding: 0 10px;
-  max-width: 148px;
+  padding: 0 12px;
+  max-width: 170px;
+  cursor: pointer;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+@media (pointer: coarse) {
+  .mf-web-btn,
+  .mf-web-select {
+    min-height: 40px;
+    padding: 0 14px;
+  }
+}
+
+.mf-web-btn:hover,
+.mf-web-select:hover {
+  background: rgba(255, 255, 255, 0.18);
+  border-color: rgba(255, 255, 255, 0.36);
+}
+
+.mf-web-btn:focus-visible,
+.mf-web-select:focus-visible,
+.mf-web-close:focus-visible,
+.mf-web-center-btn:focus-visible {
+  outline: 2px solid #ffffff;
+  outline-offset: 2px;
+}
+
+.mf-web-btn.is-active {
+  background: rgba(229, 9, 20, 0.88);
+  border-color: #e50914;
 }
 
 .mf-web-select option {
@@ -82,6 +124,7 @@
 
 .mf-web-btn:disabled {
   opacity: 0.4;
+  cursor: default;
 }
 
 .mf-web-stage {
@@ -92,6 +135,7 @@
   align-items: center;
   justify-content: center;
   background: #000000;
+  overflow: hidden;
 }
 
 .mf-web-video,
@@ -100,34 +144,39 @@
   height: 100%;
   border: 0;
   background: #000000;
+  object-fit: contain;
+}
+
+#mfWebPlayer.mf-video-cover .mf-web-video {
+  object-fit: cover;
 }
 
 .mf-web-status {
   position: absolute;
   left: 50%;
-  top: 14px;
+  top: calc(74px + env(safe-area-inset-top));
   transform: translateX(-50%);
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex-wrap: wrap;
   gap: 8px;
-  max-width: calc(100% - 24px);
-  background: rgba(0, 0, 0, 0.84);
+  max-width: calc(100% - 28px);
+  background: rgba(0, 0, 0, 0.86);
   border: 1px solid rgba(255, 255, 255, 0.18);
   border-radius: 18px;
   padding: 8px 14px;
-  font-size: 12px;
+  font-size: 13px;
   line-height: 1.35;
   text-align: center;
   color: #ffffff;
   pointer-events: auto;
-  z-index: 2;
+  z-index: 8;
 }
 
 .mf-web-retry-btn {
-  height: 28px;
-  padding: 0 12px;
+  min-height: 32px;
+  padding: 0 14px;
   background: #e50914;
   border-color: #e50914;
   color: #ffffff;
@@ -138,9 +187,14 @@
   display: none !important;
 }
 
-/* Fullscreen movie player (#mfWebPlayer): edge-to-edge video with auto-hiding floating chrome */
+/* Fullscreen Netflix-style player (#mfWebPlayer): edge-to-edge video, hidden controls until tap */
 #mfWebPlayer {
   padding: 0;
+  overflow: hidden;
+}
+
+#mfWebPlayer.mf-chrome-hidden {
+  cursor: none;
 }
 
 #mfWebPlayer .mf-web-stage {
@@ -150,61 +204,340 @@
   height: 100%;
 }
 
+/* Loading spinner */
+.mf-web-loader {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  z-index: 5;
+}
+
+.mf-web-loader[hidden] {
+  display: none !important;
+}
+
+.mf-web-spinner {
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  border: 3.5px solid rgba(255, 255, 255, 0.18);
+  border-top-color: #e50914;
+  animation: mfWebSpin 0.8s linear infinite;
+}
+
+@keyframes mfWebSpin {
+  to { transform: rotate(360deg); }
+}
+
+/* Double-tap +/-10s HUD */
+.mf-web-hud {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  padding: 10px 18px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  color: #ffffff;
+  font-size: 16px;
+  font-weight: 700;
+  pointer-events: none;
+  z-index: 7;
+  transition: opacity 0.2s ease;
+}
+
+.mf-web-hud[hidden] {
+  display: none !important;
+}
+
+/* Top floating bar */
 #mfWebPlayer .mf-web-bar {
   position: absolute;
   top: 0;
   left: 0;
   right: 0;
-  z-index: 4;
-  padding-top: calc(10px + env(safe-area-inset-top));
-  padding-left: calc(12px + env(safe-area-inset-left));
-  padding-right: calc(12px + env(safe-area-inset-right));
-  padding-bottom: 18px;
-  background: linear-gradient(180deg, rgba(0, 0, 0, 0.88) 0%, rgba(0, 0, 0, 0.52) 70%, transparent 100%);
+  z-index: 6;
+  padding-top: max(12px, env(safe-area-inset-top));
+  padding-left: max(14px, env(safe-area-inset-left));
+  padding-right: max(14px, env(safe-area-inset-right));
+  padding-bottom: 24px;
+  background: linear-gradient(180deg, rgba(0, 0, 0, 0.88) 0%, rgba(0, 0, 0, 0.45) 68%, transparent 100%);
   border-bottom: 0;
-  transition: opacity 0.24s ease, transform 0.24s ease;
+  transition: opacity 0.22s ease, transform 0.22s ease;
 }
 
-#mfWebPlayer .mf-web-sub-bar {
+/* Center playback controls (-10s / Play-Pause / +10s) */
+.mf-web-center {
   position: absolute;
+  top: 50%;
   left: 50%;
-  bottom: calc(66px + env(safe-area-inset-bottom));
-  transform: translateX(-50%);
-  z-index: 4;
+  transform: translate(-50%, -50%);
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: clamp(22px, 6vw, 48px);
+  transition: opacity 0.22s ease, transform 0.22s ease;
+}
+
+.mf-web-center-btn {
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  background: rgba(0, 0, 0, 0.56);
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 0.12s ease, background 0.15s ease;
+}
+
+.mf-web-center-btn:hover {
+  background: rgba(255, 255, 255, 0.2);
+}
+
+.mf-web-center-btn:active {
+  transform: scale(0.92);
+}
+
+.mf-web-play-btn {
+  width: 66px;
+  height: 66px;
+  border: 0;
+  background: rgba(255, 255, 255, 0.94);
+  color: #000000;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.55);
+}
+
+.mf-web-play-btn:hover {
+  background: #ffffff;
+}
+
+.mf-web-play-btn svg {
+  width: 28px;
+  height: 28px;
+  fill: currentColor;
+}
+
+/* Bottom floating controls (scrubber + pills) */
+.mf-web-bottom {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 28px;
+  padding-bottom: max(14px, env(safe-area-inset-bottom));
+  padding-left: max(14px, env(safe-area-inset-left));
+  padding-right: max(14px, env(safe-area-inset-right));
+  background: linear-gradient(0deg, rgba(0, 0, 0, 0.92) 0%, rgba(0, 0, 0, 0.58) 68%, transparent 100%);
+  transition: opacity 0.22s ease, transform 0.22s ease;
+}
+
+.mf-web-scrub-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.mf-web-scrub-row[hidden] {
+  display: none !important;
+}
+
+.mf-web-time {
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: rgba(255, 255, 255, 0.9);
+  min-width: 42px;
+  text-align: center;
+}
+
+.mf-web-live-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
   border-radius: 999px;
-  background: rgba(16, 16, 16, 0.86);
+  background: #e50914;
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  align-self: flex-start;
+}
+
+.mf-web-live-pill[hidden] {
+  display: none !important;
+}
+
+/* Brand-consistent Netflix-red seek slider (WebKit + Firefox separate rules) */
+.mf-web-seek {
+  --slider-track-size: 4px;
+  --slider-thumb-size: 16px;
+  --slider-track-color: rgba(255, 255, 255, 0.28);
+  --slider-fill-color: #e50914;
+  --slider-thumb-color: #e50914;
+  --slider-progress: 0%;
+
+  flex: 1;
+  min-width: 0;
+  appearance: none;
+  -webkit-appearance: none;
+  height: 36px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.mf-web-seek:focus-visible {
+  outline: 2px solid #ffffff;
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.mf-web-seek::-webkit-slider-runnable-track {
+  height: var(--slider-track-size);
+  border: 0;
+  border-radius: 999px;
+  background: linear-gradient(
+    to right,
+    var(--slider-fill-color) var(--slider-progress),
+    var(--slider-track-color) var(--slider-progress)
+  );
+}
+
+.mf-web-seek::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: var(--slider-thumb-size);
+  height: var(--slider-thumb-size);
+  margin-top: calc((var(--slider-track-size) - var(--slider-thumb-size)) / 2);
+  border: 0;
+  border-radius: 50%;
+  background: var(--slider-thumb-color);
+  box-shadow: 0 0 8px rgba(0, 0, 0, 0.65);
+}
+
+.mf-web-seek::-moz-range-track {
+  height: var(--slider-track-size);
+  border: 0;
+  border-radius: 999px;
+  background: var(--slider-track-color);
+}
+
+.mf-web-seek::-moz-range-progress {
+  height: var(--slider-track-size);
+  border-radius: 999px;
+  background: var(--slider-fill-color);
+}
+
+.mf-web-seek::-moz-range-thumb {
+  width: var(--slider-thumb-size);
+  height: var(--slider-thumb-size);
+  border: 0;
+  border-radius: 50%;
+  background: var(--slider-thumb-color);
+  box-shadow: 0 0 8px rgba(0, 0, 0, 0.65);
+}
+
+/* Action pills row */
+.mf-web-pills {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding-bottom: 2px;
+}
+
+.mf-web-pills::-webkit-scrollbar {
+  display: none;
+}
+
+/* Inline subtitle sync & style drawer bars */
+.mf-web-sub-bar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background: rgba(18, 18, 18, 0.88);
   border: 1px solid rgba(255, 255, 255, 0.14);
-  transition: opacity 0.24s ease, transform 0.24s ease;
+  font-size: 12px;
+  color: #d4d4d4;
+  align-self: center;
+  transition: opacity 0.22s ease, transform 0.22s ease;
 }
 
-#mfWebPlayer .mf-web-status {
-  top: calc(74px + env(safe-area-inset-top));
+.mf-web-sub-bar[hidden] {
+  display: none !important;
 }
 
+/* Lock mode: hide all chrome except unlock button */
+#mfWebPlayer.mf-locked .mf-web-bar,
+#mfWebPlayer.mf-locked .mf-web-center,
+#mfWebPlayer.mf-locked .mf-web-bottom {
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+
+.mf-web-unlock-btn {
+  position: absolute;
+  top: max(16px, env(safe-area-inset-top));
+  right: max(16px, env(safe-area-inset-right));
+  z-index: 8;
+  min-height: 40px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  background: rgba(0, 0, 0, 0.78);
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.mf-web-unlock-btn[hidden] {
+  display: none !important;
+}
+
+/* Hidden chrome state (default on start + after tap or auto-hide) */
 #mfWebPlayer.mf-chrome-hidden .mf-web-bar {
   opacity: 0;
   transform: translateY(-10px);
   pointer-events: none;
 }
 
-#mfWebPlayer.mf-chrome-hidden .mf-web-sub-bar {
+#mfWebPlayer.mf-chrome-hidden .mf-web-center {
   opacity: 0;
-  transform: translate(-50%, 10px);
+  transform: translate(-50%, -50%) scale(0.92);
   pointer-events: none;
 }
 
-.mf-web-sub-bar {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  padding: 6px 12px;
-  background: rgba(16, 16, 16, 0.94);
-  border-top: 1px solid rgba(255, 255, 255, 0.08);
-  font-size: 12px;
-  color: #b3b3b3;
+#mfWebPlayer.mf-chrome-hidden .mf-web-bottom {
+  opacity: 0;
+  transform: translateY(10px);
+  pointer-events: none;
 }
 
-.mf-web-sub-bar[hidden] {
-  display: none !important;
+#mfWebPlayer.mf-chrome-hidden .mf-web-sub-bar {
+  opacity: 0;
+  transform: translateY(10px);
+  pointer-events: none;
 }

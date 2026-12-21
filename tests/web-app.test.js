@@ -34,6 +34,39 @@ test('KinoGoParser converts SRT to WebVTT with optional timing offset', () => {
   assert.equal(vtt.includes('00:00:03.500 --> 00:00:06.000'), true);
 });
 
+test('KinoGoParser extracts real qualityByWidth and detects 480p CAMrip releases', () => {
+  const camHtml = `
+    <script>makePlayer({title:"Рэй Ганн",source:{hls:"https://edge.example/master.m3u8",audio:{names:["Dragon Money Studio","Укр. Проф. багатоголосий"]},cc:[]},qualityByWidth:{"864":480}});</script>`;
+  const parsedCam = KinoGoParser.parseKinoGoEmbedHtml(camHtml, 'https://api.datavex.ws/embed/imdb/18270542');
+  assert.equal(parsedCam.found, true);
+  assert.deepEqual(parsedCam.qualities, [480]);
+  assert.equal(parsedCam.maxQuality, 480);
+  assert.equal(parsedCam.isCamrip, true);
+
+  const hdHtml = `
+    <script>makePlayer({title:"Dune",source:{hls:"https://edge.example/master.m3u8",dash:"https://edge.example/master.mpd",audio:{names:["Дубляж","Original (English)"]},cc:[]},qualityByWidth:{"1920":1080,"1280":720,"854":480}});</script>`;
+  const parsedHd = KinoGoParser.parseKinoGoEmbedHtml(hdHtml, 'https://api.datavex.ws/embed/imdb/1160419');
+  assert.deepEqual(parsedHd.qualities, [1080, 720, 480]);
+  assert.equal(parsedHd.maxQuality, 1080);
+  assert.equal(parsedHd.isCamrip, false);
+});
+
+test('ImdbEngine detects CAMrip translators and skips them when HD tracks exist', () => {
+  const imdb = require('../app/src/main/assets/imdb.js');
+  assert.equal(imdb.isCamripTranslator({ name: 'Dragon Money Studio', camrip: '0' }), true);
+  assert.equal(imdb.isCamripTranslator({ name: 'Дубляж (TS)', camrip: '0' }), true);
+  assert.equal(imdb.isCamripTranslator({ name: 'Дубляж', camrip: '1' }), true);
+  assert.equal(imdb.isCamripTranslator({ name: 'Дубляж (официальный)', camrip: '0' }), false);
+
+  const trs = [
+    { id: '1', name: 'Dragon Money Studio', camrip: '0', ads: '0', premium: false },
+    { id: '2', name: 'Дубляж (официальный)', camrip: '0', ads: '0', premium: false },
+    { id: '3', name: 'Оригинал (+субтитры)', camrip: '0', ads: '0', premium: false }
+  ];
+  assert.equal(imdb.matchPreferredAudio(trs, 'russian').id, '2');
+  assert.equal(imdb.matchPreferredAudio(trs, 'original').id, '3');
+});
+
 test('build-web produces standalone GitHub Pages bundle with PWA manifest and bridge', () => {
   const root = path.resolve(__dirname, '..');
   execFileSync(process.execPath, [path.join(root, 'scripts', 'build-web.mjs')], { cwd: root });
@@ -50,12 +83,18 @@ test('build-web produces standalone GitHub Pages bundle with PWA manifest and br
   const bridge = fs.readFileSync(path.join(siteDir, 'web_bridge.js'), 'utf8');
   assert.equal(bridge.includes("document.body.classList.add('is-ios', 'is-web')"), true);
   assert.equal(bridge.includes('crossorigin="anonymous"'), false);
+  assert.equal(bridge.includes('class="mf-web-video" controls'), false);
   assert.equal(bridge.includes('handleVideoPlaybackError'), true);
   assert.equal(bridge.includes('mf-chrome-hidden'), true);
   assert.equal(bridge.includes('webkitEnterFullscreen'), true);
+  assert.equal(bridge.includes('tryEnterElementFullscreen'), true);
+  assert.equal(bridge.includes('mfWebSeek'), true);
+  assert.equal(bridge.includes('mfWebSubStyleBtn'), true);
 
   const playerCss = fs.readFileSync(path.join(siteDir, 'web_player.css'), 'utf8');
   assert.equal(playerCss.includes('#mfWebPlayer.mf-chrome-hidden .mf-web-bar'), true);
+  assert.equal(playerCss.includes('#mfWebPlayer.mf-chrome-hidden .mf-web-center'), true);
+  assert.equal(playerCss.includes('#mfWebPlayer.mf-chrome-hidden .mf-web-bottom'), true);
   assert.equal(playerCss.includes('#mfWebPlayer.mf-chrome-hidden .mf-web-sub-bar'), true);
 
   const screensCss = fs.readFileSync(path.join(siteDir, 'screens.css'), 'utf8');
