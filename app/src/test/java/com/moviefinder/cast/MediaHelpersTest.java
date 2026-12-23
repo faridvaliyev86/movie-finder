@@ -97,4 +97,28 @@ public class MediaHelpersTest {
         assertEquals(1, specialSegs.size());
         assertEquals("https://cdn.example.com/hls/seg [1].ts", specialSegs.get(0));
     }
+
+    @Test
+    public void smoothVolumeTargetsInterpolateBetweenHardwareSteps() {
+        // 0% -> hw=0, gain=0
+        float[] zero = PhonePlayerActivity.computeSmoothVolumeTargets(0f, 15);
+        assertEquals(0f, zero[0], 0.001f);
+        assertEquals(0f, zero[1], 0.001f);
+
+        // 10% of 15 = 1.5 units -> hw=2, gain=0.75 (smooth midpoint between hardware step 1 and 2)
+        float[] tenPct = PhonePlayerActivity.computeSmoothVolumeTargets(0.10f, 15);
+        assertEquals(2f, tenPct[0], 0.001f);
+        assertEquals(0.75f, tenPct[1], 0.001f);
+        assertEquals(0.10f, PhonePlayerActivity.computeCurrentVolumeFraction(2, 0.75f, 15), 0.001f);
+
+        // 3% of 15 = 0.45 units -> hw=1, gain=0.45 (fine control below hardware step 1)
+        float[] low = PhonePlayerActivity.computeSmoothVolumeTargets(0.03f, 15);
+        assertEquals(1f, low[0], 0.001f);
+        assertEquals(0.45f, low[1], 0.001f);
+
+        // 100% -> hw=15, gain=1.0
+        float[] full = PhonePlayerActivity.computeSmoothVolumeTargets(1f, 15);
+        assertEquals(15f, full[0], 0.001f);
+        assertEquals(1f, full[1], 0.001f);
+    }
 }

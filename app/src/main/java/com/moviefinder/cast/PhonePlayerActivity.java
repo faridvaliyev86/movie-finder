@@ -387,9 +387,19 @@ public final class PhonePlayerActivity extends AppCompatActivity {
     private int accumSeekSec = 0;
     private float touchStartX = 0f;
     private float touchStartY = 0f;
+    private float gestureAnchorY = 0f;
     private float startBrightness = 0.5f;
+    private float prevWindowBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE;
     private int startVolume = 5;
     private int maxVolume = 15;
+    private float startVolFraction = 0.5f;
+    private float startPlayerVolume = 1.0f;
+    private int lastAppliedHwVolume = -1;
+    private boolean multiTouchUsed = false;
+    private boolean volumeTouchedInGesture = false;
+    private boolean brightnessTouchedInGesture = false;
+    private float pinchScaleAccum = 1.0f;
+    private boolean pinchChangedThisGesture = false;
 
     private final Runnable hideControlsTask = () -> setControlsVisible(false);
     private final Runnable startSpeedBoostTask = this::startSpeedBoost;
@@ -765,6 +775,15 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         int action = event.getAction();
         // Never intercept VOLUME_UP / VOLUME_DOWN / VOLUME_MUTE: letting Android TV's WindowManager
         // handle them natively ensures both Bluetooth AVRCP and HDMI-CEC volume work seamlessly.
+        // When hardware volume buttons are pressed, restore full ExoPlayer gain so hardware steps have full range.
+        if (action == android.view.KeyEvent.ACTION_DOWN
+            && (code == android.view.KeyEvent.KEYCODE_VOLUME_UP || code == android.view.KeyEvent.KEYCODE_VOLUME_DOWN)) {
+            if (player != null && player.getVolume() < 0.999f) {
+                player.setVolume(1.0f);
+            }
+            lastAppliedHwVolume = -1;
+            return super.dispatchKeyEvent(event);
+        }
         if (action == android.view.KeyEvent.ACTION_UP && swallowNextCenterKeyUp
             && (code == android.view.KeyEvent.KEYCODE_DPAD_CENTER || code == android.view.KeyEvent.KEYCODE_ENTER)) {
             swallowNextCenterKeyUp = false;
@@ -1700,7 +1719,19 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         titleLp.rightMargin = dp(10);
         topBar.addView(titleView, titleLp);
 
+        orientLockBtn = makePillButton(tr("Auto", "Авто"), false, v -> toggleOrientationLock());
+        orientLockBtn.setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_player_orient_auto, 0, 0, 0);
+        orientLockBtn.setCompoundDrawablePadding(dp(5));
+        orientLockBtn.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams orientLp = new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
+        );
+        orientLp.rightMargin = dp(6);
+        if (isTvDevice) orientLockBtn.setVisibility(View.GONE);
+        topBar.addView(orientLockBtn, orientLp);
+
         ImageView lockBtn = makeIconPillButton(R.drawable.ic_player_lock, v -> setScreenLocked(true));
+        lockBtn.setContentDescription(tr("Lock screen", "Блокировка экрана"));
         LinearLayout.LayoutParams lockLp = new LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT
         );
@@ -1708,7 +1739,8 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         if (isTvDevice) lockBtn.setVisibility(View.GONE);
         topBar.addView(lockBtn, lockLp);
 
-        TextView castBtn = makePillButton(tr("Cast TV", "На ТВ"), true, v -> finishWithAction("castFromPhone"));
+        ImageView castBtn = makeIconPillButton(R.drawable.ic_player_cast, v -> finishWithAction("castFromPhone"));
+        castBtn.setContentDescription(tr("Cast to TV", "Трансляция на ТВ"));
         if (isTvDevice) castBtn.setVisibility(View.GONE);
         topBar.addView(castBtn);
 
@@ -1887,13 +1919,6 @@ public final class PhonePlayerActivity extends AppCompatActivity {
 
         zoomBtn = makePillButton(getResizeLabel(resizeModeIndex), false, v -> cycleResizeMode());
         addPillSpacing(pillsRow, zoomBtn);
-
-        orientLockBtn = makePillButton(tr("Auto", "Авто"), false, v -> toggleOrientationLock());
-        orientLockBtn.setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_player_orient_auto, 0, 0, 0);
-        orientLockBtn.setCompoundDrawablePadding(dp(5));
-        orientLockBtn.setGravity(Gravity.CENTER_VERTICAL);
-        if (isTvDevice) orientLockBtn.setVisibility(View.GONE);
-        addPillSpacing(pillsRow, orientLockBtn);
 
         sleepBtn = makePillButton(tr("Sleep", "Сон"), false, v -> showSleepTimerDialog());
         sleepBtn.setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_player_sleep, 0, 0, 0);
@@ -2138,34 +2163,65 @@ public final class PhonePlayerActivity extends AppCompatActivity {
 
         scaleGestureDetector = new ScaleGestureDetector(this, new ScaleGestureDetector.SimpleOnScaleGestureListener() {
             @Override
+            public boolean onScaleBegin(@NonNull ScaleGestureDetector detector) {
+                pinchScaleAccum = 1.0f;
+                pinchChangedThisGesture = false;
+                return true;
+            }
+
+            @Override
             public boolean onScale(@NonNull ScaleGestureDetector detector) {
                 if (screenLocked || (!isTvDevice && !isCurrentlyLandscape())) return false;
-                float factor = detector.getScaleFactor();
-                if (factor > 1.12f && resizeModeIndex != 1) {
-                    setResizeMode(1);
-                    return true;
-                } else if (factor < 0.88f && resizeModeIndex != 0) {
-                    setResizeMode(0);
-                    return true;
+                pinchScaleAccum *= detector.getScaleFactor();
+                if (!pinchChangedThisGesture) {
+                    if (pinchScaleAccum > 1.15f && resizeModeIndex != 1) {
+                        pinchChangedThisGesture = true;
+                        setResizeMode(1);
+                        return true;
+                    } else if (pinchScaleAccum < 0.87f && resizeModeIndex != 0) {
+                        pinchChangedThisGesture = true;
+                        setResizeMode(0);
+                        return true;
+                    }
                 }
-                return false;
+                return true;
             }
         });
 
         target.setOnTouchListener((v, event) -> {
             scaleGestureDetector.onTouchEvent(event);
-            gestureDetector.onTouchEvent(event);
-            if (screenLocked) return true;
-            if (event.getPointerCount() > 1) {
-                gestureMode = 0;
-                stopSpeedBoost();
+            if (screenLocked) {
+                gestureDetector.onTouchEvent(event);
                 return true;
             }
-            switch (event.getActionMasked()) {
+            int action = event.getActionMasked();
+            if (action == MotionEvent.ACTION_POINTER_DOWN || event.getPointerCount() > 1 || scaleGestureDetector.isInProgress()) {
+                multiTouchUsed = true;
+                stopSpeedBoost();
+                rollbackAccidentalSingleFingerSwipe();
+                gestureMode = 0;
+                return true;
+            }
+            if (multiTouchUsed) {
+                if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                    multiTouchUsed = false;
+                    gestureMode = 0;
+                    volumeTouchedInGesture = false;
+                    brightnessTouchedInGesture = false;
+                    stopSpeedBoost();
+                }
+                return true;
+            }
+            gestureDetector.onTouchEvent(event);
+            switch (action) {
                 case MotionEvent.ACTION_DOWN:
                     touchStartX = event.getX();
                     touchStartY = event.getY();
+                    gestureAnchorY = touchStartY;
                     gestureMode = 0;
+                    multiTouchUsed = false;
+                    volumeTouchedInGesture = false;
+                    brightnessTouchedInGesture = false;
                     handler.removeCallbacks(startSpeedBoostTask);
                     if (!isTvDevice && !inPipMode && player != null && player.isPlaying()) {
                         int vw = v.getWidth();
@@ -2174,9 +2230,13 @@ public final class PhonePlayerActivity extends AppCompatActivity {
                         }
                     }
                     WindowManager.LayoutParams lp = getWindow().getAttributes();
-                    startBrightness = lp.screenBrightness < 0f ? 0.5f : lp.screenBrightness;
+                    prevWindowBrightness = lp.screenBrightness;
+                    startBrightness = lp.screenBrightness >= 0f ? lp.screenBrightness : readSystemBrightnessFraction();
                     if (audioManager != null) {
                         startVolume = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC);
+                        lastAppliedHwVolume = startVolume;
+                        startPlayerVolume = player != null ? player.getVolume() : 1.0f;
+                        startVolFraction = computeCurrentVolumeFraction(startVolume, startPlayerVolume, maxVolume);
                     }
                     break;
                 case MotionEvent.ACTION_MOVE:
@@ -2189,32 +2249,108 @@ public final class PhonePlayerActivity extends AppCompatActivity {
                     int h = Math.max(1, v.getHeight());
                     int w = Math.max(1, v.getWidth());
                     if (gestureMode == 0 && Math.abs(dy) > dp(22) && Math.abs(dy) > Math.abs(dx) * 1.4f) {
-                        if (touchStartX < w * 0.42f) gestureMode = 1;
-                        else if (touchStartX > w * 0.58f) gestureMode = 2;
+                        if (touchStartX < w * 0.42f) {
+                            gestureMode = 1;
+                            gestureAnchorY = event.getY();
+                        } else if (touchStartX > w * 0.58f) {
+                            gestureMode = 2;
+                            gestureAnchorY = event.getY();
+                        }
                     }
+                    float dragSpan = Math.max(dp(240), h * 0.78f);
+                    float effectiveDy = gestureAnchorY - event.getY();
                     if (gestureMode == 1) {
-                        float delta = dy / (h * 0.65f);
-                        float next = Math.max(0.03f, Math.min(1.0f, startBrightness + delta));
+                        float delta = effectiveDy / dragSpan;
+                        float next = Math.max(0.01f, Math.min(1.0f, startBrightness + delta));
                         WindowManager.LayoutParams wlp = getWindow().getAttributes();
                         wlp.screenBrightness = next;
                         getWindow().setAttributes(wlp);
-                        showHud(tr("Brightness ", "Яркость ") + Math.round(next * 100) + "%");
+                        brightnessTouchedInGesture = true;
+                        showHud(tr("Brightness ", "Яркость ") + Math.round(next * 100f) + "%");
                     } else if (gestureMode == 2 && audioManager != null) {
-                        float delta = dy / (h * 0.65f);
-                        int nextVol = Math.max(0, Math.min(maxVolume, Math.round(startVolume + delta * maxVolume)));
-                        audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, nextVol, 0);
-                        int pct = Math.round((nextVol * 100f) / maxVolume);
-                        showHud(tr("Volume ", "Громкость ") + pct + "%");
+                        float delta = effectiveDy / dragSpan;
+                        float nextFrac = Math.max(0f, Math.min(1f, startVolFraction + delta));
+                        applySmoothVolume(nextFrac);
+                        volumeTouchedInGesture = true;
+                        showHud(tr("Volume ", "Громкость ") + Math.round(nextFrac * 100f) + "%");
                     }
                     break;
                 case MotionEvent.ACTION_UP:
                 case MotionEvent.ACTION_CANCEL:
                     gestureMode = 0;
+                    multiTouchUsed = false;
+                    volumeTouchedInGesture = false;
+                    brightnessTouchedInGesture = false;
                     stopSpeedBoost();
                     break;
             }
             return true;
         });
+    }
+
+    private void rollbackAccidentalSingleFingerSwipe() {
+        if (volumeTouchedInGesture && audioManager != null) {
+            audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, startVolume, 0);
+            lastAppliedHwVolume = startVolume;
+            if (player != null) player.setVolume(startPlayerVolume);
+            volumeTouchedInGesture = false;
+            handler.removeCallbacks(hideHudTask);
+            if (gestureHud != null) gestureHud.setVisibility(View.GONE);
+        }
+        if (brightnessTouchedInGesture) {
+            WindowManager.LayoutParams wlp = getWindow().getAttributes();
+            wlp.screenBrightness = prevWindowBrightness;
+            getWindow().setAttributes(wlp);
+            brightnessTouchedInGesture = false;
+            handler.removeCallbacks(hideHudTask);
+            if (gestureHud != null) gestureHud.setVisibility(View.GONE);
+        }
+    }
+
+    private float readSystemBrightnessFraction() {
+        try {
+            int sysVal = android.provider.Settings.System.getInt(
+                getContentResolver(),
+                android.provider.Settings.System.SCREEN_BRIGHTNESS,
+                128
+            );
+            return Math.max(0.02f, Math.min(1.0f, sysVal / 255f));
+        } catch (Exception ignored) {
+            return 0.5f;
+        }
+    }
+
+    static float computeCurrentVolumeFraction(int hwVolume, float playerGain, int maxVol) {
+        int safeMax = Math.max(1, maxVol);
+        if (hwVolume <= 0) return 0f;
+        float clampedGain = Math.max(0f, Math.min(1f, playerGain));
+        return Math.max(0f, Math.min(1f, (hwVolume * clampedGain) / (float) safeMax));
+    }
+
+    static float[] computeSmoothVolumeTargets(float fraction, int maxVol) {
+        int safeMax = Math.max(1, maxVol);
+        float clamped = Math.max(0f, Math.min(1f, fraction));
+        float volUnits = clamped * safeMax;
+        if (volUnits <= 0.005f) {
+            return new float[]{0f, 0f};
+        }
+        int hwStep = Math.max(1, Math.min(safeMax, (int) Math.ceil(volUnits)));
+        float fineGain = Math.max(0f, Math.min(1f, volUnits / (float) hwStep));
+        return new float[]{(float) hwStep, fineGain};
+    }
+
+    private void applySmoothVolume(float fraction) {
+        if (audioManager == null) return;
+        float[] targets = computeSmoothVolumeTargets(fraction, maxVolume);
+        int hwStep = Math.round(targets[0]);
+        float fineGain = targets[1];
+        if (hwStep != lastAppliedHwVolume) {
+            audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, hwStep, 0);
+            lastAppliedHwVolume = hwStep;
+        }
+        if (player != null) {
+            player.setVolume(fineGain);
+        }
     }
 
     private void startSpeedBoost() {
