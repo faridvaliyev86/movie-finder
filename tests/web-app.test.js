@@ -151,3 +151,10 @@ test('Only a complete and newer IMDb chart replaces the current one, and the web
   const published = JSON.parse(fs.readFileSync(path.join(__dirname, '..', '_site', 'imdb_charts.json'), 'utf8'));
   assert.equal(imdb.isNewerImdbChart(published, null), true);
 });
+
+test('The web app may load the weekly IMDb charts', () => {
+  const read = f => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
+  const host = new URL(read('app/src/main/assets/app.js').match(/IMDB_CHARTS_URL = '([^']+)'/)[1]).hostname;
+  const allowed = read('web/web_bridge.js').match(/DIRECT_CORS_HOSTS = new Set\(\[([\s\S]*?)\]/)[1];
+  assert.ok(allowed.includes("'" + host + "'"));
+});

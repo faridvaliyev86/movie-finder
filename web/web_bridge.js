@@ -19,6 +19,7 @@
     'https://api.delivembd.ws/embed/imdb/'
   ];
   const DIRECT_CORS_HOSTS = new Set([
+    'faridvaliyev86.github.io',
     'v3-cinemeta.strem.io',
     'cinemeta-live.strem.io',
     'live.metahub.space',
