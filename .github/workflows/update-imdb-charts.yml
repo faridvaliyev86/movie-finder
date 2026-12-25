@@ -1,0 +1,44 @@
+name: Update IMDb charts (weekly)
+
+on:
+  schedule:
+    - cron: '23 4 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: imdb-charts
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Build the charts from IMDb's daily files
+        run: |
+          pip install --quiet requests
+          python ml/build_imdb_charts.py
+
+      - name: Commit and publish when they changed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if git diff --quiet -- app/src/main/assets/imdb_charts.js; then echo "No change"; exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "IMDb charts: weekly update" -- app/src/main/assets/imdb_charts.js
+          git pull --rebase origin main
+          git push origin HEAD:main
+          # A push made by a workflow does not start other workflows, so the web app is published here.
+          gh workflow run deploy-pages.yml --ref main

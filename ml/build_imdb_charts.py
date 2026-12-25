@@ -192,6 +192,10 @@ def main() -> None:
         # [imdbId, title, year, rating, genres]
         return [[x["id"], x["t"], x["y"], x["r"], x["g"]] for x in arr]
 
+    counts = (len(top250_movies), len(top250_tv), len(bottom100_movies))
+    if counts != (250, 250, 100):
+        raise SystemExit(f"IMDb data looks incomplete {counts}; the old charts stay.")
+
     payload = {
         "updated": str(date.today()),
         "top250Movies": compact(top250_movies),

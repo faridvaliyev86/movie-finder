@@ -1503,6 +1503,36 @@
     };
   }
 
+  // ---- IMDb ratings go stale after a week. The user's own 1-10 ratings are never touched here. ----
+  const IMDB_RATING_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+
+  // True when `next` is a complete chart file with a later date than `current`.
+  function isNewerImdbChart(next, current) {
+    if (!next || !/^\d{4}-\d{2}-\d{2}$/.test(String(next.updated || ''))) return false;
+    const full = (rows, n) => Array.isArray(rows) && rows.length === n
+      && rows.every(r => Array.isArray(r) && /^tt\d+$/.test(String(r[0])) && r[1] && Number(r[3]) > 0);
+    if (!full(next.top250Movies, 250) || !full(next.top250Tv, 250) || !full(next.bottom100Movies, 100)) return false;
+    return next.updated > String((current && current.updated) || '');
+  }
+
+  // Titles in My List and playlists keep the IMDb rating of the day they were saved.
+  function isSavedRatingOld(item, now) {
+    const savedAt = Number(item && (item.savedAt || item.addedAt)) || 0;
+    return savedAt > 0 && /^tt\d+$/i.test(String(item.imdbId || '')) && now - savedAt >= IMDB_RATING_MAX_AGE_MS;
+  }
+
+  // Poster ratings remembered on the device. After a week they are fetched again; `old` is shown only when that fails.
+  function openImdbRatingCache(storage, now) {
+    const key = 'mf_imdb_ratings_v1', sinceKey = 'mf_imdb_ratings_since';
+    let map = {};
+    try { map = JSON.parse(storage.getItem(key) || '{}') || {}; } catch (_) {}
+    let since = 0;
+    try { since = Number(storage.getItem(sinceKey)) || 0; } catch (_) {}
+    if (since > 0 && since <= now && now - since < IMDB_RATING_MAX_AGE_MS) return { fresh: map, old: {} };
+    try { storage.setItem(key, '{}'); storage.setItem(sinceKey, String(now)); } catch (_) {}
+    return { fresh: {}, old: map };
+  }
+
   return {
     TYPES,
     RUNTIMES,
@@ -1558,6 +1588,10 @@
     matchPreferredQuality,
     matchPreferredSubtitle,
     buildTasteProfile,
-    scoreRecommendations
+    scoreRecommendations,
+    IMDB_RATING_MAX_AGE_MS,
+    isNewerImdbChart,
+    isSavedRatingOld,
+    openImdbRatingCache
   };
 });

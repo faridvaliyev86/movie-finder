@@ -123,3 +123,31 @@ test('build-web produces standalone GitHub Pages bundle with PWA manifest and br
   assert.equal(screensCss.includes('body.is-ios #viewSearch'), true);
   assert.equal(screensCss.includes('body.is-ios #viewMovie .detail-banner-top'), true);
 });
+
+test('IMDb ratings go stale after a week and never touch the own ratings', () => {
+  const imdb = require('../app/src/main/assets/imdb.js');
+  const day = 86400000, now = 1000 * day;
+  const box = { mf_imdb_ratings_v1: '{"tt1":"8.1"}', mf_user_ratings: '{"tt1":10}' };
+  const storage = { getItem: k => (k in box ? box[k] : null), setItem: (k, v) => { box[k] = v; } };
+  assert.deepEqual(imdb.openImdbRatingCache(storage, now), { fresh: {}, old: { tt1: '8.1' } });
+  box.mf_imdb_ratings_v1 = '{"tt1":"8.2"}';
+  assert.deepEqual(imdb.openImdbRatingCache(storage, now + 6 * day).fresh, { tt1: '8.2' });
+  assert.deepEqual(imdb.openImdbRatingCache(storage, now + 7 * day), { fresh: {}, old: { tt1: '8.2' } });
+  assert.equal(box.mf_user_ratings, '{"tt1":10}');
+  assert.equal(imdb.isSavedRatingOld({ imdbId: 'tt1', savedAt: now - 8 * day }, now), true);
+  assert.equal(imdb.isSavedRatingOld({ imdbId: 'tt1', savedAt: now - day }, now), false);
+  assert.equal(imdb.isSavedRatingOld({ imdbId: 'tt1' }, now), false);
+});
+
+test('Only a complete and newer IMDb chart replaces the current one, and the web build publishes it', () => {
+  const imdb = require('../app/src/main/assets/imdb.js');
+  const rows = n => Array.from({ length: n }, (_, i) => ['tt' + i, 'T' + i, 2000, 8, []]);
+  const chart = (updated, n = 250) => ({ updated, top250Movies: rows(n), top250Tv: rows(250), bottom100Movies: rows(100) });
+  assert.equal(imdb.isNewerImdbChart(chart('2026-12-28'), chart('2026-12-04')), true);
+  assert.equal(imdb.isNewerImdbChart(chart('2026-12-04'), chart('2026-12-04')), false);
+  assert.equal(imdb.isNewerImdbChart(chart('2026-12-28', 10), chart('2026-12-04')), false);
+  assert.equal(imdb.isNewerImdbChart(null, chart('2026-12-04')), false);
+  execFileSync(process.execPath, [path.join(__dirname, '..', 'scripts', 'build-web.mjs')]);
+  const published = JSON.parse(fs.readFileSync(path.join(__dirname, '..', '_site', 'imdb_charts.json'), 'utf8'));
+  assert.equal(imdb.isNewerImdbChart(published, null), true);
+});

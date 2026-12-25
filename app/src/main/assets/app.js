@@ -6894,6 +6894,35 @@
   const imdbRailCache = new Map();
   const officialChartParsedCache = new Map();
 
+  // IMDb Top 250 / Bottom 100: rebuilt every week on GitHub. The app ships with a copy and looks for a newer one once a day.
+  // A new chart shows the next time the rows are drawn, so nothing jumps while browsing.
+  const IMDB_CHARTS_URL = 'https://faridvaliyev86.github.io/movie-finder/imdb_charts.json';
+  const IMDB_CHARTS_KEY = 'mf_imdb_charts_v1';
+  const IMDB_CHARTS_CHECKED_KEY = 'mf_imdb_charts_checked';
+
+  function useImdbCharts(data) {
+    if (!imdb.isNewerImdbChart(data, window.IMDB_OFFICIAL_CHARTS)) return false;
+    window.IMDB_OFFICIAL_CHARTS = data;
+    officialChartParsedCache.clear();
+    return true;
+  }
+
+  async function refreshImdbCharts() {
+    const now = Date.now();
+    const checked = Number(localStorage.getItem(IMDB_CHARTS_CHECKED_KEY)) || 0;
+    if (checked <= now && now - checked < 24 * 60 * 60 * 1000) return;
+    const data = await fetchJsonSafe(IMDB_CHARTS_URL);
+    if (!data) return;
+    try {
+      if (useImdbCharts(data)) localStorage.setItem(IMDB_CHARTS_KEY, JSON.stringify(data));
+      localStorage.setItem(IMDB_CHARTS_CHECKED_KEY, String(now));
+    } catch (_) {}
+  }
+
+  try { useImdbCharts(JSON.parse(localStorage.getItem(IMDB_CHARTS_KEY) || 'null')); } catch (_) {}
+  setTimeout(refreshImdbCharts, 4000);
+  setInterval(refreshImdbCharts, 60 * 60 * 1000);
+
   function getOfficialImdbChartItems(chartKey, mediaType) {
     const cacheKey = chartKey + ':' + mediaType;
     if (officialChartParsedCache.has(cacheKey)) return officialChartParsedCache.get(cacheKey);
@@ -8016,14 +8045,20 @@
 
     const ratingCacheKey = 'mf_imdb_ratings_v1';
     if (!window.__mfRatingCache) {
-      try { window.__mfRatingCache = JSON.parse(localStorage.getItem(ratingCacheKey) || '{}'); }
-      catch (_) { window.__mfRatingCache = {}; }
+      const opened = imdb.openImdbRatingCache(localStorage, Date.now());
+      window.__mfRatingCache = opened.fresh;
+      window.__mfRatingOld = opened.old;
       window.__mfRatingQueue = [];
       window.__mfRatingInFlight = new Map();
       window.__mfRatingRunning = 0;
       window.__mfRatingFlushTimer = null;
     }
     const rCache = window.__mfRatingCache;
+    let oldRating = '';
+    if (item.ratingText && imdb.isSavedRatingOld(item, Date.now())) {
+      oldRating = item.ratingText;
+      item = Object.assign({}, item, { ratingText: '' });
+    }
     const normTitleKey = item.title
       ? ('title:' + String(item.title).trim().toLowerCase() + ':' + (item.year || ''))
       : '';
@@ -8154,6 +8189,9 @@
           work.then((res) => {
             const val = res && res.rating ? res.rating : '';
             const resolvedId = res && res.id ? res.id : '';
+            if (!val && job.old) {
+              (window.__mfRatingInFlight.get(job.key) || []).forEach(fn => fn(job.old, ''));
+            }
             if (val) {
               rCache[job.key] = val;
               if (resolvedId) rCache[resolvedId] = val;
@@ -8184,6 +8222,7 @@
             imdbId: hasImdbId ? item.imdbId : '',
             title: item.title || '',
             year: Number(item.year) || 0,
+            old: oldRating || window.__mfRatingOld[jobKey] || '',
             cType
           });
           setTimeout(pump, 0);

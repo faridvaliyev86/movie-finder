@@ -28,6 +28,11 @@ if (fs.existsSync(appIconSrc)) {
   fs.copyFileSync(appIconSrc, path.join(outDir, 'icon-512.png'));
 }
 
+// The installed apps read this file once a day to pick up the weekly IMDb charts.
+const chartsJs = fs.readFileSync(path.join(assetsDir, 'imdb_charts.js'), 'utf8');
+const charts = JSON.parse(chartsJs.slice(chartsJs.indexOf('= {') + 2, chartsJs.lastIndexOf(';')));
+fs.writeFileSync(path.join(outDir, 'imdb_charts.json'), JSON.stringify(charts), 'utf8');
+
 const pwaHead = [
   '  <meta name="mobile-web-app-capable" content="yes">',
   '  <meta name="apple-mobile-web-app-capable" content="yes">',

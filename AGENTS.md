@@ -25,6 +25,8 @@
 - Always install new builds on both phone and TV without asking first, then copy the APK to `D:\Google Drive\Life OS\Library\Tech\Software\APKs` as `Movie Finder v<version>.apk` and move the older one to the Recycle Bin.
 
 ## Rules
+- `.github/workflows/update-imdb-charts.yml` commits new IMDb charts to main every Monday; pull before you start.
+- IMDb ratings refresh weekly (`imdb.js`, `app.js`). Never mix them with the user's own 1-10 ratings.
 - Follow `DESIGN_SYSTEM.md`: compose all UI from `--nf-*` tokens in `tokens.css` and `.nf-*` primitives in `components.css`. Keep primary Play/Download CTAs above the fold on Details.
 - Render remote catalog text with `textContent`, never `innerHTML`.
 - Keep Gradle caches (`.gradle-home/`) and Android user files (`.android-home/`) inside the repo, git-ignored.
