@@ -55,7 +55,7 @@ public final class LocalStreamProxy {
     private static final int SEGMENT_CONNECT_TIMEOUT_MS = 7_000;
     private static final int SEGMENT_READ_TIMEOUT_MS = 20_000;
     private static final int MAX_PREFETCH_SEGMENTS = 8;
-    private static final int MAX_ALLOWED_SEGMENTS_PER_TOKEN = 512;
+    static final int MAX_ALLOWED_SEGMENTS_PER_TOKEN = 32_768;
     private static final int MAX_PREFETCH_BYTES = 8 * 1024 * 1024;
     private static final int LOOKAHEAD_COUNT = 2;
 
@@ -520,6 +520,7 @@ public final class LocalStreamProxy {
             if (isSegmentEndpoint) {
                 java.util.Set<String> allowed = allowedSegmentUrls.get(token);
                 if (allowed == null || !allowed.contains(targetUrl)) {
+                    Log.w(TAG, "Blocked unallowed segment (allowed=" + (allowed == null ? 0 : allowed.size()) + ")");
                     sendSimpleError(out, 403, "Forbidden");
                     return;
                 }
@@ -1335,18 +1336,19 @@ public final class LocalStreamProxy {
         }
     }
 
+    static java.util.Set<String> newAllowedSegmentSet() {
+        return Collections.synchronizedSet(Collections.newSetFromMap(new LinkedHashMap<String, Boolean>(64, 0.75f, true) {
+            @Override
+            protected boolean removeEldestEntry(Map.Entry<String, Boolean> eldest) {
+                return size() > MAX_ALLOWED_SEGMENTS_PER_TOKEN;
+            }
+        }));
+    }
+
     private String rewriteHlsPlaylist(String playlist, String baseUrl, String token) {
         String lanIp = getLanIpAddress();
         String proxyPrefix = "http://" + (lanIp != null ? lanIp : "127.0.0.1") + ":" + port + "/p?t=" + token + "&u=";
-        java.util.Set<String> allowed = allowedSegmentUrls.computeIfAbsent(
-            token,
-            k -> Collections.synchronizedSet(Collections.newSetFromMap(new LinkedHashMap<String, Boolean>(64, 0.75f, true) {
-                @Override
-                protected boolean removeEldestEntry(Map.Entry<String, Boolean> eldest) {
-                    return size() > MAX_ALLOWED_SEGMENTS_PER_TOKEN;
-                }
-            }))
-        );
+        java.util.Set<String> allowed = allowedSegmentUrls.computeIfAbsent(token, k -> newAllowedSegmentSet());
         List<String> mediaSegs = extractMediaSegmentsFromPlaylist(playlist, baseUrl);
         if (!mediaSegs.isEmpty()) {
             // Index per-segment lookahead so video & audio media playlists under the same token coexist cleanly

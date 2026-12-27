@@ -158,4 +158,17 @@ public class LocalStreamProxyTest {
         String shifted = LocalStreamProxy.shiftVttTimestamps(vtt, 500);
         assertTrue(shifted.contains("00:00:02.000 --> 00:00:02.750"));
     }
+
+    @Test
+    public void allowedSegmentSetKeepsAllSegmentsOfLongVodMovie() {
+        java.util.Set<String> allowed = LocalStreamProxy.newAllowedSegmentSet();
+        int count = 2500;
+        for (int i = 0; i < count; i++) {
+            allowed.add("https://cdn.test/hls/seg_" + i + ".ts");
+        }
+        assertEquals(count, allowed.size());
+        assertTrue(allowed.contains("https://cdn.test/hls/seg_0.ts"));
+        assertTrue(allowed.contains("https://cdn.test/hls/seg_1250.ts"));
+        assertTrue(allowed.contains("https://cdn.test/hls/seg_2499.ts"));
+    }
 }

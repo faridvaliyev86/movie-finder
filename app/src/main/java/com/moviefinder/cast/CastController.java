@@ -379,7 +379,6 @@ public final class CastController {
                 pendingCast = null;
                 castMedia(req);
             }
-            attachSession(session);
             emitState();
         }
 
