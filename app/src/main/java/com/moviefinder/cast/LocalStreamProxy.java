@@ -233,7 +233,7 @@ public final class LocalStreamProxy {
         if (!isRunning()) return false;
         if (activeTransfers.get() > 0) return true;
         long last = lastClientRequestAtMs;
-        return last > 0L && (System.currentTimeMillis() - last) < 45_000L;
+        return last > 0L && (System.currentTimeMillis() - last) < 90_000L;
     }
 
     private LocalStreamProxy() {}

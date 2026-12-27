@@ -171,7 +171,7 @@ public final class CastController {
         if (client != null) client.seek(target);
     };
     private int autoReconnectAttempts = 0;
-    private static final long[] RECONNECT_DELAYS_MS = {2500L, 6000L, 12000L, 20000L};
+    private static final long[] RECONNECT_DELAYS_MS = {2500L, 6000L, 12000L, 20000L, 30000L, 45000L, 60000L};
     private static final long MAX_FOREGROUND_RECONNECT_AGE_MS = 10L * 60L * 1000L;
     private MediaRouter.Callback passiveDiscoveryCallback;
     private boolean passiveDiscoveryActive = false;
@@ -191,23 +191,39 @@ public final class CastController {
         public void run() {
             if (isConnected() || userInitiatedDisconnect) {
                 autoReconnectAttempts = 0;
+                holdingProxyForReconnect = false;
+                if (!activityVisible) stopPassiveDiscovery();
                 return;
             }
             if (lastConnectedRouteId.isEmpty() || autoReconnectAttempts >= RECONNECT_DELAYS_MS.length) {
+                if (LocalStreamProxy.getInstance().isActivelyStreaming()) {
+                    holdingProxyForReconnect = true;
+                    startPassiveDiscovery();
+                    handler.removeCallbacks(delayedProxyStopTask);
+                    handler.postDelayed(delayedProxyStopTask, 30_000L);
+                    return;
+                }
                 holdingProxyForReconnect = false;
+                if (!activityVisible) stopPassiveDiscovery();
                 lastCastRequest = null;
                 listener.onCastEvent("disconnected", "Disconnected from TV");
                 emitState();
                 return;
             }
+            startPassiveDiscovery();
             autoReconnectAttempts++;
             Log.i(TAG, "Auto-reconnecting Cast session (attempt " + autoReconnectAttempts + ")");
             boolean triggered = connectToRouteId(lastConnectedRouteId, null);
             if (!triggered) {
                 if (autoReconnectAttempts < RECONNECT_DELAYS_MS.length) {
                     handler.postDelayed(this, RECONNECT_DELAYS_MS[autoReconnectAttempts]);
+                } else if (LocalStreamProxy.getInstance().isActivelyStreaming()) {
+                    holdingProxyForReconnect = true;
+                    handler.removeCallbacks(delayedProxyStopTask);
+                    handler.postDelayed(delayedProxyStopTask, 30_000L);
                 } else {
                     holdingProxyForReconnect = false;
+                    if (!activityVisible) stopPassiveDiscovery();
                     lastCastRequest = null;
                     listener.onCastEvent("disconnected", "Disconnected from TV");
                     emitState();
@@ -220,16 +236,22 @@ public final class CastController {
         public void run() {
             if (isConnected()) {
                 holdingProxyForReconnect = false;
+                if (!activityVisible) stopPassiveDiscovery();
                 return;
             }
             if (LocalStreamProxy.getInstance().isActivelyStreaming()) {
                 // TV is still actively pulling video bytes/segments from our phone; keep proxy alive
                 holdingProxyForReconnect = true;
                 Log.i(TAG, "TV still streaming while Cast link dropped; extending proxy hold 30s");
+                if (!userInitiatedDisconnect && !lastConnectedRouteId.isEmpty()) {
+                    startPassiveDiscovery();
+                    connectToRouteId(lastConnectedRouteId, null);
+                }
                 handler.postDelayed(this, 30_000L);
                 return;
             }
             holdingProxyForReconnect = false;
+            if (!activityVisible) stopPassiveDiscovery();
             StreamProxyService.stop(activity);
         }
     };
@@ -274,7 +296,6 @@ public final class CastController {
     private final SessionManagerListener<CastSession> sessionListener = new SessionManagerListener<CastSession>() {
         @Override
         public void onSessionStarting(@NonNull CastSession session) {
-            holdingProxyForReconnect = false;
             handler.removeCallbacks(delayedProxyStopTask);
             listener.onCastEvent("connecting", "Connecting to TV...");
         }
@@ -286,6 +307,7 @@ public final class CastController {
             autoReconnectAttempts = 0;
             handler.removeCallbacks(autoReconnectTask);
             handler.removeCallbacks(delayedProxyStopTask);
+            if (!activityVisible) stopPassiveDiscovery();
             attachSession(session);
             String name = getDeviceName(session);
             lastDeviceName = name;
@@ -307,11 +329,20 @@ public final class CastController {
             Log.w(TAG, "Cast session start failed: status=" + error + " reason=" + reason);
             if (holdingProxyForReconnect && !lastConnectedRouteId.isEmpty()
                 && autoReconnectAttempts < RECONNECT_DELAYS_MS.length) {
+                startPassiveDiscovery();
                 handler.removeCallbacks(autoReconnectTask);
                 handler.postDelayed(autoReconnectTask, RECONNECT_DELAYS_MS[autoReconnectAttempts]);
                 return;
             }
+            if (LocalStreamProxy.getInstance().isActivelyStreaming()) {
+                holdingProxyForReconnect = true;
+                startPassiveDiscovery();
+                handler.removeCallbacks(delayedProxyStopTask);
+                handler.postDelayed(delayedProxyStopTask, 30_000L);
+                return;
+            }
             holdingProxyForReconnect = false;
+            if (!activityVisible) stopPassiveDiscovery();
             pendingCast = null;
             String msg = error == 2252
                 ? "TV Cast session busy (code 2252) - tap Cast again in a moment"
@@ -347,11 +378,13 @@ public final class CastController {
                 holdingProxyForReconnect = true;
                 lastUnexpectedDisconnectMs = System.currentTimeMillis();
                 Log.w(TAG, "Cast session ended unexpectedly (code " + error + "), holding proxy & auto-reconnecting");
+                startPassiveDiscovery();
                 handler.postDelayed(delayedProxyStopTask, 90_000L);
                 if (!lastConnectedRouteId.isEmpty() && autoReconnectAttempts < RECONNECT_DELAYS_MS.length) {
                     handler.postDelayed(autoReconnectTask, RECONNECT_DELAYS_MS[autoReconnectAttempts]);
-                } else {
+                } else if (!proxyActive) {
                     holdingProxyForReconnect = false;
+                    if (!activityVisible) stopPassiveDiscovery();
                     lastCastRequest = null;
                     listener.onCastEvent("disconnected", "Disconnected from TV");
                 }
@@ -373,6 +406,7 @@ public final class CastController {
             autoReconnectAttempts = 0;
             handler.removeCallbacks(autoReconnectTask);
             handler.removeCallbacks(delayedProxyStopTask);
+            if (!activityVisible) stopPassiveDiscovery();
             attachSession(session);
             if (pendingCast != null) {
                 PendingCastRequest req = pendingCast;
@@ -440,6 +474,20 @@ public final class CastController {
         return arr;
     }
 
+    static boolean matchesRouteId(String targetRouteId, String candidateRouteId) {
+        if (targetRouteId == null || candidateRouteId == null) return false;
+        String target = targetRouteId.trim();
+        String candidate = candidateRouteId.trim();
+        if (target.isEmpty() || candidate.isEmpty()) return false;
+        if (target.equals(candidate)) return true;
+        int tColon = target.lastIndexOf(':');
+        int cColon = candidate.lastIndexOf(':');
+        if (tColon > 0 && cColon > 0 && tColon < target.length() - 1 && cColon < candidate.length() - 1) {
+            return target.substring(tColon + 1).equals(candidate.substring(cColon + 1));
+        }
+        return false;
+    }
+
     public boolean connectToRouteId(String routeId, PendingCastRequest optionalReq) {
         if (castContext == null || routeId == null || routeId.isEmpty()) return false;
         try {
@@ -448,7 +496,7 @@ public final class CastController {
             if (selector == null || router == null) return false;
             for (MediaRouter.RouteInfo r : router.getRoutes()) {
                 if (r != null && !r.isDefault() && r.isEnabled() && r.matchesSelector(selector)
-                    && routeId.equals(r.getId())) {
+                    && matchesRouteId(routeId, r.getId())) {
                     if (optionalReq != null) pendingCast = optionalReq;
                     router.selectRoute(r);
                     return true;
@@ -476,7 +524,7 @@ public final class CastController {
             } else if (!isConnected() && lastCastRequest != null && !recentUnexpectedDrop) {
                 lastCastRequest = null;
             }
-        } else {
+        } else if (!holdingProxyForReconnect) {
             stopPassiveDiscovery();
         }
         if (visible && polling) {
@@ -492,7 +540,30 @@ public final class CastController {
             MediaRouter router = MediaRouter.getInstance(activity);
             if (selector == null || router == null) return;
             if (passiveDiscoveryCallback == null) {
-                passiveDiscoveryCallback = new MediaRouter.Callback() {};
+                passiveDiscoveryCallback = new MediaRouter.Callback() {
+                    private void maybeReconnectForRoute(MediaRouter.RouteInfo route) {
+                        if (!holdingProxyForReconnect || isConnected() || userInitiatedDisconnect || route == null) return;
+                        if (matchesRouteId(lastConnectedRouteId, route.getId())) {
+                            Log.i(TAG, "Target TV route returned; reconnecting Cast session");
+                            handler.removeCallbacks(autoReconnectTask);
+                            handler.postDelayed(() -> {
+                                if (holdingProxyForReconnect && !isConnected() && !userInitiatedDisconnect) {
+                                    connectToRouteId(route.getId(), null);
+                                }
+                            }, 300L);
+                        }
+                    }
+
+                    @Override
+                    public void onRouteAdded(@NonNull MediaRouter router, @NonNull MediaRouter.RouteInfo route) {
+                        maybeReconnectForRoute(route);
+                    }
+
+                    @Override
+                    public void onRouteChanged(@NonNull MediaRouter router, @NonNull MediaRouter.RouteInfo route) {
+                        maybeReconnectForRoute(route);
+                    }
+                };
             }
             router.addCallback(selector, passiveDiscoveryCallback, MediaRouter.CALLBACK_FLAG_REQUEST_DISCOVERY);
             passiveDiscoveryActive = true;
@@ -958,8 +1029,11 @@ public final class CastController {
             handler.removeCallbacks(flushSeekTask);
             pendingSeekTargetMs = -1L;
             userInitiatedDisconnect = true;
+            holdingProxyForReconnect = false;
             autoReconnectAttempts = 0;
             handler.removeCallbacks(autoReconnectTask);
+            handler.removeCallbacks(delayedProxyStopTask);
+            if (!activityVisible) stopPassiveDiscovery();
             pendingCast = null;
             lastCastRequest = null;
             lastKnownPosSec = 0.0;

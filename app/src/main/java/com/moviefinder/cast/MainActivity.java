@@ -1832,8 +1832,10 @@ public final class MainActivity extends AppCompatActivity {
                 );
             } else {
                 boolean holdingProxy = castController != null && castController.isHoldingProxyForReconnect();
+                boolean proxyStreaming = LocalStreamProxy.getInstance().isActivelyStreaming();
                 if (StreamProxyService.isRunning()
                     && !holdingProxy
+                    && !proxyStreaming
                     && (!connected || ("IDLE".equals(pState) && !StreamProxyService.isInStartupGracePeriod()))) {
                     StreamProxyService.stop(this);
                 }
