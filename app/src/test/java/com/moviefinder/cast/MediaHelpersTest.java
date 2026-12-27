@@ -121,4 +121,19 @@ public class MediaHelpersTest {
         assertEquals(15f, full[0], 0.001f);
         assertEquals(1f, full[1], 0.001f);
     }
+
+    @Test
+    public void httpRecoverableCodeDetectsExpiredAndTransientErrors() {
+        assertTrue(PhonePlayerActivity.isHttpRecoverableCode(401));
+        assertTrue(PhonePlayerActivity.isHttpRecoverableCode(403));
+        assertTrue(PhonePlayerActivity.isHttpRecoverableCode(404));
+        assertTrue(PhonePlayerActivity.isHttpRecoverableCode(410));
+        assertTrue(PhonePlayerActivity.isHttpRecoverableCode(416));
+        assertTrue(PhonePlayerActivity.isHttpRecoverableCode(500));
+        assertTrue(PhonePlayerActivity.isHttpRecoverableCode(502));
+        assertTrue(PhonePlayerActivity.isHttpRecoverableCode(503));
+        assertTrue(PhonePlayerActivity.isHttpRecoverableCode(504));
+        assertEquals(false, PhonePlayerActivity.isHttpRecoverableCode(200));
+        assertEquals(false, PhonePlayerActivity.isHttpRecoverableCode(400));
+    }
 }

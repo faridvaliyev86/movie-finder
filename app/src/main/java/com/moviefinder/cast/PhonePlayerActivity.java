@@ -352,6 +352,10 @@ public final class PhonePlayerActivity extends AppCompatActivity {
     private int videoHeight = 9;
     private String lastAddedSubJson = "";
     private String pendingSwitchReqId = "";
+    private int autoRefreshAttempts = 0;
+    private boolean pendingSwitchIsRefresh = false;
+    private long lastPlaybackReadyMs = 0L;
+    private String lastRefreshFallbackErr = "";
 
     // Sleep timer state
     private long sleepDeadlineMs = 0L;
@@ -1315,10 +1319,15 @@ public final class PhonePlayerActivity extends AppCompatActivity {
             triedStreamIndices.clear();
             triedStreamIndices.add(currentQualityIndex);
             activeCleanStreamUrl = "";
+            autoRefreshAttempts = 0;
+            long pos = (!isLiveStream && player != null) ? Math.max(0L, player.getCurrentPosition()) : 0L;
+            if (!isLiveStream && streamSwitchListener != null) {
+                requestStreamRefresh(pos / 1000L, false, tr("Playback failed", "Ошибка воспроизведения"));
+                return;
+            }
             setLoadingVisible(true, isLiveStream
                 ? tr("Reconnecting to channel...", "Переподключение к каналу...")
                 : tr("Reloading video...", "Перезагрузка видео..."));
-            long pos = (!isLiveStream && player != null) ? Math.max(0L, player.getCurrentPosition()) : 0L;
             loadMediaIntoPlayer(streamUrl, pos);
         });
         btnRow.addView(errorRetryBtn);
@@ -1719,7 +1728,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         titleLp.rightMargin = dp(10);
         topBar.addView(titleView, titleLp);
 
-        orientLockBtn = makePillButton(tr("Auto", "Авто"), false, v -> toggleOrientationLock());
+        orientLockBtn = makePillButton(tr("Auto", "Авто"), false, v -> showOrientationPicker());
         orientLockBtn.setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_player_orient_auto, 0, 0, 0);
         orientLockBtn.setCompoundDrawablePadding(dp(5));
         orientLockBtn.setGravity(Gravity.CENTER_VERTICAL);
@@ -2725,6 +2734,8 @@ public final class PhonePlayerActivity extends AppCompatActivity {
                     setLoadingVisible(false, null);
                     failedLiveUrl = "";
                     triedStreamIndices.clear();
+                    lastPlaybackReadyMs = System.currentTimeMillis();
+                    autoRefreshAttempts = 0;
                     scheduleHideControls();
                 } else if (state == Player.STATE_ENDED) {
                     setLoadingVisible(false, null);
@@ -2811,6 +2822,19 @@ public final class PhonePlayerActivity extends AppCompatActivity {
                         return;
                     }
                 }
+                if (!isLiveStream && player != null && streamSwitchListener != null) {
+                    if (lastPlaybackReadyMs > 0L && (System.currentTimeMillis() - lastPlaybackReadyMs) > 15_000L) {
+                        autoRefreshAttempts = 0;
+                    }
+                    if (autoRefreshAttempts < 2 && isHttpRecoverableError(error)) {
+                        boolean tryAlt = autoRefreshAttempts >= 1;
+                        autoRefreshAttempts++;
+                        long posSec = Math.max(0L, player.getCurrentPosition() / 1000L);
+                        String errText = tr("Playback failed: ", "Ошибка воспроизведения: ") + formatPlaybackError(error);
+                        requestStreamRefresh(posSec, tryAlt, errText);
+                        return;
+                    }
+                }
                 setLoadingVisible(false, null);
                 if (isLiveStream) {
                     failedLiveUrl = LocalStreamProxy.stripUrlFragment(streamUrl);
@@ -2833,6 +2857,56 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         }
         syncPlaybackNotification();
         handler.post(tickTask);
+    }
+
+    static boolean isHttpRecoverableCode(int code) {
+        return code == 401 || code == 403 || code == 404 || code == 410 || code == 416
+            || code == 500 || code == 502 || code == 503 || code == 504;
+    }
+
+    private static boolean isHttpRecoverableError(PlaybackException error) {
+        if (error == null) return false;
+        Throwable cause = error.getCause();
+        while (cause != null) {
+            if (cause instanceof HttpDataSource.InvalidResponseCodeException) {
+                int code = ((HttpDataSource.InvalidResponseCodeException) cause).responseCode;
+                return isHttpRecoverableCode(code);
+            }
+            if (cause.getCause() == null) break;
+            cause = cause.getCause();
+        }
+        return error.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS
+            || error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED
+            || error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT;
+    }
+
+    private void requestStreamRefresh(long resumePosSec, boolean tryAltSource, String fallbackErrMsg) {
+        if (streamSwitchListener == null) {
+            setLoadingVisible(false, null);
+            showErrorOverlay(fallbackErrMsg);
+            setControlsVisible(true);
+            return;
+        }
+        String reqId = "sw" + (switchSeq++);
+        pendingSwitchReqId = reqId;
+        pendingSwitchIsRefresh = true;
+        lastRefreshFallbackErr = fallbackErrMsg == null ? "" : fallbackErrMsg;
+        setLoadingVisible(true, tryAltSource
+            ? tr("Switching to backup source...", "Переход на запасной источник...")
+            : tr("Refreshing stream...", "Обновление потока..."));
+        scheduleSwitchTimeout(reqId);
+        try {
+            JSONObject payload = new JSONObject();
+            payload.put("positionSec", Math.max(0L, resumePosSec));
+            payload.put("tryAltSource", tryAltSource);
+            streamSwitchListener.onRequestSwitch(reqId, "refreshStream", payload.toString());
+        } catch (Exception ignored) {
+            pendingSwitchIsRefresh = false;
+            pendingSwitchReqId = "";
+            setLoadingVisible(false, null);
+            showErrorOverlay(fallbackErrMsg);
+            setControlsVisible(true);
+        }
     }
 
     private String formatFriendlyLiveError(PlaybackException error) {
@@ -2916,6 +2990,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         }
         StreamVariant v = streams.get(newIdx);
         currentQualityIndex = newIdx;
+        autoRefreshAttempts = 0;
         triedStreamIndices.clear();
         triedStreamIndices.add(newIdx);
         long pos = Math.max(0L, player.getCurrentPosition());
@@ -2936,6 +3011,8 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         long posSec = player != null ? Math.max(0L, player.getCurrentPosition() / 1000L) : 0L;
         String reqId = "sw" + (switchSeq++);
         pendingSwitchReqId = reqId;
+        pendingSwitchIsRefresh = false;
+        autoRefreshAttempts = 0;
         setLoadingVisible(true, tr("Switching audio: ", "Озвучка: ") + translatorName);
         scheduleSwitchTimeout(reqId);
         try {
@@ -2958,6 +3035,8 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         long fromDurSec = player != null && player.getDuration() > 0 ? player.getDuration() / 1000L : 0L;
         String reqId = "sw" + (switchSeq++);
         pendingSwitchReqId = reqId;
+        pendingSwitchIsRefresh = false;
+        autoRefreshAttempts = 0;
         setLoadingVisible(true, isLiveStream
             ? tr("Switching channel...", "Переключение канала...")
             : tr("Loading episode...", "Загрузка серии..."));
@@ -2979,9 +3058,18 @@ public final class PhonePlayerActivity extends AppCompatActivity {
     private void scheduleSwitchTimeout(String reqId) {
         handler.postDelayed(() -> {
             if (!isFinishing() && !isDestroyed() && reqId.equals(pendingSwitchReqId)) {
+                boolean wasRefresh = pendingSwitchIsRefresh;
+                pendingSwitchIsRefresh = false;
                 pendingSwitchReqId = "";
                 setLoadingVisible(false, null);
-                Toast.makeText(this, tr("Switch timed out", "Превышено время ожидания"), Toast.LENGTH_SHORT).show();
+                if (wasRefresh) {
+                    showErrorOverlay(lastRefreshFallbackErr.isEmpty()
+                        ? tr("Stream refresh timed out", "Не удалось обновить поток")
+                        : lastRefreshFallbackErr);
+                    setControlsVisible(true);
+                } else {
+                    Toast.makeText(this, tr("Switch timed out", "Превышено время ожидания"), Toast.LENGTH_SHORT).show();
+                }
             }
         }, 18_000L);
     }
@@ -3000,17 +3088,30 @@ public final class PhonePlayerActivity extends AppCompatActivity {
     private void applySeamlessStream(String reqId, String payloadJson) {
         if (pendingSwitchReqId.isEmpty() || !pendingSwitchReqId.equals(reqId)) return;
         pendingSwitchReqId = "";
+        boolean wasRefresh = pendingSwitchIsRefresh;
+        pendingSwitchIsRefresh = false;
         try {
             JSONObject p = new JSONObject(payloadJson == null ? "{}" : payloadJson);
             String err = p.optString("error", "");
             if (!err.isEmpty()) {
                 setLoadingVisible(false, null);
-                Toast.makeText(this, err, Toast.LENGTH_SHORT).show();
+                if (wasRefresh) {
+                    showErrorOverlay(!lastRefreshFallbackErr.isEmpty() ? lastRefreshFallbackErr : err);
+                    setControlsVisible(true);
+                } else {
+                    Toast.makeText(this, err, Toast.LENGTH_SHORT).show();
+                }
                 return;
             }
             String nextUrl = p.optString("streamUrl", "");
             if (nextUrl.isEmpty()) {
                 setLoadingVisible(false, null);
+                if (wasRefresh) {
+                    showErrorOverlay(!lastRefreshFallbackErr.isEmpty()
+                        ? lastRefreshFallbackErr
+                        : tr("Playback failed", "Ошибка воспроизведения"));
+                    setControlsVisible(true);
+                }
                 return;
             }
             streamUrl = nextUrl;
@@ -4111,9 +4212,17 @@ public final class PhonePlayerActivity extends AppCompatActivity {
 
     private void updateOrientLockButton() {
         if (orientLockBtn == null || isTvDevice) return;
-        orientLockBtn.setText(orientationLocked ? tr("Locked", "Заблок.") : tr("Auto", "Авто"));
+        String label;
+        if (!orientationLocked) {
+            label = tr("Auto", "Авто");
+        } else if (lockedOrientationMode == ActivityInfo.SCREEN_ORIENTATION_PORTRAIT) {
+            label = tr("Vertical", "Верт.");
+        } else {
+            label = tr("Horizontal", "Гориз.");
+        }
+        orientLockBtn.setText(label);
         orientLockBtn.setCompoundDrawablesRelativeWithIntrinsicBounds(
-            orientationLocked ? R.drawable.ic_player_orient_lock : R.drawable.ic_player_orient_auto, 0, 0, 0
+            R.drawable.ic_player_orient_auto, 0, 0, 0
         );
         GradientDrawable bg = new GradientDrawable();
         bg.setCornerRadius(dp(6));
@@ -4127,30 +4236,46 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         orientLockBtn.setBackground(bg);
     }
 
+    private void showOrientationPicker() {
+        if (isTvDevice) return;
+        String[] items = new String[]{
+            tr("Auto", "Авто"),
+            tr("Horizontal", "Горизонтально"),
+            tr("Vertical", "Вертикально")
+        };
+        int selectedIdx = 0;
+        if (orientationLocked) {
+            selectedIdx = (lockedOrientationMode == ActivityInfo.SCREEN_ORIENTATION_PORTRAIT) ? 2 : 1;
+        }
+        showPickerMenu(tr("Orientation", "Ориентация"), items, selectedIdx, this::applyOrientationChoice);
+    }
+
     @SuppressLint("SourceLockedOrientationActivity")
-    private void toggleOrientationLock() {
+    private void applyOrientationChoice(int choice) {
         if (isTvDevice) return;
         pendingLandscapeRestoreAfterPip = false;
         manualOrientationLock = false;
         manualTargetBand = -1;
-        if (orientationLocked) {
+        if (choice == 0) {
             orientationLocked = false;
             lockedOrientationMode = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED;
             lastSensorRotateMs = 0L;
-            showHud(tr("Auto-rotate", "Автоповорот"));
-        } else {
+            setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
+            showHud(tr("Orientation: Auto", "Ориентация: Авто"));
+        } else if (choice == 1) {
             orientationLocked = true;
-            if (isCurrentlyLandscape()) {
-                lockedOrientationMode = detectCurrentLandscapeOrientation();
-                currentOrientationBand = (lockedOrientationMode == ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE) ? 2 : 1;
-                setRequestedOrientation(lockedOrientationMode);
-                showHud(tr("Locked: Horizontal", "Заблок.: горизонтально"));
-            } else {
-                lockedOrientationMode = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT;
-                currentOrientationBand = 0;
-                setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
-                showHud(tr("Locked: Vertical", "Заблок.: вертикально"));
-            }
+            lockedOrientationMode = isCurrentlyLandscape()
+                ? detectCurrentLandscapeOrientation()
+                : ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE;
+            currentOrientationBand = (lockedOrientationMode == ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE) ? 2 : 1;
+            setRequestedOrientation(lockedOrientationMode);
+            showHud(tr("Orientation: Horizontal", "Ориентация: Горизонтально"));
+        } else if (choice == 2) {
+            orientationLocked = true;
+            lockedOrientationMode = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT;
+            currentOrientationBand = 0;
+            setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
+            showHud(tr("Orientation: Vertical", "Ориентация: Вертикально"));
         }
         updateOrientLockButton();
         updateRotateButtonLabel();

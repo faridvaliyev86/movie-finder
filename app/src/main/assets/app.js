@@ -2924,6 +2924,42 @@
         currentMovie.selectedEpisode = adj.episode;
         if (adj.crossSeason) renderRichEpisodesList();
         resumeSec = 0;
+      } else if (action === 'refreshStream') {
+        const tryAlt = Boolean(payload.tryAltSource);
+        if (currentMovie.provider === 'kinogo') {
+          if (tryAlt && currentMovie._rezkaSnapshot && Array.isArray(currentMovie._rezkaSnapshot.translators)
+            && currentMovie._rezkaSnapshot.translators.length > 0) {
+            await selectUnifiedAudioOption(currentMovie, 'rezka:' + currentMovie._rezkaSnapshot.translators[0].id, { seamless: true });
+            switchedViaUnified = true;
+          } else {
+            currentMovie._kinogoAltData = null;
+            currentMovie._kinogoData = null;
+            currentMovie._kinogoTried = false;
+            await tryLoadFromKinoGo(currentMovie, {
+              savedTranslatorId: currentMovie.selectedTranslatorId,
+              savedSeason: currentMovie.selectedSeason,
+              savedEpisode: currentMovie.selectedEpisode
+            }, { rejectCamrip: true });
+            switchedViaUnified = true;
+          }
+        } else if (tryAlt) {
+          currentMovie._kinogoTried = false;
+          currentMovie._kinogoAltData = null;
+          const ok = await tryLoadFromKinoGo(currentMovie, {
+            savedSeason: currentMovie.selectedSeason,
+            savedEpisode: currentMovie.selectedEpisode
+          }, { rejectCamrip: true });
+          if (ok) {
+            switchedViaUnified = true;
+          } else if (!currentMovie._autoMirrorTried) {
+            const switched = await tryNextBackupMirrorForMovie(currentMovie, {
+              savedTranslatorId: currentMovie.selectedTranslatorId,
+              savedSeason: currentMovie.selectedSeason,
+              savedEpisode: currentMovie.selectedEpisode
+            });
+            if (switched) switchedViaUnified = true;
+          }
+        }
       }
       if (!switchedViaUnified) {
         await refreshStreamsForSelection(null, 0);
