@@ -99,7 +99,30 @@ public final class PhonePlaybackService extends Service {
     private long lastPbSentAtMs = 0L;
 
     private static volatile boolean stopping = false;
+    private static volatile PendingState pendingState = null;
     private volatile boolean promotedForeground = false;
+
+    private static final class PendingState {
+        final String title;
+        final String subtitle;
+        final String posterUrl;
+        final boolean playing;
+        final long posMs;
+        final long durMs;
+        final boolean hasNext;
+        final float speed;
+        PendingState(String title, String subtitle, String posterUrl,
+                     boolean playing, long posMs, long durMs, boolean hasNext, float speed) {
+            this.title = title;
+            this.subtitle = subtitle;
+            this.posterUrl = posterUrl;
+            this.playing = playing;
+            this.posMs = posMs;
+            this.durMs = durMs;
+            this.hasNext = hasNext;
+            this.speed = speed;
+        }
+    }
 
     public static void setCommandListener(PlaybackCommandListener listener) {
         commandListener = listener;
@@ -114,7 +137,10 @@ public final class PhonePlaybackService extends Service {
             svc.applyStateUpdate(title, subtitle, posterUrl, playing, posMs, durMs, hasNext, speed);
             return;
         }
-        if (startRequested && !stopping) return;
+        if (startRequested && !stopping) {
+            pendingState = new PendingState(title, subtitle, posterUrl, playing, posMs, durMs, hasNext, speed);
+            return;
+        }
         stopping = false;
         startRequested = true;
         Intent intent = new Intent(context, PhonePlaybackService.class);
@@ -137,6 +163,7 @@ public final class PhonePlaybackService extends Service {
     public static void stop(Context context) {
         stopping = true;
         startRequested = false;
+        pendingState = null;
         try {
             Intent intent = new Intent(context, PhonePlaybackService.class);
             intent.setAction(ACTION_STOP_SERVICE);
@@ -196,16 +223,29 @@ public final class PhonePlaybackService extends Service {
         }
 
         if (ACTION_UPDATE.equals(action)) {
-            String t = intent.getStringExtra(EXTRA_TITLE);
-            if (t != null && !t.isEmpty()) currentTitle = t;
-            String s = intent.getStringExtra(EXTRA_SUBTITLE);
-            currentSubtitle = (s != null && !s.isEmpty()) ? s : "Movie Finder";
-            currentPlaying = intent.getBooleanExtra(EXTRA_PLAYING, true);
-            currentPosMs = Math.max(0L, intent.getLongExtra(EXTRA_POS_MS, 0L));
-            currentDurMs = Math.max(0L, intent.getLongExtra(EXTRA_DUR_MS, 0L));
-            currentHasNext = intent.getBooleanExtra(EXTRA_HAS_NEXT, false);
-            currentSpeed = Math.max(0.25f, intent.getFloatExtra(EXTRA_SPEED, 1.0f));
-            maybeFetchPoster(intent.getStringExtra(EXTRA_POSTER));
+            PendingState ps = pendingState;
+            pendingState = null;
+            if (ps != null) {
+                currentTitle = (ps.title != null && !ps.title.isEmpty()) ? ps.title : currentTitle;
+                currentSubtitle = (ps.subtitle != null && !ps.subtitle.isEmpty()) ? ps.subtitle : "Movie Finder";
+                currentPlaying = ps.playing;
+                currentPosMs = Math.max(0L, ps.posMs);
+                currentDurMs = Math.max(0L, ps.durMs);
+                currentHasNext = ps.hasNext;
+                currentSpeed = Math.max(0.25f, ps.speed);
+                maybeFetchPoster(ps.posterUrl);
+            } else {
+                String t = intent.getStringExtra(EXTRA_TITLE);
+                if (t != null && !t.isEmpty()) currentTitle = t;
+                String s = intent.getStringExtra(EXTRA_SUBTITLE);
+                currentSubtitle = (s != null && !s.isEmpty()) ? s : "Movie Finder";
+                currentPlaying = intent.getBooleanExtra(EXTRA_PLAYING, true);
+                currentPosMs = Math.max(0L, intent.getLongExtra(EXTRA_POS_MS, 0L));
+                currentDurMs = Math.max(0L, intent.getLongExtra(EXTRA_DUR_MS, 0L));
+                currentHasNext = intent.getBooleanExtra(EXTRA_HAS_NEXT, false);
+                currentSpeed = Math.max(0.25f, intent.getFloatExtra(EXTRA_SPEED, 1.0f));
+                maybeFetchPoster(intent.getStringExtra(EXTRA_POSTER));
+            }
         }
 
         updateSessionMetadataAndState(true);

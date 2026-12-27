@@ -125,6 +125,9 @@ public final class TvSyncServer {
                     long dur = durObj instanceof Number ? ((Number) durObj).longValue() : 0L;
                     Object tsObj = all.get("ts_" + mKey);
                     long ts = tsObj instanceof Number ? ((Number) tsObj).longValue() : 0L;
+                    org.json.JSONObject existingRow = prog.optJSONObject(mKey);
+                    long existingTs = existingRow != null ? existingRow.optLong("ts", 0L) : 0L;
+                    if (existingRow != null && existingTs > ts) continue;
                     org.json.JSONObject row = new org.json.JSONObject();
                     row.put("pos", pos);
                     row.put("dur", dur);
@@ -479,8 +482,13 @@ public final class TvSyncServer {
                 ByteArrayOutputStream baos = new ByteArrayOutputStream();
                 try (InputStream is = conn.getInputStream()) {
                     byte[] buf = new byte[256];
-                    int n = is.read(buf);
-                    if (n > 0) baos.write(buf, 0, n);
+                    int total = 0;
+                    while (total < buf.length) {
+                        int n = is.read(buf, total, buf.length - total);
+                        if (n <= 0) break;
+                        total += n;
+                    }
+                    if (total > 0) baos.write(buf, 0, total);
                 }
                 String body = baos.toString(StandardCharsets.UTF_8.name()).trim();
                 if ("OK".equals(body)) {
@@ -644,6 +652,9 @@ public final class TvSyncServer {
                     if (parts.length >= 3) {
                         try { targetPort = Integer.parseInt(parts[2]); } catch (Exception ignored) {}
                     }
+                    if (targetPort < 1 || targetPort > 65535 || !isPrivateLanHost(resp.getAddress().getHostAddress())) {
+                        continue;
+                    }
                     DiscoveredTv found = new DiscoveredTv(resp.getAddress().getHostAddress(), targetPort, peerName);
                     saveLastPeer(ctx, targetRole, found.host, found.name);
                     return found;
@@ -652,6 +663,9 @@ public final class TvSyncServer {
                     if (parts.length >= 1 && !parts[0].isEmpty()) peerName = parts[0];
                     if (parts.length >= 2) {
                         try { targetPort = Integer.parseInt(parts[1]); } catch (Exception ignored) {}
+                    }
+                    if (targetPort < 1 || targetPort > 65535 || !isPrivateLanHost(resp.getAddress().getHostAddress())) {
+                        continue;
                     }
                     DiscoveredTv found = new DiscoveredTv(resp.getAddress().getHostAddress(), targetPort, peerName);
                     saveLastPeer(ctx, targetRole, found.host, found.name);

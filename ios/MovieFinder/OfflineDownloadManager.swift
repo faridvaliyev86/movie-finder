@@ -236,6 +236,8 @@ final class OfflineDownloadManager {
         activeTasks.removeValue(forKey: id)
         if let it = items.removeValue(forKey: id) {
             try? FileManager.default.removeItem(atPath: it.videoPath)
+            let segDir = baseDir.appendingPathComponent("\(it.id)_segs", isDirectory: true)
+            try? FileManager.default.removeItem(at: segDir)
             if !it.subtitlePath.isEmpty { try? FileManager.default.removeItem(atPath: it.subtitlePath) }
             if !it.posterPath.isEmpty { try? FileManager.default.removeItem(atPath: it.posterPath) }
         }
@@ -304,7 +306,9 @@ final class OfflineDownloadManager {
             if Task.isCancelled { return }
             withLock {
                 if var cur = items[id] {
-                    let finalSize = (try? FileManager.default.attributesOfItem(atPath: cur.videoPath)[.size] as? NSNumber)?.int64Value ?? cur.bytesDownloaded
+                    let isHls = cur.videoPath.lowercased().hasSuffix(".m3u8")
+                    let fileSize = (try? FileManager.default.attributesOfItem(atPath: cur.videoPath)[.size] as? NSNumber)?.int64Value ?? 0
+                    let finalSize = isHls ? max(cur.bytesDownloaded, fileSize) : (fileSize > 0 ? fileSize : cur.bytesDownloaded)
                     cur.status = "COMPLETED"
                     cur.progressPct = 100
                     cur.bytesDownloaded = finalSize
@@ -347,40 +351,14 @@ final class OfflineDownloadManager {
         if existingBytes > 0 {
             req.setValue("bytes=\(existingBytes)-", forHTTPHeaderField: "Range")
         }
-        let (tempFileUrl, resp) = try await session.download(for: req)
-        defer { try? FileManager.default.removeItem(at: tempFileUrl) }
-        guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-            throw NSError(domain: "MovieFinder", code: 2, userInfo: [NSLocalizedDescriptionKey: "Download blocked or expired"])
-        }
-        if http.statusCode == 200 && existingBytes > 0 {
-            existingBytes = 0
-            try Data().write(to: dstUrl)
-        }
-        let expected = resp.expectedContentLength > 0 ? resp.expectedContentLength + existingBytes : 0
-        if existingBytes == 0 {
-            try? FileManager.default.removeItem(at: dstUrl)
-            try FileManager.default.moveItem(at: tempFileUrl, to: dstUrl)
-            let attrs = try? FileManager.default.attributesOfItem(atPath: dstUrl.path)
-            let size = (attrs?[.size] as? NSNumber)?.int64Value ?? expected
-            updateProgress(id: item.id, bytes: size, total: max(expected, size))
-        } else {
-            let srcHandle = try FileHandle(forReadingFrom: tempFileUrl)
-            let dstHandle = try FileHandle(forWritingTo: dstUrl)
-            defer {
-                try? srcHandle.close()
-                try? dstHandle.close()
+        let downloader = StreamChunkDownloader(
+            dstUrl: dstUrl,
+            existingBytes: existingBytes,
+            onProgress: { [weak self] bytes, total in
+                self?.updateProgress(id: item.id, bytes: bytes, total: total)
             }
-            try dstHandle.seekToEnd()
-            var downloaded = existingBytes
-            while true {
-                if Task.isCancelled { throw CancellationError() }
-                let chunk = try srcHandle.read(upToCount: 262144) ?? Data()
-                if chunk.isEmpty { break }
-                try dstHandle.write(contentsOf: chunk)
-                downloaded += Int64(chunk.count)
-                updateProgress(id: item.id, bytes: downloaded, total: expected)
-            }
-        }
+        )
+        try await downloader.download(request: req)
     }
 
     private func downloadHls(item: DownloadItem) async throws {
@@ -401,10 +379,27 @@ final class OfflineDownloadManager {
         if manifest.contains("#EXT-X-KEY") && !manifest.contains("METHOD=NONE") {
             throw NSError(domain: "MovieFinder", code: 5, userInfo: [NSLocalizedDescriptionKey: "Encrypted HLS stream"])
         }
-        let segments = manifest.components(separatedBy: .newlines)
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty && !$0.hasPrefix("#") }
-            .map { StreamDetector.resolveUrl(baseUrl: playlistUrl, relative: $0) }
+        var segments: [(url: String, inf: String, dur: Double)] = []
+        var pendingInf = "#EXTINF:10.0,"
+        var pendingDur: Double = 10.0
+        var maxDur: Double = 10.0
+        for rawLine in manifest.components(separatedBy: .newlines) {
+            let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+            if line.isEmpty { continue }
+            if line.hasPrefix("#EXTINF:") {
+                pendingInf = line
+                let valStr = String(line.dropFirst(8)).split(separator: ",", maxSplits: 1).first.map(String.init) ?? ""
+                if let d = Double(valStr.trimmingCharacters(in: .whitespaces)), d > 0 {
+                    pendingDur = d
+                    if d > maxDur { maxDur = d }
+                }
+            } else if !line.hasPrefix("#") {
+                let abs = StreamDetector.resolveUrl(baseUrl: playlistUrl, relative: line)
+                segments.append((url: abs, inf: pendingInf, dur: pendingDur))
+                pendingInf = "#EXTINF:10.0,"
+                pendingDur = 10.0
+            }
+        }
         guard !segments.isEmpty else {
             throw NSError(domain: "MovieFinder", code: 6, userInfo: [NSLocalizedDescriptionKey: "No video segments in playlist"])
         }
@@ -412,11 +407,12 @@ final class OfflineDownloadManager {
         let segDir = baseDir.appendingPathComponent(segDirName, isDirectory: true)
         try? FileManager.default.removeItem(at: segDir)
         try FileManager.default.createDirectory(at: segDir, withIntermediateDirectories: true)
-        var localM3u8 = "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:10\n#EXT-X-MEDIA-SEQUENCE:0\n"
+        let targetDur = max(1, Int(ceil(maxDur)))
+        var localM3u8 = "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:\(targetDur)\n#EXT-X-MEDIA-SEQUENCE:0\n"
         var totalBytes: Int64 = 0
         for (idx, seg) in segments.enumerated() {
             if Task.isCancelled { throw CancellationError() }
-            guard let url = URL(string: seg) else { continue }
+            guard let url = URL(string: seg.url) else { continue }
             let req = makeRequest(url: url, referer: item.referer, cookie: item.cookie)
             let (data, resp) = try await session.data(for: req)
             guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
@@ -425,7 +421,7 @@ final class OfflineDownloadManager {
             let segName = String(format: "seg_%05d.ts", idx)
             let segFile = segDir.appendingPathComponent(segName)
             try data.write(to: segFile)
-            localM3u8 += "#EXTINF:10.0,\n\(segDirName)/\(segName)\n"
+            localM3u8 += "\(seg.inf)\n\(segDirName)/\(segName)\n"
             totalBytes += Int64(data.count)
             let pct = Int((Double(idx + 1) / Double(segments.count)) * 100.0)
             withLock {
@@ -526,5 +522,130 @@ final class OfflineDownloadManager {
         DispatchQueue.main.async { [weak self] in
             self?.onUpdate?(arr)
         }
+    }
+}
+
+private final class StreamChunkDownloader: NSObject, URLSessionDataDelegate {
+    private let dstUrl: URL
+    private var existingBytes: Int64
+    private let onProgress: (Int64, Int64) -> Void
+    private var handle: FileHandle?
+    private var downloaded: Int64 = 0
+    private var expectedTotal: Int64 = 0
+    private var lastNotifyAt: TimeInterval = 0
+    private var continuation: CheckedContinuation<Void, Error>?
+    private var streamError: Error?
+    private var activeSession: URLSession?
+    private var activeTask: URLSessionDataTask?
+    private let lock = NSLock()
+    private var finished = false
+
+    init(dstUrl: URL, existingBytes: Int64, onProgress: @escaping (Int64, Int64) -> Void) {
+        self.dstUrl = dstUrl
+        self.existingBytes = existingBytes
+        self.onProgress = onProgress
+        self.downloaded = existingBytes
+    }
+
+    func download(request: URLRequest) async throws {
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+                lock.lock()
+                continuation = cont
+                let cfg = URLSessionConfiguration.default
+                cfg.timeoutIntervalForRequest = 30
+                cfg.timeoutIntervalForResource = 3600
+                let s = URLSession(configuration: cfg, delegate: self, delegateQueue: nil)
+                activeSession = s
+                let task = s.dataTask(with: request)
+                activeTask = task
+                lock.unlock()
+                task.resume()
+            }
+        } onCancel: {
+            self.cancel()
+        }
+    }
+
+    private func cancel() {
+        lock.lock()
+        let task = activeTask
+        lock.unlock()
+        task?.cancel()
+    }
+
+    private func finish(_ err: Error?) {
+        lock.lock()
+        guard !finished else {
+            lock.unlock()
+            return
+        }
+        finished = true
+        try? handle?.close()
+        handle = nil
+        let cont = continuation
+        continuation = nil
+        let s = activeSession
+        activeSession = nil
+        activeTask = nil
+        lock.unlock()
+        s?.invalidateAndCancel()
+        if let err {
+            cont?.resume(throwing: err)
+        } else {
+            cont?.resume(returning: ())
+        }
+    }
+
+    func urlSession(
+        _ session: URLSession,
+        dataTask: URLSessionDataTask,
+        didReceive response: URLResponse,
+        completionHandler: @escaping (URLSession.ResponseDisposition) -> Void
+    ) {
+        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+            streamError = NSError(domain: "MovieFinder", code: 2, userInfo: [NSLocalizedDescriptionKey: "Download blocked or expired"])
+            completionHandler(.cancel)
+            return
+        }
+        if http.statusCode == 200 && existingBytes > 0 {
+            existingBytes = 0
+            downloaded = 0
+            try? Data().write(to: dstUrl)
+        }
+        expectedTotal = response.expectedContentLength > 0 ? response.expectedContentLength + existingBytes : 0
+        do {
+            let fh = try FileHandle(forWritingTo: dstUrl)
+            try fh.seekToEnd()
+            handle = fh
+            completionHandler(.allow)
+        } catch {
+            streamError = error
+            completionHandler(.cancel)
+        }
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        guard let fh = handle else { return }
+        do {
+            try fh.write(contentsOf: data)
+            downloaded += Int64(data.count)
+            let now = Date().timeIntervalSince1970
+            if now - lastNotifyAt >= 0.35 {
+                lastNotifyAt = now
+                onProgress(downloaded, max(expectedTotal, downloaded))
+            }
+        } catch {
+            streamError = error
+            dataTask.cancel()
+        }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        let finalErr = streamError ?? error
+        if finalErr == nil {
+            onProgress(downloaded, max(expectedTotal, downloaded))
+        }
+        finish(finalErr)
     }
 }

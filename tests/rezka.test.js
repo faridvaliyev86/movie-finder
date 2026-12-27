@@ -847,3 +847,27 @@ test('v7.24.0 Kids age limit filtering and curated Kids collection', () => {
   assert.ok(age12Curated.some(x => x.title === 'Home Alone'));
   assert.ok(age12Curated.length > age6Curated.length);
 });
+
+test('v7.27.1 syncNativeProgressIntoLists ignores stale native timestamps and Kids blocks unrated animation series', () => {
+  const storage = require('../app/src/main/assets/storage.js');
+  const continueList = [{ mediaKey: 'm1', pageUrl: 'https://rezka.ag/m1', positionSec: 1200, durationSec: 3600, updatedAt: 5000 }];
+  const historyList = [{ mediaKey: 'm1', pageUrl: 'https://rezka.ag/m1', positionSec: 1200, durationSec: 3600, watchedAt: 5000 }];
+  const staleRes = storage.syncNativeProgressIntoLists(continueList, historyList, {
+    m1: { pos: 300, dur: 3600, ts: 2000 }
+  });
+  assert.equal(staleRes.continueChanged, false);
+  assert.equal(continueList[0].positionSec, 1200);
+  const freshRes = storage.syncNativeProgressIntoLists(continueList, historyList, {
+    m1: { pos: 1800, dur: 3600, ts: 8000 }
+  });
+  assert.equal(freshRes.continueChanged, true);
+  assert.equal(continueList[0].positionSec, 1800);
+
+  const unratedAnimSeries = { imdbId: 'tt9990001', title: 'Unknown Adult Toon', year: 2024, rating: 7.5, genres: ['Animation', 'Comedy'], type: 'series' };
+  const familyAnimSeries = { imdbId: 'tt9990002', title: 'Friendly Family Toon', year: 2024, rating: 7.5, genres: ['Animation', 'Family'], type: 'series' };
+  const blockedToon = { imdbId: 'tt9990003', title: 'Primal', year: 2019, rating: 8.7, genres: ['Animation', 'Family'], type: 'series' };
+  assert.equal(imdb.isAllowedForKidsAge(unratedAnimSeries, '9'), false);
+  assert.equal(imdb.isAllowedForKidsAge(familyAnimSeries, '9'), true);
+  assert.equal(imdb.isAllowedForKidsAge(blockedToon, '0'), false);
+});
+

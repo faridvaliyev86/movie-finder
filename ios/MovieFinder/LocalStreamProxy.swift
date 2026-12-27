@@ -23,6 +23,7 @@ final class LocalStreamProxy {
     }
 
     private let lock = NSLock()
+    private let startupLock = NSLock()
     private let queue = DispatchQueue(label: "com.moviefinder.localproxy", qos: .userInitiated, attributes: .concurrent)
     private var listener: NWListener?
     private(set) var port: UInt16 = 0
@@ -38,9 +39,19 @@ final class LocalStreamProxy {
         return URLSession(configuration: cfg)
     }()
 
+    private let streamingSession: URLSession = {
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.timeoutIntervalForRequest = 30
+        cfg.timeoutIntervalForResource = 3600
+        cfg.httpShouldSetCookies = false
+        return URLSession(configuration: cfg)
+    }()
+
     private init() {}
 
     func ensureStarted() -> UInt16 {
+        startupLock.lock()
+        defer { startupLock.unlock() }
         lock.lock()
         if let l = listener, l.state == .ready, port > 0 {
             let p = port
@@ -59,10 +70,10 @@ final class LocalStreamProxy {
             l.newConnectionHandler = { [weak self] conn in
                 self?.handleConnection(conn)
             }
-            l.stateUpdateHandler = { [weak self] state in
+            l.stateUpdateHandler = { [weak self, weak l] state in
                 switch state {
                 case .ready:
-                    if let p = l.port?.rawValue {
+                    if let p = l?.port?.rawValue {
                         self?.lock.lock()
                         self?.port = p
                         self?.lock.unlock()
@@ -102,19 +113,23 @@ final class LocalStreamProxy {
         let cleanUrl = Self.stripUrlFragment(url)
         let audioIdx = Self.parseFragmentIntParam(url, name: "mf_audio", fallback: -1)
         let audioName = Self.parseFragmentStringParam(url, name: "mf_audio_name")
+        let fragUa = Self.parseFragmentStringParam(url, name: "mf_ua")
+        let fragRef = Self.parseFragmentStringParam(url, name: "mf_ref")
+        let effectiveRef = !referer.isEmpty ? referer : fragRef
+        let effectiveUa = !fragUa.isEmpty ? fragUa : Self.defaultUserAgent
         let token = UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(16).lowercased()
 
         var origin = ""
-        if let refUrl = URL(string: referer), let scheme = refUrl.scheme, let host = refUrl.host {
+        if let refUrl = URL(string: effectiveRef), let scheme = refUrl.scheme, let host = refUrl.host {
             origin = "\(scheme)://\(host)"
         }
         let isLocal = cleanUrl.hasPrefix("file://")
         let sess = StreamSession(
             token: String(token),
             targetUrl: cleanUrl,
-            referer: referer,
+            referer: effectiveRef,
             origin: origin,
-            userAgent: Self.defaultUserAgent,
+            userAgent: effectiveUa,
             cookie: cookie,
             contentType: contentType,
             subtitleAsSrt: subtitleAsSrt,
@@ -231,14 +246,35 @@ final class LocalStreamProxy {
             targetUrl = decoded
             isSegmentEndpoint = true
         } else if fullPath.hasPrefix("/s/") {
-            let rest = String(fullPath.dropFirst(3))
-            let seg = rest.split(separator: "/").first.map(String.init) ?? ""
-            token = seg
+            let pathOnly = fullPath.split(separator: "?", maxSplits: 1).first.map(String.init) ?? fullPath
+            let rest = String(pathOnly.dropFirst(3))
+            let partsArr = rest.split(separator: "/", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
+            token = partsArr.first ?? ""
+            let relPathRaw = partsArr.count > 1 ? partsArr[1] : ""
             lock.lock()
             let sess = sessions[token]
             lock.unlock()
             guard let sess else {
                 sendSimple(conn: conn, code: 404, reason: "Not Found", body: Data())
+                return
+            }
+            if sess.isLocalFile && !relPathRaw.isEmpty && relPathRaw != "stream.m3u8" && relPathRaw != "stream.mp4" && relPathRaw != "stream.vtt" && relPathRaw != "stream" {
+                let decodedRel = (relPathRaw.removingPercentEncoding ?? relPathRaw).replacingOccurrences(of: "\\", with: "/")
+                if decodedRel.hasPrefix("/") || decodedRel.split(separator: "/").contains("..") {
+                    sendSimple(conn: conn, code: 403, reason: "Forbidden", body: Data())
+                    return
+                }
+                guard let baseFileUrl = URL(string: sess.targetUrl) else {
+                    sendSimple(conn: conn, code: 404, reason: "Not Found", body: Data())
+                    return
+                }
+                let baseDir = baseFileUrl.deletingLastPathComponent().standardizedFileURL
+                let candidate = baseDir.appendingPathComponent(decodedRel).standardizedFileURL
+                guard candidate.path.hasPrefix(baseDir.path + "/") else {
+                    sendSimple(conn: conn, code: 403, reason: "Forbidden", body: Data())
+                    return
+                }
+                serveLocalFile(conn: conn, method: method, fileUrlStr: candidate.absoluteString, clientHeaders: clientHeaders, session: sess)
                 return
             }
             targetUrl = sess.targetUrl
@@ -409,8 +445,9 @@ final class LocalStreamProxy {
         if !isSub && !isHls && method == "GET" {
             Task { [weak self] in
                 guard let self else { conn.cancel(); return }
+                var headersSent = false
                 do {
-                    let (bytes, response) = try await self.urlSession.bytes(for: req)
+                    let (bytes, response) = try await self.streamingSession.bytes(for: req)
                     guard let http = response as? HTTPURLResponse else {
                         self.sendSimple(conn: conn, code: 502, reason: "Upstream Error", body: Data())
                         return
@@ -426,6 +463,7 @@ final class LocalStreamProxy {
                         }
                         let rewritten = self.rewriteHlsPlaylist(playlist, baseUrl: finalUrl, token: token)
                         let body = Data(rewritten.utf8)
+                        headersSent = true
                         self.sendResponse(conn: conn, code: http.statusCode, reason: "OK", headers: [
                             "Content-Type": "application/vnd.apple.mpegurl; charset=utf-8",
                             "Content-Length": "\(body.count)"
@@ -446,7 +484,8 @@ final class LocalStreamProxy {
                         hdr += "Content-Range: \(cr)\r\n"
                     }
                     hdr += "Connection: close\r\n\r\n"
-                    conn.send(content: Data(hdr.utf8), completion: .contentProcessed { _ in })
+                    headersSent = true
+                    try await Self.sendDataAsync(conn: conn, content: Data(hdr.utf8), isComplete: false)
                     var buf = Data()
                     buf.reserveCapacity(65536)
                     for try await b in bytes {
@@ -454,16 +493,21 @@ final class LocalStreamProxy {
                         if buf.count >= 65536 {
                             let chunk = buf
                             buf.removeAll(keepingCapacity: true)
-                            conn.send(content: chunk, completion: .contentProcessed { _ in })
+                            try await Self.sendDataAsync(conn: conn, content: chunk, isComplete: false)
                         }
                     }
                     if !buf.isEmpty {
-                        conn.send(content: buf, completion: .contentProcessed { _ in conn.cancel() })
+                        try await Self.sendDataAsync(conn: conn, content: buf, isComplete: true)
                     } else {
-                        conn.cancel()
+                        try await Self.sendDataAsync(conn: conn, content: nil, isComplete: true)
                     }
+                    conn.cancel()
                 } catch {
-                    self.sendSimple(conn: conn, code: 502, reason: "Upstream Error", body: Data())
+                    if headersSent {
+                        conn.cancel()
+                    } else {
+                        self.sendSimple(conn: conn, code: 502, reason: "Upstream Error", body: Data())
+                    }
                 }
             }
             return
@@ -770,6 +814,18 @@ final class LocalStreamProxy {
         while b64.count % 4 != 0 { b64 += "=" }
         guard let d = Data(base64Encoded: b64) else { return nil }
         return String(data: d, encoding: .utf8)
+    }
+
+    private static func sendDataAsync(conn: NWConnection, content: Data?, isComplete: Bool) async throws {
+        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+            conn.send(content: content, isComplete: isComplete, completion: .contentProcessed { err in
+                if let err {
+                    cont.resume(throwing: err)
+                } else {
+                    cont.resume(returning: ())
+                }
+            })
+        }
     }
 
     private static func parseQueryParams(_ query: String) -> [String: String] {

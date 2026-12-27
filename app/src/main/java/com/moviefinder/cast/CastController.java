@@ -161,6 +161,15 @@ public final class CastController {
     private long lastUnexpectedDisconnectMs = 0L;
     private double optimisticVolume = -1.0;
     private long optimisticVolumeUntilMs = 0L;
+    private long pendingSeekTargetMs = -1L;
+    private final java.util.concurrent.atomic.AtomicInteger castGen = new java.util.concurrent.atomic.AtomicInteger(0);
+    private final Runnable flushSeekTask = () -> {
+        long target = pendingSeekTargetMs;
+        pendingSeekTargetMs = -1L;
+        if (target < 0L) return;
+        RemoteMediaClient client = getRemoteMediaClient();
+        if (client != null) client.seek(target);
+    };
     private int autoReconnectAttempts = 0;
     private static final long[] RECONNECT_DELAYS_MS = {2500L, 6000L, 12000L, 20000L};
     private static final long MAX_FOREGROUND_RECONNECT_AGE_MS = 10L * 60L * 1000L;
@@ -291,13 +300,19 @@ public final class CastController {
 
         @Override
         public void onSessionStartFailed(@NonNull CastSession session, int error) {
-            holdingProxyForReconnect = false;
-            pendingCast = null;
             int reason = -1;
             try {
                 if (castContext != null) reason = castContext.getCastReasonCodeForCastStatusCode(error);
             } catch (Exception ignored) {}
             Log.w(TAG, "Cast session start failed: status=" + error + " reason=" + reason);
+            if (holdingProxyForReconnect && !lastConnectedRouteId.isEmpty()
+                && autoReconnectAttempts < RECONNECT_DELAYS_MS.length) {
+                handler.removeCallbacks(autoReconnectTask);
+                handler.postDelayed(autoReconnectTask, RECONNECT_DELAYS_MS[autoReconnectAttempts]);
+                return;
+            }
+            holdingProxyForReconnect = false;
+            pendingCast = null;
             String msg = error == 2252
                 ? "TV Cast session busy (code 2252) - tap Cast again in a moment"
                 : ("Could not connect to Cast device (code " + error + ")");
@@ -358,6 +373,12 @@ public final class CastController {
             autoReconnectAttempts = 0;
             handler.removeCallbacks(autoReconnectTask);
             handler.removeCallbacks(delayedProxyStopTask);
+            attachSession(session);
+            if (pendingCast != null) {
+                PendingCastRequest req = pendingCast;
+                pendingCast = null;
+                castMedia(req);
+            }
             attachSession(session);
             emitState();
         }
@@ -661,6 +682,7 @@ public final class CastController {
 
     private void startCastMediaOnWorker(PendingCastRequest req, boolean forceMp4) {
         if (castWorker.isShutdown()) return;
+        final int myGen = forceMp4 ? castGen.get() : castGen.incrementAndGet();
         try {
             castWorker.execute(() -> {
             try {
@@ -755,6 +777,7 @@ public final class CastController {
                 final boolean nextHasNext = req.hasNext;
 
                 activity.runOnUiThread(() -> {
+                    if (castGen.get() != myGen) return;
                     RemoteMediaClient client = getRemoteMediaClient();
                     if (client == null) {
                         listener.onCastEvent("error", "Lost connection to TV.");
@@ -769,6 +792,7 @@ public final class CastController {
                     lastStreamUrl = nextStream;
                     lastHasNext = nextHasNext;
                     client.load(mediaInfo, loadOpts.build()).setResultCallback(result -> {
+                        if (castGen.get() != myGen || result.getStatus().isCanceled()) return;
                         if (result.getStatus().isSuccess()) {
                             try { client.setTextTrackStyle(buildSavedTextTrackStyle()); } catch (Exception ignored) {}
                             listener.onCastEvent("casting", "Playing on " + getDeviceName(currentSession));
@@ -827,6 +851,9 @@ public final class CastController {
 
     public void stopPlayback() {
         activity.runOnUiThread(() -> {
+            castGen.incrementAndGet();
+            handler.removeCallbacks(flushSeekTask);
+            pendingSeekTargetMs = -1L;
             lastCastRequest = null;
             lastKnownPosSec = 0.0;
             RemoteMediaClient client = getRemoteMediaClient();
@@ -851,13 +878,15 @@ public final class CastController {
         activity.runOnUiThread(() -> {
             RemoteMediaClient client = getRemoteMediaClient();
             if (client != null) {
-                long current = client.getApproximateStreamPosition();
+                long base = pendingSeekTargetMs >= 0L ? pendingSeekTargetMs : client.getApproximateStreamPosition();
                 long duration = client.getStreamDuration();
-                long target = Math.max(0L, current + (long) (deltaSeconds * 1000.0));
+                long target = Math.max(0L, base + (long) (deltaSeconds * 1000.0));
                 if (duration > 0) {
                     target = Math.min(duration, target);
                 }
-                client.seek(target);
+                pendingSeekTargetMs = target;
+                handler.removeCallbacks(flushSeekTask);
+                handler.postDelayed(flushSeekTask, 280L);
             }
         });
     }
@@ -868,6 +897,8 @@ public final class CastController {
                 try {
                     double clamped = Math.max(0.0, Math.min(1.0, level));
                     volumeKnown = true;
+                    optimisticVolume = clamped;
+                    optimisticVolumeUntilMs = System.currentTimeMillis() + 1500L;
                     currentSession.setVolume(clamped);
                     emitState();
                 } catch (Exception ignored) {
@@ -924,6 +955,9 @@ public final class CastController {
 
     public void disconnect() {
         activity.runOnUiThread(() -> {
+            castGen.incrementAndGet();
+            handler.removeCallbacks(flushSeekTask);
+            pendingSeekTargetMs = -1L;
             userInitiatedDisconnect = true;
             autoReconnectAttempts = 0;
             handler.removeCallbacks(autoReconnectTask);
@@ -977,7 +1011,10 @@ public final class CastController {
             if (connected && !Double.isNaN(rawVol) && rawVol > 0.001) {
                 volumeKnown = true;
             }
-            obj.put("volume", connected ? (volumeKnown ? rawVol : -1.0) : 0.5);
+            double effVol = (connected && System.currentTimeMillis() < optimisticVolumeUntilMs && optimisticVolume >= 0.0)
+                ? optimisticVolume
+                : rawVol;
+            obj.put("volume", connected ? (volumeKnown ? effVol : -1.0) : 0.5);
             obj.put("muted", connected && session.isMute());
 
             RemoteMediaClient client = connected ? session.getRemoteMediaClient() : null;

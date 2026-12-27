@@ -288,6 +288,7 @@ public final class MainActivity extends AppCompatActivity {
     private Runnable pendingChallengeRevealTask = null;
     private CastController.PendingCastRequest pendingUnifiedCast = null;
     private AlertDialog activeTvChooserDialog = null;
+    private AlertDialog activeQualityDialog = null;
 
     @SuppressLint({"SetJavaScriptEnabled", "SourceLockedOrientationActivity"})
     @Override
@@ -865,6 +866,10 @@ public final class MainActivity extends AppCompatActivity {
             try { activeTvChooserDialog.dismiss(); } catch (Exception ignored) {}
             activeTvChooserDialog = null;
         }
+        if (activeQualityDialog != null) {
+            try { activeQualityDialog.dismiss(); } catch (Exception ignored) {}
+            activeQualityDialog = null;
+        }
         if (exitConfirmDialog != null) {
             try { exitConfirmDialog.dismiss(); } catch (Exception ignored) {}
             exitConfirmDialog = null;
@@ -1346,6 +1351,7 @@ public final class MainActivity extends AppCompatActivity {
             public void onRezkaAjax(String requestId, boolean ok, String json) {
                 if (requestId == null || !pendingRezkaAjaxIds.remove(requestId)) return;
                 replyToJs(requestId, ok, json);
+                runOnUiThread(MainActivity.this::maybePauseHiddenSiteWebView);
             }
         }, "__mfNative");
 
@@ -1620,6 +1626,13 @@ public final class MainActivity extends AppCompatActivity {
         }
     }
 
+    private void maybePauseHiddenSiteWebView() {
+        if (siteWebView == null || siteContainer == null) return;
+        if (siteContainer.getVisibility() == View.VISIBLE) return;
+        if (pendingExtractReqId != null || !pendingRezkaAjaxIds.isEmpty()) return;
+        try { siteWebView.onPause(); } catch (Exception ignored) {}
+    }
+
     private void clearDetectedStreams() {
         synchronized (detectedStreams) {
             detectedStreams.clear();
@@ -1733,13 +1746,22 @@ public final class MainActivity extends AppCompatActivity {
             String mark = s.url.equals(selectedStreamUrl) ? "✓ " : "";
             labels[i] = mark + s.quality + " (" + s.format + ")";
         }
-        new AlertDialog.Builder(this)
+        if (activeQualityDialog != null) {
+            try { activeQualityDialog.dismiss(); } catch (Exception ignored) {}
+            activeQualityDialog = null;
+        }
+        AlertDialog qDialog = new AlertDialog.Builder(this)
             .setTitle("Choose detected stream")
             .setItems(labels, (dialog, which) -> {
                 selectedStreamUrl = list.get(which).url;
                 refreshStreamBar();
             })
-            .show();
+            .create();
+        qDialog.setOnDismissListener(d -> {
+            if (activeQualityDialog == qDialog) activeQualityDialog = null;
+        });
+        activeQualityDialog = qDialog;
+        qDialog.show();
     }
 
     private void castSelectedStream() {
@@ -2221,6 +2243,7 @@ public final class MainActivity extends AppCompatActivity {
                 siteContainer.setVisibility(View.GONE);
             }
             pauseSiteVideos();
+            maybePauseHiddenSiteWebView();
             if (obj.has("error")) {
                 replyToJs(reqId, false, obj.optString("error", "Extraction failed"));
             } else {
@@ -3564,7 +3587,17 @@ public final class MainActivity extends AppCompatActivity {
                         long remaining = deadline - System.currentTimeMillis();
                         if (remaining <= 0L) {
                             for (int j = i; j < futures.size(); j++) {
-                                futures.get(j).cancel(true);
+                                java.util.concurrent.Future<JSONObject> pending = futures.get(j);
+                                if (pending.isDone() && !pending.isCancelled()) {
+                                    try {
+                                        JSONObject doneItem = pending.get();
+                                        if (doneItem != null) {
+                                            resultMap.put(doneItem.optString("id", ""), doneItem);
+                                        }
+                                    } catch (Exception ignored) {}
+                                } else {
+                                    pending.cancel(true);
+                                }
                             }
                             break;
                         }
@@ -3672,15 +3705,51 @@ public final class MainActivity extends AppCompatActivity {
                 if (firstEntry.isEmpty()) return -1;
                 HttpURLConnection segConn = null;
                 try {
-                    URL segUrl = new URL(new URL(current), firstEntry);
-                    segConn = (HttpURLConnection) segUrl.openConnection();
-                    segConn.setRequestMethod("HEAD");
-                    segConn.setConnectTimeout(2_200);
-                    segConn.setReadTimeout(2_200);
-                    segConn.setRequestProperty("User-Agent", (userAgent != null && !userAgent.isEmpty()) ? userAgent : DEFAULT_UA);
-                    if (referer != null && !referer.isEmpty()) segConn.setRequestProperty("Referer", referer);
-                    int sc = segConn.getResponseCode();
-                    if (sc >= 400 && sc != 405) return -1;
+                    String segCurrent = new URL(new URL(current), firstEntry).toString();
+                    int sc = -1;
+                    for (int hops = 0; hops < 4; hops++) {
+                        segConn = (HttpURLConnection) new URL(segCurrent).openConnection();
+                        segConn.setRequestMethod("HEAD");
+                        segConn.setInstanceFollowRedirects(false);
+                        segConn.setConnectTimeout(2_200);
+                        segConn.setReadTimeout(2_200);
+                        segConn.setRequestProperty("User-Agent", (userAgent != null && !userAgent.isEmpty()) ? userAgent : DEFAULT_UA);
+                        if (referer != null && !referer.isEmpty()) segConn.setRequestProperty("Referer", referer);
+                        sc = segConn.getResponseCode();
+                        if (sc == 301 || sc == 302 || sc == 303 || sc == 307 || sc == 308) {
+                            String loc = segConn.getHeaderField("Location");
+                            segConn.disconnect();
+                            segConn = null;
+                            if (loc == null || loc.isEmpty()) return -1;
+                            segCurrent = new URL(new URL(segCurrent), loc).toString();
+                            continue;
+                        }
+                        break;
+                    }
+                    if (sc == 405 || sc == 501 || sc == 403) {
+                        if (segConn != null) { segConn.disconnect(); segConn = null; }
+                        for (int hops = 0; hops < 4; hops++) {
+                            segConn = (HttpURLConnection) new URL(segCurrent).openConnection();
+                            segConn.setRequestMethod("GET");
+                            segConn.setInstanceFollowRedirects(false);
+                            segConn.setConnectTimeout(2_200);
+                            segConn.setReadTimeout(2_200);
+                            segConn.setRequestProperty("Range", "bytes=0-1");
+                            segConn.setRequestProperty("User-Agent", (userAgent != null && !userAgent.isEmpty()) ? userAgent : DEFAULT_UA);
+                            if (referer != null && !referer.isEmpty()) segConn.setRequestProperty("Referer", referer);
+                            sc = segConn.getResponseCode();
+                            if (sc == 301 || sc == 302 || sc == 303 || sc == 307 || sc == 308) {
+                                String loc = segConn.getHeaderField("Location");
+                                segConn.disconnect();
+                                segConn = null;
+                                if (loc == null || loc.isEmpty()) return -1;
+                                segCurrent = new URL(new URL(segCurrent), loc).toString();
+                                continue;
+                            }
+                            break;
+                        }
+                    }
+                    if (sc < 200 || sc >= 400) return -1;
                 } catch (Exception ignored) {
                     return -1;
                 } finally {

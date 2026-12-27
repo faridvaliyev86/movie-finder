@@ -54,13 +54,72 @@
     }
   }
 
+  function quoteUnquotedObjectKeys(raw) {
+    const src = String(raw || '');
+    let out = '';
+    let i = 0;
+    let inStr = false;
+    let strQuote = '';
+    let escaped = false;
+    let expectKey = false;
+    while (i < src.length) {
+      const ch = src[i];
+      if (inStr) {
+        out += ch;
+        if (escaped) escaped = false;
+        else if (ch === '\\') escaped = true;
+        else if (ch === strQuote) {
+          inStr = false;
+          expectKey = false;
+        }
+        i++;
+        continue;
+      }
+      if (ch === '"' || ch === "'") {
+        inStr = true;
+        strQuote = ch;
+        out += ch;
+        i++;
+        continue;
+      }
+      if (ch === '{' || ch === ',') {
+        expectKey = true;
+        out += ch;
+        i++;
+        continue;
+      }
+      if (expectKey && /\s/.test(ch)) {
+        out += ch;
+        i++;
+        continue;
+      }
+      if (expectKey && /[a-zA-Z_$]/.test(ch)) {
+        let j = i + 1;
+        while (j < src.length && /[a-zA-Z0-9_$]/.test(src[j])) j++;
+        let k = j;
+        while (k < src.length && /\s/.test(src[k])) k++;
+        if (src[k] === ':') {
+          out += '"' + src.slice(i, j) + '"';
+          i = j;
+          expectKey = false;
+          continue;
+        }
+        expectKey = false;
+      } else if (!/\s/.test(ch)) {
+        expectKey = false;
+      }
+      out += ch;
+      i++;
+    }
+    return out;
+  }
+
   function parseJsObjectLoose(raw) {
     try {
       return JSON.parse(raw);
     } catch (_) {
       try {
-        const quoted = String(raw || '').replace(/([{,]\s*)([a-zA-Z_$][a-zA-Z0-9_$]*)\s*:/g, '$1"$2":');
-        return JSON.parse(quoted);
+        return JSON.parse(quoteUnquotedObjectKeys(raw));
       } catch (_) {
         return null;
       }
@@ -171,14 +230,22 @@
   }
 
   function shiftTimestamp(ts, offsetMs) {
-    const m = String(ts).trim().match(/^(\d{1,2}):(\d{2}):(\d{2})[,.](\d{3})$/);
-    if (!m) return ts;
-    const total =
-      Number(m[1]) * 3600000 +
-      Number(m[2]) * 60000 +
-      Number(m[3]) * 1000 +
-      Number(m[4]) +
-      (Number(offsetMs) || 0);
+    const trimmed = String(ts).trim();
+    let hNum = 0, mNum = 0, sNum = 0, msNum = 0;
+    const mFull = trimmed.match(/^(\d{1,2}):(\d{2}):(\d{2})[,.](\d{1,3})$/);
+    if (mFull) {
+      hNum = Number(mFull[1]);
+      mNum = Number(mFull[2]);
+      sNum = Number(mFull[3]);
+      msNum = Number(mFull[4].padEnd(3, '0'));
+    } else {
+      const mShort = trimmed.match(/^(\d{1,2}):(\d{2})[,.](\d{1,3})$/);
+      if (!mShort) return ts;
+      mNum = Number(mShort[1]);
+      sNum = Number(mShort[2]);
+      msNum = Number(mShort[3].padEnd(3, '0'));
+    }
+    const total = hNum * 3600000 + mNum * 60000 + sNum * 1000 + msNum + (Number(offsetMs) || 0);
     const clamped = Math.max(0, total);
     const h = String(Math.floor(clamped / 3600000)).padStart(2, '0');
     const min = String(Math.floor((clamped % 3600000) / 60000)).padStart(2, '0');
@@ -188,9 +255,9 @@
   }
 
   function convertSubtitlesToVtt(rawText, offsetMs) {
-    const clean = String(rawText || '').replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').trim();
+    const clean = String(rawText || '').replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').replace(/\r/g, '\n').trim();
     const fixed = clean.replace(
-      /(\d{1,2}:\d{2}:\d{2}[,.]\d{3})\s*-->\s*(\d{1,2}:\d{2}:\d{2}[,.]\d{3})/g,
+      /((?:\d{1,2}:)?\d{1,2}:\d{2}[,.]\d{1,3})\s*-->\s*((?:\d{1,2}:)?\d{1,2}:\d{2}[,.]\d{1,3})/g,
       (_, a, b) => `${shiftTimestamp(a, offsetMs)} --> ${shiftTimestamp(b, offsetMs)}`
     );
     return /^WEBVTT/i.test(fixed) ? (fixed + '\n') : ('WEBVTT\n\n' + fixed + '\n');
@@ -198,6 +265,7 @@
 
   return {
     parseKinoGoEmbedHtml,
-    convertSubtitlesToVtt
+    convertSubtitlesToVtt,
+    parseJsObjectLoose
   };
 });

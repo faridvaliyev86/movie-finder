@@ -214,12 +214,16 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
     @objc private func onSitePlayTapped() {
         let u = lastSniffedMediaUrl
         guard !u.isEmpty else { return }
-        siteOverlay.isHidden = true
         let ref = siteWebView.url?.absoluteString ?? ""
+        let pageTitle = siteWebView.title ?? "Video"
+        siteOverlay.isHidden = true
+        sitePlayBtn.isHidden = true
+        lastSniffedMediaUrl = ""
+        siteWebView.load(URLRequest(url: URL(string: "about:blank")!))
         let p = PlayerViewController.Payload(
             streamUrl: u,
             fallbackUrl: "",
-            title: siteWebView.title ?? "Video",
+            title: pageTitle,
             referer: ref,
             cookie: "",
             resumeSec: 0,
@@ -249,6 +253,7 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
         siteOverlay.isHidden = true
         sitePlayBtn.isHidden = true
         lastSniffedMediaUrl = ""
+        siteWebView.load(URLRequest(url: URL(string: "about:blank")!))
         if let req = pendingExtractReqId {
             pendingExtractReqId = nil
             replyToJs(reqId: req, ok: false, payload: "Cancelled")
@@ -301,6 +306,20 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
         }
     }
 
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        if webView === siteWebView, let req = pendingExtractReqId {
+            pendingExtractReqId = nil
+            replyToJs(reqId: req, ok: false, payload: error.localizedDescription)
+        }
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        if webView === siteWebView, let req = pendingExtractReqId {
+            pendingExtractReqId = nil
+            replyToJs(reqId: req, ok: false, payload: error.localizedDescription)
+        }
+    }
+
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         if webView === siteWebView, let u = navigationAction.request.url?.absoluteString {
             if StreamDetector.isBlockedAdUrl(u) || (!u.hasPrefix("http://") && !u.hasPrefix("https://") && u != "about:blank") {
@@ -339,7 +358,7 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
     private func handleSyncCall(fn: String, args: [Any]) -> Any? {
         switch fn {
         case "getAppVersion":
-            return (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "7.27.0"
+            return (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "7.27.1"
         case "isSystemDarkTheme":
             return traitCollection.userInterfaceStyle == .dark
         case "getSavedProgress":
@@ -523,6 +542,8 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
             Task { await self.probeLiveChannels(reqId: reqId, channelsJson: channelsJson, minHeight: minHeight) }
         case "openWebPage":
             let urlStr = strArg(args, 0)
+            lastSniffedMediaUrl = ""
+            sitePlayBtn.isHidden = true
             siteOverlay.isHidden = false
             if let u = URL(string: urlStr) { siteWebView.load(URLRequest(url: u)) }
         case "openYouTubeTrailer":
@@ -800,28 +821,44 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
             replyToJs(reqId: reqId, ok: true, payload: "{}")
             return
         }
+        var tasks: [(String, [[String: Any]])] = []
+        for item in arr {
+            let id = (item["id"] as? String) ?? (item["key"] as? String) ?? ""
+            guard !id.isEmpty else { continue }
+            var candidates: [[String: Any]] = []
+            if let streamObjs = item["streams"] as? [[String: Any]], !streamObjs.isEmpty {
+                candidates = streamObjs
+            } else if let urls = item["urls"] as? [String] {
+                let ref = (item["referer"] as? String) ?? ""
+                let ua = (item["userAgent"] as? String) ?? ""
+                let hh = (item["heightHint"] as? Int) ?? 0
+                candidates = urls.map { ["url": $0, "referer": ref, "userAgent": ua, "heightHint": hh] }
+            }
+            guard !candidates.isEmpty else { continue }
+            tasks.append((id, candidates))
+        }
         var results: [String: [String: Any]] = [:]
         await withTaskGroup(of: (String, [String: Any]).self) { group in
-            for item in arr {
-                let id = (item["id"] as? String) ?? (item["key"] as? String) ?? ""
-                guard !id.isEmpty else { continue }
-                var candidates: [[String: Any]] = []
-                if let streamObjs = item["streams"] as? [[String: Any]], !streamObjs.isEmpty {
-                    candidates = streamObjs
-                } else if let urls = item["urls"] as? [String] {
-                    let ref = (item["referer"] as? String) ?? ""
-                    let ua = (item["userAgent"] as? String) ?? ""
-                    let hh = (item["heightHint"] as? Int) ?? 0
-                    candidates = urls.map { ["url": $0, "referer": ref, "userAgent": ua, "heightHint": hh] }
-                }
-                guard !candidates.isEmpty else { continue }
+            let maxConcurrent = 6
+            var nextIdx = 0
+            while nextIdx < min(maxConcurrent, tasks.count) {
+                let (id, cands) = tasks[nextIdx]
+                nextIdx += 1
                 group.addTask {
-                    let res = await self.probeBestLiveCandidate(streams: candidates, minHeight: minHeight)
+                    let res = await self.probeBestLiveCandidate(streams: cands, minHeight: minHeight)
                     return (id, res)
                 }
             }
             for await (k, val) in group {
                 results[k] = val
+                if nextIdx < tasks.count {
+                    let (id, cands) = tasks[nextIdx]
+                    nextIdx += 1
+                    group.addTask {
+                        let res = await self.probeBestLiveCandidate(streams: cands, minHeight: minHeight)
+                        return (id, res)
+                    }
+                }
             }
         }
         if let outData = try? JSONSerialization.data(withJSONObject: results),
@@ -845,9 +882,15 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
             req.setValue(userAgent.isEmpty ? LocalStreamProxy.defaultUserAgent : userAgent, forHTTPHeaderField: "User-Agent")
             if !referer.isEmpty { req.setValue(referer, forHTTPHeaderField: "Referer") }
             do {
-                let (data, resp) = try await URLSession.shared.data(for: req)
+                let (bytes, resp) = try await URLSession.shared.bytes(for: req)
                 guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { continue }
-                let body = String(data: data.prefix(65_536), encoding: .utf8) ?? ""
+                var head = Data()
+                head.reserveCapacity(65_536)
+                for try await b in bytes {
+                    head.append(b)
+                    if head.count >= 65_536 { break }
+                }
+                let body = String(data: head, encoding: .utf8) ?? ""
                 guard body.contains("#EXTM3U"), !body.contains("#EXT-X-ENDLIST") else { continue }
                 let lower = body.lowercased()
                 if lower.contains("geo-block") || lower.contains("offline.ts") || lower.contains("stub.ts") { continue }
@@ -949,6 +992,8 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
     }
 
     private func urlEncode(_ s: String) -> String {
-        return s.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? s
+        var allowed = CharacterSet.urlQueryAllowed
+        allowed.remove(charactersIn: "&=+?#;")
+        return s.addingPercentEncoding(withAllowedCharacters: allowed) ?? s
     }
 }

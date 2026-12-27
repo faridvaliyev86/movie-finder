@@ -43,6 +43,7 @@ public final class KinoGoClient {
         Pattern.CASE_INSENSITIVE | Pattern.DOTALL
     );
     private static final Pattern YEAR_PATTERN = Pattern.compile("\\b(19\\d\\d|20\\d\\d)\\b");
+    private static final Pattern BLOCKED_TRUE_PATTERN = Pattern.compile("\\bblocked\\s*:\\s*true\\b");
     private static final Pattern DATAVEX_EMBED_PATTERN = Pattern.compile(
         "https?://api\\.datavex\\.ws/embed/[^\"'\\s<>]+",
         Pattern.CASE_INSENSITIVE
@@ -249,7 +250,8 @@ public final class KinoGoClient {
         int mpIdx = html.indexOf("makePlayer(");
         if (mpIdx < 0) return null;
         String block = html.substring(mpIdx);
-        if (block.matches("(?s).*\\bblocked\\s*:\\s*true\\b.*")) {
+        String headerSlice = block.length() > 4096 ? block.substring(0, 4096) : block;
+        if (BLOCKED_TRUE_PATTERN.matcher(headerSlice).find()) {
             return null;
         }
         List<Integer> parsedQualities = parseQualityByWidth(block);

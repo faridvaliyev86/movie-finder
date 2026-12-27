@@ -26,6 +26,7 @@ for (const file of ['kinogo_parser.js', 'web_config.js', 'web_bridge.js', 'web_p
 if (fs.existsSync(appIconSrc)) {
   fs.copyFileSync(appIconSrc, path.join(outDir, 'apple-touch-icon.png'));
   fs.copyFileSync(appIconSrc, path.join(outDir, 'icon-512.png'));
+  fs.copyFileSync(appIconSrc, path.join(outDir, 'icon-1024.png'));
 }
 
 // The installed apps read this file once a day to pick up the weekly IMDb charts.

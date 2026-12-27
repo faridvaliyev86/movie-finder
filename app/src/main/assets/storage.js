@@ -84,6 +84,8 @@
         const pos = Math.max(0, Math.floor(Number(entry.pos) || 0));
         const dur = Math.max(0, Math.floor(Number(entry.dur) || 0));
         const ts = Math.max(0, Math.floor(Number(entry.ts) || 0));
+        const itemTs = Math.max(Number(item.updatedAt) || 0, Number(item.watchedAt) || 0);
+        if (ts > 0 && itemTs > 0 && ts < itemTs) continue;
         if (dur > 0 && dur !== item.durationSec) {
           item.durationSec = dur;
           changed = true;

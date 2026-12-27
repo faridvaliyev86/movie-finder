@@ -133,8 +133,10 @@
     try {
       const rail = el.closest ? el.closest('.nf-rail, .home-refine-bar, #myListFiltersRow, .live-cats-row') : null;
       if (rail && rail.scrollWidth > rail.clientWidth) {
-        const elLeft = el.offsetLeft;
-        const elRight = elLeft + el.offsetWidth;
+        const railRect = rail.getBoundingClientRect();
+        const elRect = el.getBoundingClientRect();
+        const elLeft = (elRect.left - railRect.left) + rail.scrollLeft;
+        const elRight = elLeft + elRect.width;
         const pad = 28;
         const curLeft = rail.scrollLeft;
         const viewW = rail.clientWidth;
@@ -248,15 +250,32 @@
       return true;
     }
 
-    // 3. Vertical modal / episode lists Up/Down (O(1) sibling walk)
+    // 3. Vertical modal / episode / history lists Up/Down (O(1) sibling walk)
     const vList = currentEl.closest && currentEl.closest(VERTICAL_LIST_SELECTOR);
-    if (vList && currentEl.parentElement === vList && (dir === 'up' || dir === 'down')) {
-      const next = findVisibleSibling(currentEl, dir === 'down' ? 1 : -1);
-      if (next) {
-        setFocus(next, true);
-        return true;
+    if (vList && (dir === 'up' || dir === 'down')) {
+      if (currentEl.parentElement === vList) {
+        const next = findVisibleSibling(currentEl, dir === 'down' ? 1 : -1);
+        if (next) {
+          setFocus(next, true);
+          return true;
+        }
+        return false;
       }
-      return false;
+      const histWrap = vList.id === 'watchHistoryList' && currentEl.closest && currentEl.closest('.hist-swipe-wrap');
+      if (histWrap && histWrap.parentElement === vList) {
+        let sib = dir === 'down' ? histWrap.nextElementSibling : histWrap.previousElementSibling;
+        while (sib) {
+          const target = sib.matches && sib.matches(FOCUS_SELECTOR)
+            ? sib
+            : (sib.querySelector ? sib.querySelector('.hist-card') : null);
+          if (target && isFastVisible(target)) {
+            setFocus(target, true);
+            return true;
+          }
+          sib = dir === 'down' ? sib.nextElementSibling : sib.previousElementSibling;
+        }
+        return false;
+      }
     }
 
     // 4. TV Grids (6-col poster grid / 3-col Live TV grid) — O(1) index arithmetic
@@ -305,21 +324,22 @@
     if (!isTvActive()) return;
     const root = containerEl || getActiveContainer();
     if (root && root.id === 'liveLoadingOverlay') return;
-    const preferredSelectors = root.id === 'viewLive'
+    const queryRoot = getActiveContentScope(root);
+    const scopeId = queryRoot && queryRoot.id ? queryRoot.id : (root && root.id ? root.id : '');
+    const preferredSelectors = scopeId === 'viewLive'
       ? ['.live-card', '.live-cats-row .nf-pill.is-active', '#liveSearchInput']
-      : root.id === 'viewHistory'
+      : scopeId === 'viewHistory'
         ? ['.hist-card', '#historyFilterInput']
-        : (root.id === 'sheetBackdrop' || root.tagName === 'DIALOG')
+        : (scopeId === 'sheetBackdrop' || (root && root.tagName === 'DIALOG'))
           ? ['.nf-sheet-option.active', '.nf-rate-cell.active', '.nf-sheet-option', '.nf-rate-cell', '#inputDialogField', '.settings-select']
           : ['#featuredPlayBtn', '#detailPlayBtn', '#searchInput'];
     for (let i = 0; i < preferredSelectors.length; i++) {
-      const p = root.querySelector(preferredSelectors[i]);
+      const p = queryRoot.querySelector(preferredSelectors[i]);
       if (p && isFastVisible(p)) {
         setFocus(p, true);
         return;
       }
     }
-    const queryRoot = getActiveContentScope(root);
     const raw = queryRoot.querySelectorAll(FOCUS_SELECTOR);
     let fallback = null;
     for (let i = 0; i < raw.length; i++) {

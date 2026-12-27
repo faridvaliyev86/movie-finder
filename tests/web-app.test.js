@@ -162,3 +162,14 @@ test('The web app may load the weekly IMDb charts', () => {
   const allowed = read('web/web_bridge.js').match(/DIRECT_CORS_HOSTS = new Set\(\[([\s\S]*?)\]/)[1];
   assert.ok(allowed.includes("'" + host + "'"));
 });
+
+test('v7.27.1 KinoGoParser handles colons/commas in strings and MM:SS/CRLF subtitles', () => {
+  const parser = require('../web/kinogo_parser.js');
+  const parsed = parser.parseJsObjectLoose('{title:"Hello, note: world", url:"https://a.example/x,y:1", count:2}');
+  assert.deepEqual(parsed, { title: 'Hello, note: world', url: 'https://a.example/x,y:1', count: 2 });
+
+  const vtt = parser.convertSubtitlesToVtt('01:02.5 --> 01:05.75\r\nHi\r\n', 500);
+  assert.ok(vtt.startsWith('WEBVTT\n'));
+  assert.ok(vtt.includes('00:01:03.000 --> 00:01:06.250'));
+  assert.ok(!vtt.includes('\r'));
+});

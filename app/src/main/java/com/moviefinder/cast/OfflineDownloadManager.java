@@ -509,8 +509,10 @@ public final class OfflineDownloadManager {
                     deleteDownload(existing.id);
                 } else {
                     if (qualityChanged) {
-                        resetProgress(existing);
-                        existing.quality = nextQuality;
+                        synchronized (lockForItem(existing.id)) {
+                            resetProgress(existing);
+                            existing.quality = nextQuality;
+                        }
                     }
                     existing.downloadUrl = nextUrl;
                     existing.referer = referer == null ? existing.referer : referer;
@@ -711,23 +713,25 @@ public final class OfflineDownloadManager {
         if (STATUS_DOWNLOADING.equals(item.status)) {
             pauseWithReason(id, "", "");
         }
-        synchronized (lockForItem(id)) {
-            if (STATUS_COMPLETED.equals(item.status) || !items.containsKey(id)) return false;
-            boolean oldIsHls = isHlsUrl(item.downloadUrl);
-            boolean newIsHls = isHlsUrl(newUrl);
-            boolean qualityChanged = newQuality != null && !newQuality.isEmpty() && !newQuality.equals(item.quality);
-            if (oldIsHls != newIsHls || qualityChanged) {
-                resetProgress(item);
-                item.videoPath = new File(baseDir, item.id + (newIsHls ? ".ts" : ".mp4")).getAbsolutePath();
-                item.mimeType = newIsHls ? "video/mp2t" : "video/mp4";
-                if (qualityChanged) item.quality = newQuality;
+        executor.execute(() -> {
+            synchronized (lockForItem(id)) {
+                if (STATUS_COMPLETED.equals(item.status) || !items.containsKey(id)) return;
+                boolean oldIsHls = isHlsUrl(item.downloadUrl);
+                boolean newIsHls = isHlsUrl(newUrl);
+                boolean qualityChanged = newQuality != null && !newQuality.isEmpty() && !newQuality.equals(item.quality);
+                if (oldIsHls != newIsHls || qualityChanged) {
+                    resetProgress(item);
+                    item.videoPath = new File(baseDir, item.id + (newIsHls ? ".ts" : ".mp4")).getAbsolutePath();
+                    item.mimeType = newIsHls ? "video/mp2t" : "video/mp4";
+                    if (qualityChanged) item.quality = newQuality;
+                }
+                item.downloadUrl = newUrl;
+                if (referer != null && !referer.isEmpty()) item.referer = referer;
+                if (cookie != null) item.cookie = cookie;
+                item.errorMessage = "";
             }
-            item.downloadUrl = newUrl;
-            if (referer != null && !referer.isEmpty()) item.referer = referer;
-            if (cookie != null) item.cookie = cookie;
-            item.errorMessage = "";
-        }
-        resumeDownload(id);
+            resumeDownload(id);
+        });
         return true;
     }
 
@@ -810,12 +814,12 @@ public final class OfflineDownloadManager {
                     if (cancelled.get() || !items.containsKey(item.id)) return;
                     // Download poster & subtitle sidecars quietly (best-effort)
                     if (item.posterUrl != null && item.posterUrl.startsWith("http") && !new File(item.posterPath).exists()) {
-                        downloadSmallFile(item.posterUrl, "", item.userAgent, "", new File(item.posterPath));
+                        downloadSmallFile(item.posterUrl, "", item.userAgent, "", new File(item.posterPath), item.id, cancelled);
                     }
                     if (cancelled.get() || !items.containsKey(item.id)) return;
                     if (item.subtitleUrl != null && item.subtitleUrl.startsWith("http")
                         && item.subtitlePath != null && !item.subtitlePath.isEmpty() && !new File(item.subtitlePath).exists()) {
-                        downloadSubtitleAsVtt(item.subtitleUrl, item.referer, item.userAgent, item.cookie, new File(item.subtitlePath));
+                        downloadSubtitleAsVtt(item.subtitleUrl, item.referer, item.userAgent, item.cookie, new File(item.subtitlePath), item.id, cancelled);
                     }
                     if (cancelled.get() || !items.containsKey(item.id)) return;
                     deletePartFiles(item.id);
@@ -835,16 +839,17 @@ public final class OfflineDownloadManager {
                             notifyChanged();
                         }
                     } else if (items.containsKey(item.id)) {
+                        File vf = new File(item.videoPath);
+                        if (!vf.exists() || vf.length() <= 0L) {
+                            throw new IOException("Downloaded file is empty");
+                        }
                         item.status = STATUS_COMPLETED;
                         item.errorMessage = "";
                         item.pauseReason = "";
-                        File vf = new File(item.videoPath);
-                        if (vf.exists()) {
-                            item.bytesDownloaded = vf.length();
-                            item.totalBytes = vf.length();
-                            String sniffed = sniffContainerMime(vf);
-                            if (sniffed != null) item.mimeType = sniffed;
-                        }
+                        item.bytesDownloaded = vf.length();
+                        item.totalBytes = vf.length();
+                        String sniffed = sniffContainerMime(vf);
+                        if (sniffed != null) item.mimeType = sniffed;
                         saveIndex();
                         notifyChanged();
                     }
@@ -1064,7 +1069,9 @@ public final class OfflineDownloadManager {
 
     private void downloadHls(DownloadItem item, AtomicBoolean cancelled) throws Exception {
         final String[] playlistUrl = {item.downloadUrl};
-        String manifest = withRetry(cancelled, () -> fetchString(playlistUrl[0], item.referer, item.userAgent, item.cookie, item.id, cancelled));
+        String[] res = withRetry(cancelled, () -> fetchStringWithFinalUrl(playlistUrl[0], item.referer, item.userAgent, item.cookie, item.id, cancelled));
+        String manifest = res[0];
+        if (res[1] != null && !res[1].isEmpty()) playlistUrl[0] = res[1];
         if (manifest != null && manifest.contains("#EXT-X-STREAM-INF")) {
             if (manifest.contains("TYPE=AUDIO") && manifest.contains("URI=\"")) {
                 throw new FatalDownloadException("Separate multi-audio HLS streams cannot be downloaded offline directly");
@@ -1072,7 +1079,9 @@ public final class OfflineDownloadManager {
             String bestVariant = pickBestHlsVariant(manifest, playlistUrl[0]);
             if (bestVariant != null && !bestVariant.isEmpty()) {
                 playlistUrl[0] = bestVariant;
-                manifest = withRetry(cancelled, () -> fetchString(playlistUrl[0], item.referer, item.userAgent, item.cookie, item.id, cancelled));
+                String[] vRes = withRetry(cancelled, () -> fetchStringWithFinalUrl(playlistUrl[0], item.referer, item.userAgent, item.cookie, item.id, cancelled));
+                manifest = vRes[0];
+                if (vRes[1] != null && !vRes[1].isEmpty()) playlistUrl[0] = vRes[1];
             }
         }
         List<String> segments = extractHlsSegments(manifest, playlistUrl[0]);
@@ -1609,27 +1618,32 @@ public final class OfflineDownloadManager {
     // Networking
     // ---------------------------------------------------------------------------------------
 
-    private void downloadSmallFile(String url, String referer, String ua, String cookie, File dest) {
+    private void downloadSmallFile(String url, String referer, String ua, String cookie, File dest, String itemId, AtomicBoolean cancelled) {
         HttpURLConnection conn = null;
         try {
-            conn = openConnection(url, referer, ua, cookie, 0L, -1L, null, null);
+            conn = openConnection(url, referer, ua, cookie, 0L, -1L, itemId, cancelled);
             if (conn.getResponseCode() >= 200 && conn.getResponseCode() < 300) {
                 try (InputStream in = conn.getInputStream(); FileOutputStream fos = new FileOutputStream(dest)) {
                     byte[] buf = new byte[16 * 1024];
                     int n;
-                    while ((n = in.read(buf)) != -1) fos.write(buf, 0, n);
+                    while ((n = in.read(buf)) != -1) {
+                        if (cancelled != null && cancelled.get()) break;
+                        fos.write(buf, 0, n);
+                    }
                 }
             }
         } catch (Exception ignored) {
         } finally {
+            untrackConnection(itemId, conn);
             if (conn != null) conn.disconnect();
         }
     }
 
-    private void downloadSubtitleAsVtt(String url, String referer, String ua, String cookie, File dest) {
+    private void downloadSubtitleAsVtt(String url, String referer, String ua, String cookie, File dest, String itemId, AtomicBoolean cancelled) {
         try {
             boolean ext = url.contains("strem.io");
-            byte[] raw = fetchBytes(url, ext ? "" : referer, ua, ext ? "" : cookie, null, null);
+            byte[] raw = fetchBytes(url, ext ? "" : referer, ua, ext ? "" : cookie, itemId, cancelled);
+            if (cancelled != null && cancelled.get()) return;
             String text = LocalStreamProxy.decodeSubtitleBytes(raw);
             if (text != null && !text.isEmpty()) {
                 String vtt = LocalStreamProxy.convertSrtToVtt(text);
@@ -1638,6 +1652,32 @@ public final class OfflineDownloadManager {
                 }
             }
         } catch (Exception ignored) {
+        }
+    }
+
+    private String[] fetchStringWithFinalUrl(String url, String referer, String ua, String cookie, String itemId, AtomicBoolean cancelled) throws Exception {
+        HttpURLConnection conn = openConnection(url, referer, ua, cookie, 0L, -1L, itemId, cancelled);
+        try {
+            if (conn.getResponseCode() < 200 || conn.getResponseCode() >= 300) {
+                throw httpError(conn.getResponseCode());
+            }
+            String finalUrl = conn.getURL() != null ? conn.getURL().toString() : url;
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            try (InputStream in = conn.getInputStream()) {
+                byte[] buf = new byte[16 * 1024];
+                int n;
+                int total = 0;
+                while ((n = in.read(buf)) != -1) {
+                    if (cancelled != null && cancelled.get()) throw new IOException("Cancelled");
+                    total += n;
+                    if (total > 8 * 1024 * 1024) break;
+                    out.write(buf, 0, n);
+                }
+            }
+            return new String[]{new String(out.toByteArray(), StandardCharsets.UTF_8), finalUrl};
+        } finally {
+            untrackConnection(itemId, conn);
+            conn.disconnect();
         }
     }
 
@@ -1775,7 +1815,12 @@ public final class OfflineDownloadManager {
                 DownloadItem it = DownloadItem.fromJson(arr.optJSONObject(i));
                 if (it != null) {
                     File vf = new File(it.videoPath);
-                    if (STATUS_COMPLETED.equals(it.status) && !vf.exists()) continue;
+                    if (STATUS_COMPLETED.equals(it.status) && (!vf.exists() || vf.length() <= 0L)) {
+                        dirty = true;
+                        if (it.posterPath != null && !it.posterPath.isEmpty()) new File(it.posterPath).delete();
+                        if (it.subtitlePath != null && !it.subtitlePath.isEmpty()) new File(it.subtitlePath).delete();
+                        continue;
+                    }
                     // Older builds could label HLS (MPEG-TS) files as video/mp4; TVs reject that on cast
                     String sniffed = sniffContainerMime(vf);
                     if (sniffed != null && !sniffed.equals(it.mimeType)) {
@@ -1787,6 +1832,20 @@ public final class OfflineDownloadManager {
             }
         } catch (Exception ignored) {
         }
+        try {
+            File[] files = baseDir.listFiles();
+            if (files != null) {
+                for (File f : files) {
+                    if (f.isFile() && f.getName().endsWith(".part")) {
+                        boolean belongs = false;
+                        for (String id : items.keySet()) {
+                            if (f.getName().startsWith(id)) { belongs = true; break; }
+                        }
+                        if (!belongs) f.delete();
+                    }
+                }
+            }
+        } catch (Exception ignored) {}
         if (dirty) saveIndex();
     }
 

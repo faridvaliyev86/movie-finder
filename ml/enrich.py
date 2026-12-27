@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import sys
 import threading
 import time
 import unicodedata
@@ -475,6 +476,13 @@ def main() -> None:
             if is_watched_title_year(mtype, meta.get("name", ""), meta.get("year")):
                 continue
             candidates_enriched.append(meta)
+        if len(candidates_enriched) < 50:
+            print(
+                f"ERROR: Only {len(candidates_enriched)} enriched candidates built (minimum 50 required). "
+                "Refusing to overwrite candidates_enriched.json or candidates_refreshed_at.txt.",
+                file=sys.stderr,
+            )
+            sys.exit(1)
         save_json(CANDIDATES_OUT_PATH, candidates_enriched)
         movies_cnt = sum(1 for x in candidates_enriched if x["type"] == "movie")
         series_cnt = sum(1 for x in candidates_enriched if x["type"] == "series")
@@ -588,6 +596,14 @@ def main() -> None:
         if is_watched_title_year(mtype, meta.get("name", ""), meta.get("year")):
             continue
         candidates_enriched.append(meta)
+
+    if len(candidates_enriched) < 50:
+        print(
+            f"ERROR: Only {len(candidates_enriched)} enriched candidates built (minimum 50 required). "
+            "Refusing to overwrite candidates_enriched.json or candidates_refreshed_at.txt.",
+            file=sys.stderr,
+        )
+        sys.exit(1)
 
     save_json(CANDIDATES_OUT_PATH, candidates_enriched)
     CANDIDATES_REFRESHED_PATH.write_text(str(time.time()), encoding="utf-8")

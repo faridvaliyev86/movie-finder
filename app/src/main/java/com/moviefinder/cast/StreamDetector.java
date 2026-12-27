@@ -121,7 +121,7 @@ public final class StreamDetector {
         if (m.find()) {
             return m.group(1) + "p";
         }
-        if (url.toLowerCase(Locale.ROOT).contains("4k")) return "2160p";
+        if (url.toLowerCase(Locale.ROOT).matches(".*(?:^|[^a-z0-9])4k(?:[^a-z0-9]|$).*")) return "2160p";
         return "";
     }
 

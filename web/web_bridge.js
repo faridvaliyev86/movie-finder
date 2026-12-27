@@ -752,7 +752,7 @@
 
     let lastSaveTs = 0;
     function flushProgress(completed) {
-      if (!playerState || !playerState.mediaKey) return;
+      if (!playerState || !playerState.mediaKey || playerState.isLiveStream) return;
       const pos = Math.floor(Number(video.currentTime) || 0);
       const dur = Math.floor(Number(video.duration) || 0);
       if (!completed && playerState.pendingResumeSec > 2 && pos < 2) {
@@ -865,6 +865,10 @@
       if (activeCanPlayListener) {
         try { video.removeEventListener('canplay', activeCanPlayListener); } catch (_) {}
         activeCanPlayListener = null;
+      }
+      if (activeAudioTrackListener && video.audioTracks && video.audioTracks.removeEventListener) {
+        try { video.audioTracks.removeEventListener('addtrack', activeAudioTrackListener); } catch (_) {}
+        activeAudioTrackListener = null;
       }
       destroyActiveHls();
       tryExitAnyFullscreen();
@@ -1067,7 +1071,7 @@
     let httpCode = 0;
     if (curClean && /^https?:\/\//i.test(curClean)) {
       try {
-        const probe = await fetch(curClean, { method: 'GET' });
+        const probe = await fetchWithTimeout(curClean, { method: 'GET' }, 4000);
         if (!probe.ok) httpCode = probe.status;
       } catch (_) {}
     }
@@ -1155,27 +1159,83 @@
     activeCanPlayListener = onCanPlay;
     video.addEventListener('loadedmetadata', onMeta);
     video.addEventListener('canplay', onCanPlay);
-    const isM3u8 = /\.m3u8(?:$|\?)/i.test(resolved.url);
+    const rawCleanUrl = stripFragmentParams(rawUrl).url;
+    const isM3u8 = /\.m3u8(?:$|\?)/i.test(rawCleanUrl) || /\.m3u8(?:$|\?)/i.test(resolved.url);
     const canNativeHls = Boolean(video.canPlayType && video.canPlayType('application/vnd.apple.mpegurl'));
+    const loadStateRef = playerState;
+    const loadRawUrl = String(rawUrl || '');
     if (isM3u8 && !canNativeHls) {
       loadHlsJs().then((HlsLib) => {
-        if (!HlsLib || !HlsLib.isSupported() || !playerState || playerState.activeRawUrl !== String(rawUrl || '')) {
+        if (!playerState || playerState !== loadStateRef || playerState.activeRawUrl !== loadRawUrl) {
+          return;
+        }
+        if (!HlsLib || !HlsLib.isSupported()) {
           video.src = resolved.url;
           video.load();
+          video.play().catch((err) => {
+            if (err && err.name === 'AbortError') return;
+            if (root && typeof root._setLoading === 'function') root._setLoading(false);
+            if (root && typeof root._setChromeVisible === 'function') root._setChromeVisible(true, false);
+          });
           return;
         }
         destroyActiveHls();
         const hls = new HlsLib({ enableWorker: true });
         activeHlsInstance = hls;
+        let netRecovered = false;
+        let mediaRecovered = false;
+        const applyHlsAudioTrack = () => {
+          try {
+            const tracks = hls.audioTracks || [];
+            if (!tracks.length) return;
+            if (resolved.audioIdx >= 0 && resolved.audioIdx < tracks.length) {
+              hls.audioTrack = resolved.audioIdx;
+              return;
+            }
+            if (resolved.audioName) {
+              const target = String(resolved.audioName).toLowerCase();
+              const hit = tracks.findIndex(tr => {
+                const nm = String((tr && (tr.name || tr.lang)) || '').toLowerCase();
+                return nm && (nm.includes(target) || target.includes(nm));
+              });
+              if (hit >= 0) hls.audioTrack = hit;
+            }
+          } catch (_) {}
+        };
+        hls.on(HlsLib.Events.AUDIO_TRACKS_UPDATED, applyHlsAudioTrack);
+        hls.on(HlsLib.Events.MANIFEST_PARSED, () => {
+          applyHlsAudioTrack();
+          applyResumeSeek();
+          video.play().catch((err) => {
+            if (err && err.name === 'AbortError') return;
+            if (root && typeof root._setLoading === 'function') root._setLoading(false);
+            if (root && typeof root._setChromeVisible === 'function') root._setChromeVisible(true, false);
+          });
+        });
+        hls.on(HlsLib.Events.ERROR, (_, errData) => {
+          if (!errData || !errData.fatal || activeHlsInstance !== hls) return;
+          if (errData.type === HlsLib.ErrorTypes.NETWORK_ERROR && !netRecovered) {
+            netRecovered = true;
+            try { hls.startLoad(); return; } catch (_) {}
+          }
+          if (errData.type === HlsLib.ErrorTypes.MEDIA_ERROR && !mediaRecovered) {
+            mediaRecovered = true;
+            try { hls.recoverMediaError(); return; } catch (_) {}
+          }
+          destroyActiveHls();
+          handleVideoPlaybackError();
+        });
         hls.loadSource(resolved.url);
         hls.attachMedia(video);
-        hls.on(HlsLib.Events.MANIFEST_PARSED, () => {
-          applyResumeSeek();
-          video.play().catch(() => {});
-        });
       }).catch(() => {
+        if (!playerState || playerState !== loadStateRef || playerState.activeRawUrl !== loadRawUrl) return;
         video.src = resolved.url;
         video.load();
+        video.play().catch((err) => {
+          if (err && err.name === 'AbortError') return;
+          if (root && typeof root._setLoading === 'function') root._setLoading(false);
+          if (root && typeof root._setChromeVisible === 'function') root._setChromeVisible(true, false);
+        });
       });
       applySubtitles();
       return;
@@ -1199,6 +1259,9 @@
     const audioSel = document.getElementById('mfWebAudioSel');
     const qualitySel = document.getElementById('mfWebQualitySel');
     const subSel = document.getElementById('mfWebSubSel');
+
+    const speedBtnEl = document.getElementById('mfWebSpeedBtn');
+    if (speedBtnEl) speedBtnEl.hidden = Boolean(playerState.isLiveStream);
 
     if (titleEl) titleEl.textContent = playerState.title || '';
     if (prevBtn) prevBtn.hidden = !playerState.hasPrev;
@@ -1307,7 +1370,7 @@
     isWebApp: function () { return true; },
     isIosApp: function () { return true; },
     isTvMode: function () { return false; },
-    getAppVersion: function () { return '7.27.0'; },
+    getAppVersion: function () { return '7.27.1'; },
     isSystemDarkTheme: function () {
       return Boolean(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
     },
@@ -1437,23 +1500,30 @@
       try {
         const arr = parseJsonSafe(channelsJson, []);
         const list = Array.isArray(arr) ? arr.slice(0, 60) : [];
+        const isHttpsPage = typeof location !== 'undefined' && location.protocol === 'https:';
+        const probeVideo = typeof document !== 'undefined' ? document.createElement('video') : null;
+        const canNativeHls = Boolean(probeVideo && probeVideo.canPlayType && probeVideo.canPlayType('application/vnd.apple.mpegurl'));
         await Promise.all(list.map(async (ch) => {
           if (!ch || !ch.id || !Array.isArray(ch.streams) || !ch.streams.length) return;
-          const st = ch.streams[0];
-          const url = String((st && st.url) || '').trim();
-          if (!/^https?:\/\//i.test(url)) return;
-          const height = Number((st && st.heightHint) || 0) || 720;
-          try {
-            const resp = await fetchWithTimeout(url, { method: 'GET' }, 3000);
-            if (resp.ok) {
+          for (const st of ch.streams.slice(0, 3)) {
+            const url = String((st && st.url) || '').trim();
+            if (!/^https?:\/\//i.test(url)) continue;
+            if (isHttpsPage && !/^https:\/\//i.test(url)) continue;
+            const height = Number((st && st.heightHint) || 0) || 720;
+            try {
+              const resp = await fetchWithTimeout(url, { method: 'GET' }, 3000);
+              if (!resp.ok) continue;
+              const body = (await resp.text()).slice(0, 4096);
+              if (!body.includes('#EXTM3U') || body.includes('#EXT-X-ENDLIST')) continue;
               resultMap[ch.id] = { id: ch.id, ok: true, url, height };
-            }
-          } catch (e) {
-            // In browsers, cross-origin IPTV CDNs omit CORS headers even when <video>/HLS plays fine.
-            // Trust HTTPS curated channels (or HLS streams) when blocked only by browser CORS (TypeError).
-            const isCorsBlocked = e && e.name === 'TypeError';
-            if (isCorsBlocked && (ch.curated || /^https:.*\.m3u8/i.test(url))) {
-              resultMap[ch.id] = { id: ch.id, ok: true, url, height };
+              break;
+            } catch (e) {
+              // In browsers, cross-origin IPTV CDNs omit CORS headers even when native HLS plays fine.
+              const isCorsBlocked = e && e.name === 'TypeError';
+              if (isCorsBlocked && canNativeHls && (ch.curated || /^https:.*\.m3u8/i.test(url))) {
+                resultMap[ch.id] = { id: ch.id, ok: true, url, height };
+                break;
+              }
             }
           }
         }));

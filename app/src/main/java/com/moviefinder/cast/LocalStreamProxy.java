@@ -48,13 +48,14 @@ public final class LocalStreamProxy {
     private static final Pattern HLS_URI_ATTR = Pattern.compile("URI=\"([^\"]+)\"");
     private static final Pattern SRT_TIME = Pattern.compile("(\\d{1,2}):(\\d{2}):(\\d{2}),(\\d{1,3})");
     private static final Pattern VTT_CUE_TIME = Pattern.compile(
-        "(?:(\\d+):)?(\\d{2}):(\\d{2})\\.(\\d{3})(\\s*-->\\s*)(?:(\\d+):)?(\\d{2}):(\\d{2})\\.(\\d{3})"
+        "(?:(\\d+):)?(\\d{2}):(\\d{2})\\.(\\d{1,3})(\\s*-->\\s*)(?:(\\d+):)?(\\d{2}):(\\d{2})\\.(\\d{1,3})"
     );
     private static final int CONNECT_TIMEOUT_MS = 12_000;
     private static final int READ_TIMEOUT_MS = 25_000;
     private static final int SEGMENT_CONNECT_TIMEOUT_MS = 7_000;
     private static final int SEGMENT_READ_TIMEOUT_MS = 20_000;
-    private static final int MAX_PREFETCH_SEGMENTS = 4;
+    private static final int MAX_PREFETCH_SEGMENTS = 8;
+    private static final int MAX_ALLOWED_SEGMENTS_PER_TOKEN = 512;
     private static final int MAX_PREFETCH_BYTES = 8 * 1024 * 1024;
     private static final int LOOKAHEAD_COUNT = 2;
 
@@ -789,8 +790,8 @@ public final class LocalStreamProxy {
             && !clientHeaders.containsKey("range");
 
         if (isPrefetchableSegment) {
-            scheduleLookaheadPrefetch(token, targetUrl, cfg);
             java.util.concurrent.CompletableFuture<PrefetchedSegment> cachedFut = prefetchCache.remove(targetUrl);
+            scheduleLookaheadPrefetch(token, targetUrl, cfg);
             if (cachedFut != null) {
                 try {
                     PrefetchedSegment seg = cachedFut.get(8L, java.util.concurrent.TimeUnit.SECONDS);
@@ -925,7 +926,8 @@ public final class LocalStreamProxy {
                 contentType = guessMimeType(targetUrl);
             }
 
-            boolean isHls = !isSub && isHlsPlaylist(targetUrl, isSegmentEndpoint ? "" : contentType);
+            boolean isBinarySeg = targetUrl.toLowerCase(Locale.ROOT).matches(".*\\.(ts|m4s|mp4|aac|mp3|key)(?:\\?.*)?$");
+            boolean isHls = !isSub && !isBinarySeg && isHlsPlaylist(targetUrl, contentType);
             Log.i(TAG, method + " " + (isSub ? "SUB" : (isHls ? "HLS" : "MEDIA")) + " -> HTTP " + code + " (" + contentType + ")");
 
             if ("GET".equals(method) && code >= 200 && code < 300 && (isHls || isSub)) {
@@ -1082,6 +1084,7 @@ public final class LocalStreamProxy {
                 conn.setReadTimeout(readTimeoutMs);
                 conn.setRequestProperty("User-Agent", cfg.userAgent);
                 conn.setRequestProperty("Accept", "*/*");
+                conn.setRequestProperty("Accept-Encoding", "identity");
                 if (!cfg.referer.isEmpty()) {
                     conn.setRequestProperty("Referer", cfg.referer);
                 }
@@ -1315,6 +1318,7 @@ public final class LocalStreamProxy {
                 int r;
                 int total = 0;
                 while ((r = is.read(buf)) != -1) {
+                    if (!running) return null;
                     total += r;
                     if (total > MAX_PREFETCH_BYTES) return null;
                     baos.write(buf, 0, r);
@@ -1334,7 +1338,15 @@ public final class LocalStreamProxy {
     private String rewriteHlsPlaylist(String playlist, String baseUrl, String token) {
         String lanIp = getLanIpAddress();
         String proxyPrefix = "http://" + (lanIp != null ? lanIp : "127.0.0.1") + ":" + port + "/p?t=" + token + "&u=";
-        java.util.Set<String> allowed = allowedSegmentUrls.computeIfAbsent(token, k -> java.util.concurrent.ConcurrentHashMap.newKeySet());
+        java.util.Set<String> allowed = allowedSegmentUrls.computeIfAbsent(
+            token,
+            k -> Collections.synchronizedSet(Collections.newSetFromMap(new LinkedHashMap<String, Boolean>(64, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<String, Boolean> eldest) {
+                    return size() > MAX_ALLOWED_SEGMENTS_PER_TOKEN;
+                }
+            }))
+        );
         List<String> mediaSegs = extractMediaSegmentsFromPlaylist(playlist, baseUrl);
         if (!mediaSegs.isEmpty()) {
             // Index per-segment lookahead so video & audio media playlists under the same token coexist cleanly
@@ -1479,7 +1491,10 @@ public final class LocalStreamProxy {
 
     private static long parseVttMs(String h, String m, String s, String ms) {
         long hrs = (h == null || h.isEmpty()) ? 0L : Long.parseLong(h);
-        return ((hrs * 3600L) + (Long.parseLong(m) * 60L) + Long.parseLong(s)) * 1000L + Long.parseLong(ms);
+        long frac = Long.parseLong(ms);
+        if (ms.length() == 1) frac *= 100L;
+        else if (ms.length() == 2) frac *= 10L;
+        return ((hrs * 3600L) + (Long.parseLong(m) * 60L) + Long.parseLong(s)) * 1000L + frac;
     }
 
     private static String formatVttMs(long totalMs) {
@@ -1605,6 +1620,8 @@ public final class LocalStreamProxy {
             for (NetworkInterface nif : Collections.list(interfaces)) {
                 if (!nif.isUp() || nif.isLoopback() || nif.isVirtual()) continue;
                 String name = nif.getName().toLowerCase(Locale.ROOT);
+                if (name.startsWith("tun") || name.startsWith("tap") || name.startsWith("ppp")
+                    || name.startsWith("rmnet") || name.contains("vpn")) continue;
                 for (InetAddress addr : Collections.list(nif.getInetAddresses())) {
                     if (addr instanceof Inet4Address && !addr.isLoopbackAddress() && addr.isSiteLocalAddress()) {
                         String ip = addr.getHostAddress();

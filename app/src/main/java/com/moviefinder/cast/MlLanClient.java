@@ -193,8 +193,11 @@ public final class MlLanClient {
             host = clean.substring(0, colon);
             try {
                 port = Integer.parseInt(clean.substring(colon + 1));
-            } catch (Exception ignored) {}
+            } catch (Exception ignored) {
+                return null;
+            }
         }
+        if (port < 1 || port > 65535 || !TvSyncServer.isPrivateLanHost(host)) return null;
         return probePing(host, port, 1200);
     }
 
@@ -261,14 +264,22 @@ public final class MlLanClient {
             byte[] buf = new byte[256];
             long deadline = System.currentTimeMillis() + 1400;
             while (System.currentTimeMillis() < deadline) {
+                int rem = (int) Math.max(1L, deadline - System.currentTimeMillis());
+                sock.setSoTimeout(rem);
                 DatagramPacket pkt = new DatagramPacket(buf, buf.length);
                 sock.receive(pkt);
                 String msg = new String(pkt.getData(), 0, pkt.getLength(), StandardCharsets.UTF_8).trim();
                 if (msg.startsWith(DISCOVER_RESP_PREFIX)) {
                     String[] parts = msg.split("\\|");
-                    int port = parts.length >= 2 ? Integer.parseInt(parts[1]) : HTTP_PORT;
-                    String pcName = parts.length >= 3 ? parts[2] : pkt.getAddress().getHostAddress();
-                    return new ServerInfo(pkt.getAddress().getHostAddress(), port, pcName);
+                    int port = HTTP_PORT;
+                    if (parts.length >= 2) {
+                        try { port = Integer.parseInt(parts[1].trim()); } catch (Exception ignored) {}
+                    }
+                    if (port < 1 || port > 65535) port = HTTP_PORT;
+                    String addrStr = pkt.getAddress() != null ? pkt.getAddress().getHostAddress() : "";
+                    if (!TvSyncServer.isPrivateLanHost(addrStr)) continue;
+                    String pcName = parts.length >= 3 ? parts[2] : addrStr;
+                    return new ServerInfo(addrStr, port, pcName);
                 }
             }
         } catch (Exception ignored) {
@@ -289,30 +300,33 @@ public final class MlLanClient {
         ExecutorService pool = Executors.newFixedThreadPool(32);
         AtomicReference<ServerInfo> found = new AtomicReference<>(null);
         List<Future<?>> futures = new ArrayList<>(254);
-        for (int i = 1; i <= 254; i++) {
-            final String ip = prefix + i;
-            if (ip.equals(localIp)) continue;
-            futures.add(pool.submit(() -> {
-                if (found.get() != null) return;
-                try (Socket s = new Socket()) {
-                    s.connect(new InetSocketAddress(ip, HTTP_PORT), 220);
-                } catch (Exception e) {
-                    return;
-                }
-                ServerInfo info = probePing(ip, HTTP_PORT, 900);
-                if (info != null) {
-                    found.compareAndSet(null, info);
-                }
-            }));
+        try {
+            for (int i = 1; i <= 254; i++) {
+                final String ip = prefix + i;
+                if (ip.equals(localIp)) continue;
+                futures.add(pool.submit(() -> {
+                    if (found.get() != null) return;
+                    try (Socket s = new Socket()) {
+                        s.connect(new InetSocketAddress(ip, HTTP_PORT), 220);
+                    } catch (Exception e) {
+                        return;
+                    }
+                    ServerInfo info = probePing(ip, HTTP_PORT, 900);
+                    if (info != null) {
+                        found.compareAndSet(null, info);
+                    }
+                }));
+            }
+            long deadline = System.currentTimeMillis() + 2600;
+            for (Future<?> f : futures) {
+                if (found.get() != null) break;
+                long rem = deadline - System.currentTimeMillis();
+                if (rem <= 0) break;
+                try { f.get(rem, java.util.concurrent.TimeUnit.MILLISECONDS); } catch (Exception ignored) {}
+            }
+        } finally {
+            pool.shutdownNow();
         }
-        long deadline = System.currentTimeMillis() + 2600;
-        for (Future<?> f : futures) {
-            if (found.get() != null) break;
-            long rem = deadline - System.currentTimeMillis();
-            if (rem <= 0) break;
-            try { f.get(rem, java.util.concurrent.TimeUnit.MILLISECONDS); } catch (Exception ignored) {}
-        }
-        pool.shutdownNow();
         return found.get();
     }
 

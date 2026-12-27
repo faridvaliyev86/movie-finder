@@ -80,6 +80,7 @@ public final class DlnaController {
     private volatile int consecutivePollFailures = 0;
     private final Map<String, DlnaDevice> knownDevices = new java.util.concurrent.ConcurrentHashMap<>();
     private volatile long seekGuardUntilMs = 0L;
+    private volatile long playPauseGuardUntilMs = 0L;
     private volatile long volumeGuardUntilMs = 0L;
     private volatile double pendingSeekTargetSec = -1.0;
     private volatile int seekSeq = 0;
@@ -354,11 +355,11 @@ public final class DlnaController {
                 lastStreamUrl = req.url;
                 lastHasNext = req.hasNext;
                 lastIdleReason = "";
-                positionSec = 0.0;
+                positionSec = req.resumeSec > 5.0 ? req.resumeSec : 0.0;
                 durationSec = req.durationSec > 0 ? req.durationSec : 0.0;
                 lastPosUpdateMs = System.currentTimeMillis();
-                seekGuardUntilMs = 0L;
-                pendingSeekTargetSec = -1.0;
+                seekGuardUntilMs = req.resumeSec > 5.0 ? (System.currentTimeMillis() + 5000L) : 0L;
+                pendingSeekTargetSec = req.resumeSec > 5.0 ? req.resumeSec : -1.0;
                 playerState = "LOADING";
                 emitState();
 
@@ -477,6 +478,7 @@ public final class DlnaController {
         positionSec = getEstimatedPositionSec();
         lastPosUpdateMs = System.currentTimeMillis();
         playerState = willPause ? "PAUSED" : "PLAYING";
+        playPauseGuardUntilMs = System.currentTimeMillis() + 2500L;
         emitState();
         safeExec(controlExecutor, () -> {
             try {
@@ -754,20 +756,24 @@ public final class DlnaController {
             transportOk = true;
             consecutivePollFailures = 0;
             String st = extractXmlTag(tResp, "CurrentTransportState");
-            boolean inPlayGrace = (System.currentTimeMillis() - playRequestedAtMs) < 4500L;
-            if ("PLAYING".equalsIgnoreCase(st)) {
-                playerState = "PLAYING";
-                lastIdleReason = "";
-            } else if ("PAUSED_PLAYBACK".equalsIgnoreCase(st)) {
-                if (!"LOADING".equals(playerState)) playerState = "PAUSED";
-            } else if ("TRANSITIONING".equalsIgnoreCase(st)) {
-                if (!"LOADING".equals(playerState)) playerState = "BUFFERING";
-            } else if ("STOPPED".equalsIgnoreCase(st) || "NO_MEDIA_PRESENT".equalsIgnoreCase(st)) {
-                if (!"LOADING".equals(playerState) && !inPlayGrace) {
-                    if ("PLAYING".equals(prevState) && durationSec > 60 && positionSec >= durationSec - 15) {
-                        lastIdleReason = "FINISHED";
+            long nowPoll = System.currentTimeMillis();
+            boolean inPlayGrace = (nowPoll - playRequestedAtMs) < 4500L;
+            boolean inToggleGuard = nowPoll < playPauseGuardUntilMs;
+            if (!inToggleGuard) {
+                if ("PLAYING".equalsIgnoreCase(st)) {
+                    playerState = "PLAYING";
+                    lastIdleReason = "";
+                } else if ("PAUSED_PLAYBACK".equalsIgnoreCase(st)) {
+                    if (!"LOADING".equals(playerState)) playerState = "PAUSED";
+                } else if ("TRANSITIONING".equalsIgnoreCase(st)) {
+                    if (!"LOADING".equals(playerState)) playerState = "BUFFERING";
+                } else if ("STOPPED".equalsIgnoreCase(st) || "NO_MEDIA_PRESENT".equalsIgnoreCase(st)) {
+                    if (!"LOADING".equals(playerState) && !inPlayGrace) {
+                        if ("PLAYING".equals(prevState) && durationSec > 60 && positionSec >= durationSec - 15) {
+                            lastIdleReason = "FINISHED";
+                        }
+                        playerState = "IDLE";
                     }
-                    playerState = "IDLE";
                 }
             }
         } catch (Exception e) {

@@ -67,4 +67,19 @@ public class StreamDetectorTest {
             StreamDetector.extractFirstHlsVariantUrl(masterM3u8, "https://cdn.example.com/video/master.m3u8")
         );
     }
+
+    @Test
+    public void detects4kWithStrictWordBoundary() {
+        StreamDetector.DetectedStream real4k = StreamDetector.classifyVideoUrl("https://cdn.example.com/movie_4k.mp4");
+        assertNotNull(real4k);
+        assertEquals("2160p", real4k.quality);
+
+        StreamDetector.DetectedStream not4k1 = StreamDetector.classifyVideoUrl("https://cdn.example.com/movie_14k.mp4");
+        assertNotNull(not4k1);
+        assertFalse("2160p".equals(not4k1.quality));
+
+        StreamDetector.DetectedStream not4k2 = StreamDetector.classifyVideoUrl("https://cdn.example.com/movie_24k.mp4");
+        assertNotNull(not4k2);
+        assertFalse("2160p".equals(not4k2.quality));
+    }
 }

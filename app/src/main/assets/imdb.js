@@ -151,7 +151,17 @@
     'anomalisa', 'mad god', 'when the wind blows', 'neon genesis evangelion',
     'made in abyss', 'elfen lied', 'devilman', 'goblin slayer', 'arcane',
     'deadpool', 'logan', 'joker', 'the boys', 'euphoria', 'game of thrones',
-    'house of the dragon', 'breaking bad', 'dexter'
+    'house of the dragon', 'breaking bad', 'dexter',
+    'metalocalypse', 'venture bros', 'dethklok', 'superjail', 'mr. pickles', 'mr pickles',
+    'primal', 'common side effects', 'scavengers reign', 'pantheon', 'final space',
+    'disenchantment', 'f is for family', 'inside job', 'brickleberry', 'paradise pd',
+    'farzar', 'drawn together', 'ren & stimpy', 'ren and stimpy', 'celebrity deathmatch',
+    'spawn', 'afro samurai', 'hellsing', 'parasyte', 'vinland saga', 'solo leveling',
+    'dandadan', 'cyberpunk: edgerunners', 'edgerunners', 'dota: dragon', 'blood of zeus',
+    'twilight of the gods', 'terminator zero', 'x-men \'97', 'solar opposites', 'krapopolis',
+    'ugly americans', 'midnight gospel', 'the boondocks', 'boondocks', 'black dynamite',
+    'sealab 2021', 'harvey birdman', 'space ghost', 'moral orel', 'xavier: renegade',
+    'regular show', 'close enough', 'coralina', 'coraline', 'monster house'
   ];
 
   const TEEN_ANIMATION_LIST = ['the simpsons', 'futurama', "bob's burgers"];
@@ -204,6 +214,8 @@
     }
 
     if (!Number(item.ageTier) && !hasAnimation && !hasFamily) return false;
+    const isSeries = Boolean(item.isSeries || String(item.type || item.kind || '').toLowerCase() === 'series');
+    if (!Number(item.ageTier) && !mpa && isSeries && hasAnimation && !hasFamily && maxAge <= 9) return false;
     return true;
   }
 

@@ -23,6 +23,10 @@ enum KinoGoClient {
         return URLSession(configuration: cfg)
     }()
 
+    private static var cachedLoginHash = ""
+    private static var cachedSkin = ""
+    private static var cachedHashAtMs: Int64 = 0
+
     static func resolveAndLoad(imdbId: String, title: String, year: Int, isSeries: Bool) async -> String {
         let cleanId = imdbId.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let notFound = "{\"found\":false}"
@@ -41,14 +45,34 @@ enum KinoGoClient {
 
         let q = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else { return notFound }
-        guard let searchHtml = await httpPostForm(
-            urlStr: "\(baseHost)/index.php?do=lightsearch",
-            formBody: "query=" + (q.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? q),
-            referer: "\(baseHost)/"
-        ) else { return notFound }
-
-        let hits = parseLightsearchHtml(searchHtml)
-        guard let best = pickBestHit(hits: hits, queryTitle: q, year: year, isSeries: isSeries) else {
+        await ensureSearchHash()
+        guard !cachedLoginHash.isEmpty else { return notFound }
+        let queries = year > 1900 ? [q, "\(q) \(year)"] : [q]
+        var best: SearchHit?
+        for qry in queries {
+            let body = "method=search"
+                + "&query=" + formEncode(qry)
+                + "&story=" + formEncode(qry)
+                + "&user_hash=" + formEncode(cachedLoginHash)
+                + "&skin=" + formEncode(cachedSkin)
+            guard let rawJson = await httpPostForm(
+                urlStr: "\(baseHost)/engine/ajax/controller.php?mod=lightsearch",
+                formBody: body,
+                referer: "\(baseHost)/"
+            ) else { continue }
+            var html = rawJson
+            if let d = rawJson.data(using: .utf8),
+               let obj = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any],
+               let inner = obj["html"] as? String {
+                html = inner
+            }
+            let hits = parseLightsearchHtml(html)
+            if let hit = pickBestHit(hits: hits, queryTitle: q, year: year, isSeries: isSeries) {
+                best = hit
+                break
+            }
+        }
+        guard let best else {
             return notFound
         }
         guard let pageHtml = await httpGet(urlStr: best.url, referer: "\(baseHost)/") else {
@@ -57,6 +81,33 @@ enum KinoGoClient {
         let embedUrl = extractDatavexEmbedUrl(pageHtml)
         guard !embedUrl.isEmpty else { return notFound }
         return await fetchAndParseEmbed(embedUrl, referer: best.url) ?? notFound
+    }
+
+    private static func ensureSearchHash() async {
+        let now = Int64(Date().timeIntervalSince1970 * 1000)
+        if !cachedLoginHash.isEmpty && (now - cachedHashAtMs) < 20 * 60_000 {
+            return
+        }
+        guard let home = await httpGet(urlStr: "\(baseHost)/", referer: "\(baseHost)/") else { return }
+        if let hm = try? NSRegularExpression(pattern: "dle_login_hash\\s*=\\s*'([^']+)'") {
+            let ns = home as NSString
+            if let m = hm.firstMatch(in: home, range: NSRange(location: 0, length: ns.length)) {
+                cachedLoginHash = ns.substring(with: m.range(at: 1))
+                cachedHashAtMs = now
+            }
+        }
+        if let sm = try? NSRegularExpression(pattern: "dle_skin\\s*=\\s*'([^']+)'") {
+            let ns = home as NSString
+            if let m = sm.firstMatch(in: home, range: NSRange(location: 0, length: ns.length)) {
+                cachedSkin = ns.substring(with: m.range(at: 1))
+            }
+        }
+    }
+
+    private static func formEncode(_ s: String) -> String {
+        var allowed = CharacterSet.urlQueryAllowed
+        allowed.remove(charactersIn: "&=+?#;")
+        return s.addingPercentEncoding(withAllowedCharacters: allowed) ?? s
     }
 
     private static func fetchAndParseEmbed(_ embedUrl: String, referer: String) async -> String? {
@@ -144,7 +195,7 @@ enum KinoGoClient {
     }
 
     static func extractDatavexEmbedUrl(_ html: String) -> String {
-        guard let re = try? NSRegularExpression(pattern: "https://api\\.datavex\\.ws/embed/[^\"'\\s<>]+") else { return "" }
+        guard let re = try? NSRegularExpression(pattern: "https://api\\.(?:datavex\\.ws|stiven-king\\.com|delivembd\\.ws)/embed/[^\"'\\s<>]+", options: .caseInsensitive) else { return "" }
         let ns = html as NSString
         guard let m = re.firstMatch(in: html, range: NSRange(location: 0, length: ns.length)) else { return "" }
         return ns.substring(with: m.range).replacingOccurrences(of: "&amp;", with: "&")
@@ -160,8 +211,7 @@ enum KinoGoClient {
         let maxQuality = parsedQualities.first ?? 0
 
         if let seasonsStr = extractJsonContainerAfter(block, marker: "seasons:", openChar: "[", closeChar: "]"),
-           let data = seasonsStr.data(using: .utf8),
-           let seasonsArr = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]],
+           let seasonsArr = parseJsObjectLoose(seasonsStr) as? [[String: Any]],
            !seasonsArr.isEmpty {
             let sortedSeasons = seasonsArr.sorted { a, b in
                 let na = Int(String(describing: a["season"] ?? "0")) ?? 0
@@ -252,21 +302,87 @@ enum KinoGoClient {
         ]
     }
 
-    private static func parseJsObjectLoose(_ raw: String) -> Any? {
+    private static func quoteUnquotedObjectKeys(_ raw: String) -> String {
+        let chars = Array(raw)
+        var out = ""
+        out.reserveCapacity(chars.count + 32)
+        var i = 0
+        var inStr = false
+        var strQuote: Character = "\""
+        var escaped = false
+        var expectKey = false
+        while i < chars.count {
+            let ch = chars[i]
+            if inStr {
+                out.append(ch)
+                if escaped {
+                    escaped = false
+                } else if ch == "\\" {
+                    escaped = true
+                } else if ch == strQuote {
+                    inStr = false
+                    expectKey = false
+                }
+                i += 1
+                continue
+            }
+            if ch == "\"" || ch == "'" {
+                inStr = true
+                strQuote = ch
+                out.append(ch)
+                i += 1
+                continue
+            }
+            if ch == "{" || ch == "," {
+                expectKey = true
+                out.append(ch)
+                i += 1
+                continue
+            }
+            if expectKey && ch.isWhitespace {
+                out.append(ch)
+                i += 1
+                continue
+            }
+            if expectKey && (ch.isLetter || ch == "_" || ch == "$") {
+                var j = i + 1
+                while j < chars.count && (chars[j].isLetter || chars[j].isNumber || chars[j] == "_" || chars[j] == "$") {
+                    j += 1
+                }
+                var k = j
+                while k < chars.count && chars[k].isWhitespace {
+                    k += 1
+                }
+                if k < chars.count && chars[k] == ":" {
+                    out.append("\"")
+                    out.append(contentsOf: chars[i..<j])
+                    out.append("\"")
+                    i = j
+                    expectKey = false
+                    continue
+                }
+                expectKey = false
+            } else if !ch.isWhitespace {
+                expectKey = false
+            }
+            out.append(ch)
+            i += 1
+        }
+        return out
+    }
+
+    static func parseJsObjectLoose(_ raw: String) -> Any? {
         if let data = raw.data(using: .utf8), let obj = try? JSONSerialization.jsonObject(with: data) {
             return obj
         }
-        guard let re = try? NSRegularExpression(pattern: "([{,]\\s*)([a-zA-Z_$][a-zA-Z0-9_$]*)\\s*:") else { return nil }
-        let ns = raw as NSString
-        let fixed = re.stringByReplacingMatches(in: raw, range: NSRange(location: 0, length: ns.length), withTemplate: "$1\"$2\":")
+        let fixed = quoteUnquotedObjectKeys(raw)
         guard let d2 = fixed.data(using: .utf8) else { return nil }
         return try? JSONSerialization.jsonObject(with: d2)
     }
 
     private static func parseQualityByWidth(_ block: String) -> [Int] {
         guard let qStr = extractJsonContainerAfter(block, marker: "qualityByWidth:", openChar: "{", closeChar: "}"),
-              let data = qStr.data(using: .utf8),
-              let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+              let obj = parseJsObjectLoose(qStr) as? [String: Any] else {
             return []
         }
         var set = Set<Int>()

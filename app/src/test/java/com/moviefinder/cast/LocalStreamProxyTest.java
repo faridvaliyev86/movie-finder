@@ -151,4 +151,11 @@ public class LocalStreamProxyTest {
         assertEquals("https://edge.test/seg002.ts?tok=1", segs.get(1));
         assertEquals("https://cdn.test/hls/seg003.m4s", segs.get(2));
     }
+
+    @Test
+    public void shiftVttTimestampsHandlesShortMillisecondFractions() {
+        String vtt = "WEBVTT\n\n00:00:01.5 --> 00:00:02.25\nShort ms\n";
+        String shifted = LocalStreamProxy.shiftVttTimestamps(vtt, 500);
+        assertTrue(shifted.contains("00:00:02.000 --> 00:00:02.750"));
+    }
 }

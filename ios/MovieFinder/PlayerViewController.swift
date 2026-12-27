@@ -47,6 +47,8 @@ final class PlayerViewController: UIViewController, AVPictureInPictureController
     private var timeObserver: Any?
     private var statusObserver: NSKeyValueObservation?
     private var endObserver: NSObjectProtocol?
+    private var didInitialAppear = false
+    private var subLoadSeq = 0
 
     private let videoContainer = UIView()
     private let controlsOverlay = UIView()
@@ -126,10 +128,13 @@ final class PlayerViewController: UIViewController, AVPictureInPictureController
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
-        if UIDevice.current.userInterfaceIdiom != .pad {
-            OrientationLock.mask = .landscape
-            requestGeometryUpdate(.landscapeRight)
-            isPortraitMode = false
+        if !didInitialAppear {
+            didInitialAppear = true
+            if UIDevice.current.userInterfaceIdiom != .pad {
+                OrientationLock.mask = .landscape
+                requestGeometryUpdate(.landscapeRight)
+                isPortraitMode = false
+            }
         }
     }
 
@@ -400,9 +405,12 @@ final class PlayerViewController: UIViewController, AVPictureInPictureController
         cfg.baseForegroundColor = .white
         cfg.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12)
         cfg.cornerStyle = .capsule
-        var att = AttributedString(title)
-        att.font = .systemFont(ofSize: 13, weight: .semibold)
-        cfg.attributedTitle = att
+        cfg.title = title
+        cfg.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+            var out = incoming
+            out.font = .systemFont(ofSize: 13, weight: .semibold)
+            return out
+        }
         btn.configuration = cfg
         btn.addTarget(self, action: action, for: .touchUpInside)
     }
@@ -506,7 +514,7 @@ final class PlayerViewController: UIViewController, AVPictureInPictureController
     }
 
     @objc private func onDoubleTap(_ g: UITapGestureRecognizer) {
-        if isLocked { return }
+        if isLocked || isLiveStream { return }
         let x = g.location(in: view).x
         if x < view.bounds.width * 0.45 {
             seekBy(seconds: -10)
@@ -520,7 +528,7 @@ final class PlayerViewController: UIViewController, AVPictureInPictureController
     }
 
     @objc private func onLongPress(_ g: UILongPressGestureRecognizer) {
-        if isLocked { return }
+        if isLocked || isLiveStream { return }
         switch g.state {
         case .began:
             speedBoostActive = true
@@ -586,7 +594,12 @@ final class PlayerViewController: UIViewController, AVPictureInPictureController
         }
         spinner.startAnimating()
         let urlToPlay: String
-        if payload.streamUrl.hasPrefix("file://") || !payload.referer.isEmpty || !payload.cookie.isEmpty || payload.streamUrl.contains("#mf_audio") {
+        if payload.streamUrl.hasPrefix("file://")
+            || !payload.referer.isEmpty
+            || !payload.cookie.isEmpty
+            || payload.streamUrl.contains("#mf_audio")
+            || payload.streamUrl.contains("#mf_ua")
+            || payload.streamUrl.contains("#mf_ref") {
             urlToPlay = LocalStreamProxy.shared.registerStream(
                 url: payload.streamUrl,
                 referer: payload.referer,
@@ -620,7 +633,7 @@ final class PlayerViewController: UIViewController, AVPictureInPictureController
 
         statusObserver = item.observe(\.status, options: [.new]) { [weak self] avItem, _ in
             DispatchQueue.main.async {
-                guard let self else { return }
+                guard let self, self.player === p else { return }
                 switch avItem.status {
                 case .readyToPlay:
                     self.spinner.stopAnimating()
@@ -777,7 +790,7 @@ final class PlayerViewController: UIViewController, AVPictureInPictureController
         }
         if let qIdx = json["qualityIndex"] as? Int { payload.qualityIndex = qIdx }
         if let tid = json["translatorId"] as? String { payload.translatorId = tid }
-        if let mk = json["mediaKey"] as? String { payload.mediaKey = mk }
+        if let mk = json["mediaKey"] as? String, !mk.isEmpty { payload.mediaKey = mk }
         if let hp = json["hasPrev"] as? Bool { payload.hasPrev = hp }
         if let hn = json["hasNext"] as? Bool { payload.hasNext = hn }
         if let subStr = json["subtitlesJson"] as? String,
@@ -802,6 +815,8 @@ final class PlayerViewController: UIViewController, AVPictureInPictureController
     }
 
     private func loadSubtitle(at index: Int) {
+        subLoadSeq += 1
+        let mySeq = subLoadSeq
         cues = []
         subtitleLabel.isHidden = true
         guard index >= 0 && index < payload.subtitles.count,
@@ -816,7 +831,8 @@ final class PlayerViewController: UIViewController, AVPictureInPictureController
             guard let data, let text = String(data: data, encoding: .utf8) else { return }
             let parsed = Self.parseVttCues(LocalStreamProxy.convertSrtToVtt(text))
             DispatchQueue.main.async {
-                self?.cues = parsed
+                guard let self, self.subLoadSeq == mySeq else { return }
+                self.cues = parsed
             }
         }.resume()
     }
@@ -845,7 +861,7 @@ final class PlayerViewController: UIViewController, AVPictureInPictureController
                 let parts = line.components(separatedBy: "-->")
                 if parts.count == 2,
                    let sMs = parseVttTime(parts[0]),
-                   let eMs = parseVttTime(parts[1].components(separatedBy: " ").first ?? parts[1]) {
+                   let eMs = parseVttTime(parts[1].trimmingCharacters(in: .whitespaces).components(separatedBy: " ").first ?? parts[1]) {
                     i += 1
                     var textLines: [String] = []
                     while i < lines.count && !lines[i].trimmingCharacters(in: .whitespaces).isEmpty {
@@ -1027,11 +1043,13 @@ final class PlayerViewController: UIViewController, AVPictureInPictureController
         alert.addAction(UIAlertAction(title: tr("Timing (-0.5s)", "Раньше (-0.5с)"), style: .default) { [weak self] _ in
             guard let self else { return }
             self.payload.subtitleOffsetMs -= 500
+            self.onPlayerAction?("subtitleState", ["subtitleIndex": self.payload.subtitleIndex, "subtitleOffsetMs": self.payload.subtitleOffsetMs])
             self.showHud(String(format: "CC %+.1fs", Double(self.payload.subtitleOffsetMs) / 1000.0))
         })
         alert.addAction(UIAlertAction(title: tr("Timing (+0.5s)", "Позже (+0.5с)"), style: .default) { [weak self] _ in
             guard let self else { return }
             self.payload.subtitleOffsetMs += 500
+            self.onPlayerAction?("subtitleState", ["subtitleIndex": self.payload.subtitleIndex, "subtitleOffsetMs": self.payload.subtitleOffsetMs])
             self.showHud(String(format: "CC %+.1fs", Double(self.payload.subtitleOffsetMs) / 1000.0))
         })
         alert.addAction(UIAlertAction(title: tr("Cancel", "Отмена"), style: .cancel))

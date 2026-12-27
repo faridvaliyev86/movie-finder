@@ -179,7 +179,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
     };
 
     private static final Pattern CUE_TIME = Pattern.compile(
-        "(?:(\\d+):)?(\\d{2}):(\\d{2})[.,](\\d{3})\\s*-->\\s*(?:(\\d+):)?(\\d{2}):(\\d{2})[.,](\\d{3})"
+        "(?:(\\d+):)?(\\d{2}):(\\d{2})[.,](\\d{1,3})\\s*-->\\s*(?:(\\d+):)?(\\d{2}):(\\d{2})[.,](\\d{1,3})"
     );
 
     static final class SubtitleCue {
@@ -352,6 +352,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
     private int videoHeight = 9;
     private String lastAddedSubJson = "";
     private String pendingSwitchReqId = "";
+    private AlertDialog activePickerDialog = null;
     private int autoRefreshAttempts = 0;
     private boolean pendingSwitchIsRefresh = false;
     private long lastPlaybackReadyMs = 0L;
@@ -683,17 +684,22 @@ public final class PhonePlayerActivity extends AppCompatActivity {
     private void showPickerMenu(String titleText, String[] items, int selectedIdx, PickerCallback onPick) {
         handler.removeCallbacks(hideControlsTask);
         if (!isTvDevice || tvDrawerBackdrop == null || tvDrawerList == null) {
+            if (activePickerDialog != null && activePickerDialog.isShowing()) {
+                try { activePickerDialog.dismiss(); } catch (Exception ignored) {}
+            }
             openPickerCount++;
-            new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            AlertDialog dlg = new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
                 .setTitle(titleText)
                 .setItems(items, (d, which) -> {
                     onPick.onPick(which);
                 })
                 .setOnDismissListener(d -> {
+                    if (activePickerDialog == d) activePickerDialog = null;
                     openPickerCount = Math.max(0, openPickerCount - 1);
                     if (openPickerCount == 0) scheduleHideControls();
                 })
                 .show();
+            activePickerDialog = dlg;
             return;
         }
         tvDrawerTitle.setText(titleText);
@@ -1010,7 +1016,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         mediaKey = safeStr(in.getStringExtra(EXTRA_MEDIA_KEY));
         imdbId = safeStr(in.getStringExtra(EXTRA_IMDB_ID));
         isSeries = in.getBooleanExtra(EXTRA_IS_SERIES, false);
-        explicitLiveStream = mediaKey.isEmpty() && imdbId.isEmpty() && !isSeries;
+        explicitLiveStream = (mediaKey.isEmpty() || mediaKey.startsWith("live_")) && imdbId.isEmpty() && !isSeries;
         isLiveStream = explicitLiveStream;
         season = safeStr(in.getStringExtra(EXTRA_SEASON));
         episode = safeStr(in.getStringExtra(EXTRA_EPISODE));
@@ -2551,6 +2557,18 @@ public final class PhonePlayerActivity extends AppCompatActivity {
                 builder.addOverride(new TrackSelectionOverride(matchedGroup.getMediaTrackGroup(), matchedTrackIdx));
                 changed = true;
             }
+        } else {
+            boolean hasAudioOverride = false;
+            for (TrackSelectionOverride ov : curParams.overrides.values()) {
+                if (ov.getType() == C.TRACK_TYPE_AUDIO) {
+                    hasAudioOverride = true;
+                    break;
+                }
+            }
+            if (hasAudioOverride) {
+                builder.clearOverridesOfType(C.TRACK_TYPE_AUDIO);
+                changed = true;
+            }
         }
 
         if (desiredVideoHeight > 0) {
@@ -2737,7 +2755,6 @@ public final class PhonePlayerActivity extends AppCompatActivity {
                     failedLiveUrl = "";
                     triedStreamIndices.clear();
                     lastPlaybackReadyMs = System.currentTimeMillis();
-                    autoRefreshAttempts = 0;
                     scheduleHideControls();
                 } else if (state == Player.STATE_ENDED) {
                     setLoadingVisible(false, null);
@@ -3697,6 +3714,8 @@ public final class PhonePlayerActivity extends AppCompatActivity {
 
     private void searchOnlineSubtitles() {
         Toast.makeText(this, tr("Searching OpenSubtitles...", "Поиск OpenSubtitles..."), Toast.LENGTH_SHORT).show();
+        if (ioExecutor.isShutdown()) return;
+        try {
         ioExecutor.execute(() -> {
             HttpURLConnection conn = null;
             try {
@@ -3758,6 +3777,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
                 if (conn != null) conn.disconnect();
             }
         });
+        } catch (java.util.concurrent.RejectedExecutionException ignored) {}
     }
 
     private String getSubtitleButtonLabel() {
@@ -3781,6 +3801,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         }
         SubTrack track = subtitles.get(index);
         showHud("CC · " + track.label);
+        if (!ioExecutor.isShutdown()) try {
         ioExecutor.execute(() -> {
             List<SubtitleCue> parsed = new ArrayList<>();
             if (track.url.startsWith("file://")) {
@@ -3842,6 +3863,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
                 }
             });
         });
+        } catch (java.util.concurrent.RejectedExecutionException ignored) {}
     }
 
     private void updateSubtitleOverlay(int posMs) {
@@ -3941,7 +3963,10 @@ public final class PhonePlayerActivity extends AppCompatActivity {
 
     private static int toMs(String h, String m, String s, String ms) {
         int hrs = h == null || h.isEmpty() ? 0 : Integer.parseInt(h);
-        return ((hrs * 3600) + (Integer.parseInt(m) * 60) + Integer.parseInt(s)) * 1000 + Integer.parseInt(ms);
+        int frac = Integer.parseInt(ms);
+        if (ms.length() == 1) frac *= 100;
+        else if (ms.length() == 2) frac *= 10;
+        return ((hrs * 3600) + (Integer.parseInt(m) * 60) + Integer.parseInt(s)) * 1000 + frac;
     }
 
     private PictureInPictureParams buildPipParams(boolean playing) {
@@ -4026,6 +4051,13 @@ public final class PhonePlayerActivity extends AppCompatActivity {
             subtitleOffsetMs = legacyPrefs.getInt("sub_off_" + mediaKey, 0);
         }
         pendingSwitchReqId = "";
+        pendingSwitchIsRefresh = false;
+        autoRefreshAttempts = 0;
+        lastPlaybackReadyMs = 0L;
+        lastRefreshFallbackErr = "";
+        triedFallback = false;
+        triedStreamIndices.clear();
+        if (screenLocked) setScreenLocked(false);
         lastAddedSubJson = "";
         completedSent = false;
         skipIntroDone = false;
@@ -4486,6 +4518,10 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         if (loadingPulseAnim != null) {
             loadingPulseAnim.cancel();
             loadingPulseAnim = null;
+        }
+        if (activePickerDialog != null && activePickerDialog.isShowing()) {
+            try { activePickerDialog.dismiss(); } catch (Exception ignored) {}
+            activePickerDialog = null;
         }
         if (activeInstance == this) {
             activeInstance = null;

@@ -458,11 +458,17 @@
     if (els.topbarTitle) {
       els.topbarTitle.textContent = activeTab === 'downloads'
         ? t('downloadsTitle')
-        : activeTab === 'history'
-          ? t('historyTitle')
-          : activeTab === 'remote'
-            ? t('remoteTitle')
-            : t('appTitle');
+        : activeTab === 'live'
+          ? t('liveTitle')
+          : activeTab === 'history'
+            ? t('historyTitle')
+            : activeTab === 'remote'
+              ? t('remoteTitle')
+              : t('appTitle');
+    }
+    if (activeTab === 'live') {
+      renderLiveCategoryChips();
+      renderLiveChannels();
     }
     renderDownloadsList();
     renderWatchHistory();
@@ -652,6 +658,7 @@
         const rows = mdSync.parseMoviesMarkdown(mdText);
         const rMap = Object.assign({}, loadRatingsMap());
         const wMap = Object.assign({}, loadWatchedMap());
+        const rTombstones = loadSyncTombstones(RATINGS_REMOVED_KEY);
         const idx = mdSync.buildTitleYearIndex(rMap);
         let imported = 0;
 
@@ -667,6 +674,8 @@
           const key = existingHit
             ? existingHit.key
             : ((row.type === 'series' ? 'series:' : '') + row.title.toLowerCase() + ':' + (row.year || ''));
+          const delTs = Number(rTombstones[String(key).toLowerCase()]) || 0;
+          if (delTs > 0 && delTs >= updatedAt) continue;
           const prev = rMap[key] || {};
           rMap[key] = Object.assign({}, prev, {
             score: row.score,
@@ -722,6 +731,7 @@
           year: Number(metaItem.year) || 0,
           type: metaItem.type || (metaItem.isSeries ? 'series' : 'movie'),
           genres: metaItem.genres || [],
+          ratedOn: metaItem.ratedOn || '',
           score: Number(score) || 0
         });
         if (res.action === 'noop') return;
@@ -903,7 +913,8 @@
       year: Number(m.year || prev.year) || extractYearFromText(m.yearText || m.meta || '') || 0,
       genres: (Array.isArray(m.genres) && m.genres.length) ? m.genres.slice(0, 4) : (prev.genres || []),
       type: m.type || (m.isSeries ? 'series' : (prev.type || 'movie')),
-      isSeries: Boolean(m.isSeries || m.type === 'series' || prev.type === 'series')
+      isSeries: Boolean(m.isSeries || m.type === 'series' || prev.type === 'series'),
+      ratedOn: prev.ratedOn || (mdSync ? mdSync.todayIsoDate() : '')
     };
     if (!score || score <= 0) {
       const wMap = Object.assign({}, loadWatchedMap());
@@ -911,6 +922,8 @@
         delete wMap[targetKey];
         delete wMap[key];
         localStorage.setItem(WATCHED_KEY, JSON.stringify(wMap));
+        recordSyncTombstone(WATCHED_REMOVED_KEY, key);
+        if (targetKey && targetKey !== key) recordSyncTombstone(WATCHED_REMOVED_KEY, targetKey);
       }
       delete map[targetKey];
       delete map[key];
@@ -1180,6 +1193,7 @@
   const WATCHLIST_REMOVED_KEY = 'mf_watchlist_removed_v1';
   const HISTORY_REMOVED_KEY = 'mf_history_removed_v1';
   const RATINGS_REMOVED_KEY = 'mf_ratings_removed_v1';
+  const WATCHED_REMOVED_KEY = 'mf_watched_removed_v1';
 
   function loadSyncTombstones(storageKey) {
     try {
@@ -1195,7 +1209,7 @@
       const entries = Object.entries(map || {})
         .filter(([, v]) => Number(v) > 0)
         .sort((a, b) => Number(b[1]) - Number(a[1]))
-        .slice(0, 300);
+        .slice(0, 600);
       const out = {};
       for (const [k, v] of entries) out[k] = Number(v);
       localStorage.setItem(storageKey, JSON.stringify(out));
@@ -1248,6 +1262,7 @@
       watchlistRemoved: loadSyncTombstones(WATCHLIST_REMOVED_KEY),
       customLists: loadCustomLists(),
       watched: loadWatchedMap(),
+      watchedRemoved: loadSyncTombstones(WATCHED_REMOVED_KEY),
       ratings: loadRatingsMap(),
       ratingsRemoved: loadSyncTombstones(RATINGS_REMOVED_KEY),
       continueList: loadContinueList(),
@@ -1469,11 +1484,14 @@
       let uiDirty = false;
       const ratingsTombstones = mergeTombstoneMaps(loadSyncTombstones(RATINGS_REMOVED_KEY), data.ratingsRemoved);
       saveSyncTombstones(RATINGS_REMOVED_KEY, ratingsTombstones);
+      const watchedTombstones = mergeTombstoneMaps(loadSyncTombstones(WATCHED_REMOVED_KEY), data.watchedRemoved);
+      saveSyncTombstones(WATCHED_REMOVED_KEY, watchedTombstones);
       if (data.watched && typeof data.watched === 'object') {
         const curW = loadWatchedMap();
         const nextW = Object.assign({}, curW);
         for (const [k, ts] of Object.entries(data.watched)) {
-          const delTs = Number(ratingsTombstones[String(k).toLowerCase()]) || 0;
+          const lowK = String(k).toLowerCase();
+          const delTs = Math.max(Number(ratingsTombstones[lowK]) || 0, Number(watchedTombstones[lowK]) || 0);
           if (delTs > 0 && delTs >= (Number(ts) || 0)) continue;
           if ((Number(ts) || 0) > (Number(nextW[k]) || 0)) {
             nextW[k] = ts;
@@ -1481,6 +1499,12 @@
           }
         }
         for (const [k, delTs] of Object.entries(ratingsTombstones)) {
+          if (nextW[k] && delTs >= (Number(nextW[k]) || 0)) {
+            delete nextW[k];
+            uiDirty = true;
+          }
+        }
+        for (const [k, delTs] of Object.entries(watchedTombstones)) {
           if (nextW[k] && delTs >= (Number(nextW[k]) || 0)) {
             delete nextW[k];
             uiDirty = true;
@@ -1701,13 +1725,62 @@
       if (!cleaned) return;
       const data = JSON.parse(cleaned);
       if (!data || typeof data !== 'object') throw new Error('Invalid backup file');
-      if (Array.isArray(data.watchlist)) saveWatchlist(data.watchlist);
       if (Array.isArray(data.customLists)) saveCustomLists(data.customLists);
+      const rTombstones = mergeTombstoneMaps(loadSyncTombstones(RATINGS_REMOVED_KEY), data.ratingsRemoved);
+      saveSyncTombstones(RATINGS_REMOVED_KEY, rTombstones);
+      const wTombstones = mergeTombstoneMaps(loadSyncTombstones(WATCHED_REMOVED_KEY), data.watchedRemoved);
+      saveSyncTombstones(WATCHED_REMOVED_KEY, wTombstones);
+      const wlTombstones = mergeTombstoneMaps(loadSyncTombstones(WATCHLIST_REMOVED_KEY), data.watchlistRemoved);
+      saveSyncTombstones(WATCHLIST_REMOVED_KEY, wlTombstones);
+      const histTombstones = mergeTombstoneMaps(loadSyncTombstones(HISTORY_REMOVED_KEY), data.historyRemoved);
+      saveSyncTombstones(HISTORY_REMOVED_KEY, histTombstones);
       if (data.watched && typeof data.watched === 'object') {
-        localStorage.setItem(WATCHED_KEY, JSON.stringify(Object.assign({}, loadWatchedMap(), data.watched)));
+        const nextW = Object.assign({}, loadWatchedMap());
+        for (const [k, ts] of Object.entries(data.watched)) {
+          const lowK = String(k).toLowerCase();
+          const delTs = Math.max(Number(rTombstones[lowK]) || 0, Number(wTombstones[lowK]) || 0);
+          if (delTs > 0 && delTs >= (Number(ts) || 0)) continue;
+          if ((Number(ts) || 0) > (Number(nextW[k]) || 0)) nextW[k] = ts;
+        }
+        for (const [k, delTs] of Object.entries(wTombstones)) {
+          if (nextW[k] && delTs >= (Number(nextW[k]) || 0)) delete nextW[k];
+        }
+        localStorage.setItem(WATCHED_KEY, JSON.stringify(nextW));
       }
       if (data.ratings && typeof data.ratings === 'object') {
-        localStorage.setItem(RATINGS_KEY, JSON.stringify(Object.assign({}, loadRatingsMap(), data.ratings)));
+        const nextR = Object.assign({}, loadRatingsMap());
+        for (const [k, val] of Object.entries(data.ratings)) {
+          if (!val || typeof val !== 'object') continue;
+          const lowK = String(k).toLowerCase();
+          const delTs = Number(rTombstones[lowK]) || 0;
+          if (delTs > 0 && delTs >= (Number(val.updatedAt) || 0)) continue;
+          const prev = nextR[k];
+          if (!prev || (Number(val.updatedAt) || 0) > (Number(prev.updatedAt) || 0)) {
+            nextR[k] = val;
+          }
+        }
+        for (const [k, delTs] of Object.entries(rTombstones)) {
+          if (nextR[k] && delTs >= (Number(nextR[k].updatedAt) || 0)) delete nextR[k];
+        }
+        localStorage.setItem(RATINGS_KEY, JSON.stringify(nextR));
+      }
+      if (Array.isArray(data.watchlist)) {
+        const mergedWl = [];
+        const seenWl = new Set();
+        const addWl = (it) => {
+          if (!it || typeof it !== 'object') return;
+          const k = String(it.key || it.imdbId || '').trim();
+          const lowK = k.toLowerCase();
+          if (!k || seenWl.has(lowK)) return;
+          const addedTs = Number(it.addedAt || it.savedAt) || 0;
+          const delTs = Number(wlTombstones[lowK]) || (it.imdbId ? Number(wlTombstones[String(it.imdbId).toLowerCase()]) || 0 : 0);
+          if (delTs > 0 && delTs >= addedTs) return;
+          seenWl.add(lowK);
+          mergedWl.push(it);
+        };
+        loadWatchlist().forEach(addWl);
+        data.watchlist.forEach(addWl);
+        saveWatchlist(mergedWl);
       }
       invalidateLibraryCaches();
       pruneWatchedFromWatchlist();
@@ -1953,11 +2026,13 @@
     const map = Object.assign({}, loadWatchedMap());
     if (watched) {
       map[key] = Date.now();
+      clearSyncTombstone(WATCHED_REMOVED_KEY, key);
       if (!/#s\d+e\d+$/i.test(key)) {
         removeFromWatchlist(key);
       }
     } else {
       delete map[key];
+      recordSyncTombstone(WATCHED_REMOVED_KEY, key);
     }
     localStorage.setItem(WATCHED_KEY, JSON.stringify(map));
     invalidateLibraryCaches();
@@ -2026,10 +2101,11 @@
       }
       btn.addEventListener('click', () => {
         const tabBefore = activeTab;
+        const personBefore = queryState.person;
         activeSheetCancel = null;
         els.sheetBackdrop.hidden = true;
         onSelect(opt.value, opt);
-        if (window.TvNav && activeTab === tabBefore && els.sheetBackdrop.hidden
+        if (window.TvNav && activeTab === tabBefore && queryState.person === personBefore && els.sheetBackdrop.hidden
           && (!els.settingsDialog || !els.settingsDialog.open)
           && (!els.inputDialog || !els.inputDialog.open)) {
           window.TvNav.restoreFocus();
@@ -2940,6 +3016,7 @@
               savedEpisode: currentMovie.selectedEpisode
             }, { rejectCamrip: true });
             if (!kgOk) {
+              currentMovie.isLoadingStreams = false;
               deliver({ error: t('noDirectStream') });
               return;
             }
@@ -3913,7 +3990,10 @@
   function renderSearchTopSuggestions() {
     els.searchResultsTitle.textContent = t('topSearches');
     els.searchStatusMsg.hidden = true;
-    const pool = cachedDefaultPopular.length > 0 ? cachedDefaultPopular : displayedItems;
+    const rawPool = cachedDefaultPopular.length > 0 ? cachedDefaultPopular : displayedItems;
+    const pool = (queryState.scope === 'kids' && imdb.filterKidsItems)
+      ? imdb.filterKidsItems(rawPool, settings.kidsAge)
+      : rawPool;
     renderSearchGrid(pool.slice(0, 18));
   }
 
@@ -4372,7 +4452,7 @@
             if (!movieRef.yearText) movieRef.yearText = String(yNum);
           }
         }
-        if (m.imdbRating && !movieRef.rating) {
+        if (m.imdbRating) {
           movieRef.rating = 'IMDb ★ ' + m.imdbRating;
           movieRef.ratingText = String(m.imdbRating);
           movieRef.ratingNum = parseFloat(m.imdbRating) || 0;
@@ -4456,10 +4536,13 @@
       }
     }
 
-    if (currentMovie !== movieRef || similar.length === 0) return;
+    const finalSimilar = (queryState.scope === 'kids' && imdb.filterKidsItems)
+      ? imdb.filterKidsItems(similar, settings.kidsAge)
+      : similar;
+    if (currentMovie !== movieRef || finalSimilar.length === 0) return;
     movieRef._similarLoaded = true;
     els.similarList.textContent = '';
-    for (const sim of similar.slice(0, 12)) {
+    for (const sim of finalSimilar.slice(0, 12)) {
       els.similarList.appendChild(createPosterTile(sim));
     }
   }
@@ -4472,7 +4555,7 @@
     isLoadingMoreCatalog = false;
     switchTab('find');
     window.scrollTo(0, 0);
-    queryState.scope = 'movies';
+    queryState.scope = queryState.scope === 'kids' ? 'kids' : 'movies';
     queryState.collectionKey = '';
     queryState.collection = '';
     queryState.query = '';
@@ -4503,6 +4586,9 @@
         const wd = await fetchJsonSafe(imdb.buildWikidataFilmographyUrl(nmId));
         if (seq !== querySeq) return;
         items = imdb.parseWikidataFilmography(wd);
+      }
+      if (queryState.scope === 'kids' && imdb.filterKidsItems) {
+        items = imdb.filterKidsItems(items, settings.kidsAge);
       }
       displayedItems = items;
       els.resultCount.textContent = formatTitleCount(items.length);
@@ -5212,7 +5298,21 @@
         savedSeason: item && item.savedSeason,
         savedEpisode: item && item.savedEpisode
       });
-      if (!ok) return false;
+      if (!ok) {
+        if (movieRef._rezkaSnapshot) {
+          const snap = movieRef._rezkaSnapshot;
+          movieRef.provider = 'rezka';
+          movieRef.id = snap.id;
+          movieRef.url = snap.url;
+          movieRef.streamReferer = snap.streamReferer || '';
+          movieRef.isSeries = Boolean(snap.isSeries);
+          movieRef.translators = snap.translators.map(tr => Object.assign({}, tr));
+          movieRef.seasons = (snap.seasons || []).map(s => Object.assign({}, s));
+          movieRef.episodes = (snap.episodes || []).map(e => Object.assign({}, e));
+        }
+        movieRef.isLoadingStreams = false;
+        return false;
+      }
 
       await maybeAutoFetchPreferredSubtitle(movieRef);
       if (currentMovie !== movieRef || mySeq !== streamReqSeq) return true;
@@ -5232,6 +5332,7 @@
       }
       return true;
     } catch (_) {
+      movieRef.isLoadingStreams = false;
       return false;
     }
   }
@@ -5521,7 +5622,7 @@
             savedEpisode: movieRef.selectedEpisode,
             autoPlay: Boolean(afterMode),
             resumeSec: resumeAtSec
-          });
+          }, { expectedSeq: mySeq });
           if (kgOk) return;
           if (currentMovie !== movieRef) return;
         }
@@ -6272,8 +6373,9 @@
       return;
     }
     featuredItem = pick;
-    // TV uses 16:9 HD large widescreen backdrop; Phone uses HD large portrait poster
+    // TV & tablets/desktops use 16:9 HD widescreen backdrop; Phone uses HD large portrait poster
     const tvModeNow = document.body && document.body.classList.contains('is-tv');
+    const wideHero = tvModeNow || window.innerWidth >= 720;
     const upgradeUrl = (u, kind) => {
       const s = String(u || '').trim();
       if (!s) return '';
@@ -6294,12 +6396,12 @@
     const hdPoster = pick.imdbId
       ? ('https://images.metahub.space/poster/' + (tvModeNow ? 'medium/' : 'large/') + pick.imdbId + '/img')
       : upgradeUrl(pick.posterUrl, 'poster');
-    const heroImg = tvModeNow
+    const heroImg = wideHero
       ? (upgradeUrl(pick.backdropUrl, 'bg') || hdBg || hdPoster || '')
       : (hdPoster || upgradeUrl(pick.posterUrl, 'poster') || hdBg || '');
     els.featuredBackdrop.decoding = 'async';
     els.featuredBackdrop.src = heroImg;
-    const fallbackImg = tvModeNow
+    const fallbackImg = wideHero
       ? (hdPoster && hdPoster !== heroImg ? hdPoster : (pick.posterUrl || ''))
       : ((pick.posterUrl && pick.posterUrl !== heroImg)
         ? pick.posterUrl
@@ -6958,6 +7060,17 @@
     if (!imdb.isNewerImdbChart(data, window.IMDB_OFFICIAL_CHARTS)) return false;
     window.IMDB_OFFICIAL_CHARTS = data;
     officialChartParsedCache.clear();
+    if (window.__mfRatingCache && data && typeof data === 'object') {
+      const lists = ['moviesTop250', 'seriesTop250', 'moviesBottom100', 'seriesBottom100'];
+      for (const k of lists) {
+        const arr = Array.isArray(data[k]) ? data[k] : (data.charts && Array.isArray(data.charts[k]) ? data.charts[k] : []);
+        for (const it of arr) {
+          if (it && it.imdbId && it.rating) {
+            window.__mfRatingCache[it.imdbId] = String(it.rating);
+          }
+        }
+      }
+    }
     return true;
   }
 
@@ -7140,18 +7253,32 @@
           const safeExtra = imdb.filterKidsItems(extra, kidsAge);
           genreRailCache.set(cacheKey, safeExtra);
           const visExtra = safeExtra.filter(x => !ni[getTitleKey(x)] && (!settings.hideWatched || !isItemSeen(x)));
+          const replaceSlotPreservingFocus = (slotEl, titleText, itemsList) => {
+            const activeFocused = document.activeElement;
+            const insideSlot = activeFocused && slotEl.contains(activeFocused);
+            const focusKey = insideSlot && activeFocused.__tvItem ? getTitleKey(activeFocused.__tvItem) : '';
+            const focusIdx = insideSlot ? Array.from(slotEl.querySelectorAll('.rail-poster')).indexOf(activeFocused) : -1;
+            slotEl.textContent = '';
+            slotEl.appendChild(buildRailSection(titleText, itemsList));
+            if (insideSlot && window.TvNav) {
+              const tiles = Array.from(slotEl.querySelectorAll('.rail-poster'));
+              const match = focusKey
+                ? tiles.find(el => el.__tvItem && getTitleKey(el.__tvItem) === focusKey)
+                : null;
+              const target = match || tiles[Math.max(0, Math.min(focusIdx, tiles.length - 1))] || tiles[0];
+              if (target) window.TvNav.focusElement(target, false);
+            }
+          };
           if (moviesSlot.isConnected) {
             const mergedMovies = imdb.filterKidsItems(kidsMovies.concat(visExtra.filter(x => !isSeriesItem(x))), kidsAge);
             if (mergedMovies.length) {
-              moviesSlot.textContent = '';
-              moviesSlot.appendChild(buildRailSection(t('kidsRailMovies'), mergedMovies));
+              replaceSlotPreservingFocus(moviesSlot, t('kidsRailMovies'), mergedMovies);
             }
           }
           if (seriesSlot.isConnected) {
             const mergedSeries = imdb.filterKidsItems(kidsSeries.concat(visExtra.filter(x => isSeriesItem(x))), kidsAge);
             if (mergedSeries.length) {
-              seriesSlot.textContent = '';
-              seriesSlot.appendChild(buildRailSection(t('kidsRailSeries'), mergedSeries));
+              replaceSlotPreservingFocus(seriesSlot, t('kidsRailSeries'), mergedSeries);
             }
           }
         }).catch(() => {});
@@ -7738,8 +7865,16 @@
           const hm = String(match.meta || '').match(/\b(19\d{2}|20\d{2})\b/);
           const hy = hm ? Number(hm[1]) : 0;
           const wantKind = it.type === 'series' ? 'Series' : 'Movie';
-          const hKind = match.kind === 'Series' ? 'Series' : 'Movie';
-          if (Math.abs(hy - Number(it.year)) <= 1 && hKind === wantKind) {
+          const hKindRaw = String(match.kind || '');
+          const isAnimItem = Array.isArray(it.genres) && it.genres.some(g => String(g).toLowerCase() === 'animation');
+          const kindCompat = (hKindRaw === 'Cartoon' || hKindRaw === 'Anime')
+            ? isAnimItem
+            : ((hKindRaw === 'Series' ? 'Series' : 'Movie') === wantKind);
+          const normTokens = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9а-яё]+/gi, ' ').split(/\s+/).filter(t => t.length >= 2);
+          const wantTokens = normTokens(it.title);
+          const hitText = normTokens(String(match.title || '') + ' ' + String(match.url || ''));
+          const hasTokenMatch = wantTokens.length > 0 && wantTokens.some(tk => hitText.includes(tk));
+          if (Math.abs(hy - Number(it.year)) <= 1 && kindCompat && (hasTokenMatch || releasedRezkaHits.length === 1)) {
             kept.push(it);
           }
         }
@@ -7870,6 +8005,9 @@
         hadHiddenNonHd = avail.filteredOut > 0;
       }
 
+      if (queryState.scope === 'kids' && imdb.filterKidsItems) {
+        items = imdb.filterKidsItems(items, settings.kidsAge);
+      }
       if (seq !== searchSeq) return;
       if (items.length === 0) {
         lastSearchItems = [];
@@ -8103,10 +8241,13 @@
     }
 
     const ratingCacheKey = 'mf_imdb_ratings_v1';
-    if (!window.__mfRatingCache) {
-      const opened = imdb.openImdbRatingCache(localStorage, Date.now());
+    const nowRatingTs = Date.now();
+    const maxRatingAgeMs = (imdb && imdb.IMDB_RATING_MAX_AGE_MS) ? imdb.IMDB_RATING_MAX_AGE_MS : (7 * 24 * 60 * 60 * 1000);
+    if (!window.__mfRatingCache || !window.__mfRatingCacheOpenedAt || (nowRatingTs - window.__mfRatingCacheOpenedAt) >= maxRatingAgeMs) {
+      const opened = imdb.openImdbRatingCache(localStorage, nowRatingTs);
       window.__mfRatingCache = opened.fresh;
       window.__mfRatingOld = opened.old;
+      window.__mfRatingCacheOpenedAt = nowRatingTs;
       window.__mfRatingQueue = [];
       window.__mfRatingInFlight = new Map();
       window.__mfRatingRunning = 0;
@@ -8390,8 +8531,10 @@
   function renderMovieCards(items, appendOnly) {
     const applyHide = settings.hideWatched && queryState.scope !== 'watchlist' && !queryState.person;
     const visible = applyHide ? items.filter(x => !isItemSeen(x)) : items;
-    // Keep complete grid rows while more catalog pages are available (3 cols on phone, 6 cols on TV)
-    const gridCols = (document.body && document.body.classList.contains('is-tv')) ? 6 : 3;
+    // Keep complete grid rows while more catalog pages are available (responsive cols)
+    const gridCols = (document.body && document.body.classList.contains('is-tv'))
+      ? 6
+      : (window.innerWidth >= 960 ? 5 : (window.innerWidth >= 720 ? 4 : 3));
     const toRender = (canLoadMoreCatalog && visible.length >= gridCols)
       ? visible.slice(0, Math.floor(visible.length / gridCols) * gridCols)
       : visible;
@@ -8853,7 +8996,7 @@
     searchSeq++;
     switchTab('find');
   });
-  els.detailBackBtn.addEventListener('click', () => switchTab((prevTab === 'search' || prevTab === 'downloads' || prevTab === 'history' || prevTab === 'remote') ? prevTab : 'find'));
+  els.detailBackBtn.addEventListener('click', () => switchTab((prevTab === 'search' || prevTab === 'downloads' || prevTab === 'history' || prevTab === 'remote' || prevTab === 'live') ? prevTab : 'find'));
   els.bannerDisconnectBtn.addEventListener('click', () => {
     clearRemoteSleep();
     if (native) native.disconnectCast();
@@ -8977,6 +9120,8 @@
         name: ch.name,
         logo: ch.logo || '',
         group: ch.group || '',
+        curated: Boolean(ch.curated),
+        heightHint: Number(ch.heightHint || ch.verifiedHeight) || 0,
         streams: ch.streams || []
       };
       showToast(t('liveAddedFav'));
@@ -9244,7 +9389,7 @@
         subtitleIndex: -1,
         hasPrev: len > 1,
         hasNext: len > 1,
-        mediaKey: '',
+        mediaKey: 'live_' + nextCh.id,
         resumeMs: 0
       });
       return;
@@ -9383,8 +9528,9 @@
     }
   }
 
-  async function probeLiveBatchHd(candidates) {
+  async function probeLiveBatchHd(candidates, minHeight) {
     if (!Array.isArray(candidates) || !candidates.length) return {};
+    const reqMinH = typeof minHeight === 'number' ? minHeight : 720;
     if (native && native.probeLiveChannels) {
       try {
         const payload = candidates.map(ch => ({
@@ -9397,7 +9543,7 @@
             heightHint: Number(s.heightHint || ch.heightHint) || 0
           }))
         }));
-        const raw = await callNativeAsync(id => native.probeLiveChannels(id, JSON.stringify(payload), 720));
+        const raw = await callNativeAsync(id => native.probeLiveChannels(id, JSON.stringify(payload), reqMinH));
         return JSON.parse(raw || '{}') || {};
       } catch (_) {
         return {};
@@ -9580,10 +9726,29 @@
         const activeList = srcId === 'favorites'
           ? Object.values(loadLiveFavs())
           : (await loadLiveSource('custom').catch(() => []));
+        if (srcId === 'favorites' && iptv.getCuratedChannels && Array.isArray(iptv.PLAYLIST_SOURCES)) {
+          const curatedById = new Map();
+          for (const src of iptv.PLAYLIST_SOURCES) {
+            for (const c of (iptv.getCuratedChannels(src.id) || [])) {
+              if (c && c.id && !curatedById.has(c.id)) curatedById.set(c.id, c);
+            }
+          }
+          for (const ch of activeList) {
+            const fresh = ch && curatedById.get(ch.id);
+            if (fresh) {
+              ch.streams = fresh.streams.map(s => Object.assign({}, s));
+              ch.curated = true;
+              ch.heightHint = Number(fresh.heightHint || ch.heightHint) || 0;
+            }
+          }
+        }
         for (const ch of activeList) {
           if (ch && Array.isArray(ch.streams)) {
             for (const s of ch.streams) {
-              if (s && s.url) delete liveState.healthMap[s.url];
+              if (s && s.url) {
+                delete liveState.healthMap[s.url];
+                delete liveState.healthMeta[s.url];
+              }
             }
           }
         }
@@ -9592,16 +9757,26 @@
             els.liveStatusMsg.hidden = false;
             els.liveStatusMsg.textContent = t('liveVerifyingHd');
           }
-          const probeRes = await probeLiveBatchHd(activeList);
+          const probeRes = await probeLiveBatchHd(activeList, 0);
+          if (liveState.sourceId !== srcId) return;
           for (const ch of activeList) {
             if (!ch || !Array.isArray(ch.streams)) continue;
             const hit = probeRes && probeRes[ch.id];
             if (hit && hit.ok && hit.url) {
-              liveState.healthMap[hit.url] = 'ok';
-            } else if (ch.streams[0] && ch.streams[0].url) {
-              liveState.healthMap[ch.streams[0].url] = 'dead';
+              markLiveHealth(hit.url, 'ok');
+              const winIdx = ch.streams.findIndex(s => s && s.url === hit.url);
+              if (winIdx > 0) {
+                const win = ch.streams.splice(winIdx, 1)[0];
+                ch.streams.unshift(win);
+              }
+              if (Number(hit.height) > 0) ch.verifiedHeight = Number(hit.height);
+            } else {
+              for (const s of ch.streams) {
+                if (s && s.url) markLiveHealth(s.url, 'dead');
+              }
             }
           }
+          if (srcId === 'favorites') saveLiveFavs();
         }
         renderLiveChannels();
         if (isTvMode && activeTab === 'live' && window.TvNav) window.TvNav.refresh();
@@ -10272,7 +10447,10 @@
     if (!url) return;
     const json = await fetchJsonSafe(url);
     if (currentMovie !== movieRef) return;
-    const items = imdb.parseWikidataFranchise(json, movieRef.imdbId);
+    let items = imdb.parseWikidataFranchise(json, movieRef.imdbId);
+    if (queryState.scope === 'kids' && imdb.filterKidsItems) {
+      items = imdb.filterKidsItems(items, settings.kidsAge);
+    }
     els.franchiseList.textContent = '';
     if (!items.length) {
       els.franchiseSection.hidden = true;
@@ -10586,8 +10764,9 @@
   }
 
   function openRatingsBrowser(onCancel) {
-    if (els.settingsDialog && els.settingsDialog.open) els.settingsDialog.close();
-    if (window.TvNav) window.TvNav.rememberFocus();
+    const fromSettings = Boolean(els.settingsDialog && els.settingsDialog.open);
+    if (fromSettings) els.settingsDialog.close();
+    if (window.TvNav && !fromSettings) window.TvNav.rememberFocus();
     const stats = imdb.computeRatingStats(loadRatingsMap(), new Date().getFullYear());
     activeSheetCancel = typeof onCancel === 'function' ? onCancel : null;
     els.sheetTitle.textContent = t('ratingsBrowserOpen');

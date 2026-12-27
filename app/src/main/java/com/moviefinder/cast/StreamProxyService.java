@@ -100,7 +100,11 @@ public final class StreamProxyService extends Service {
     private VolumeProviderCompat volumeProvider;
     private Object audioModeListenerObj;
     private boolean pausedByCall = false;
-    private final Runnable pauseLockReleaseTask = this::releaseWifiLock;
+    private boolean pauseLockScheduled = false;
+    private final Runnable pauseLockReleaseTask = () -> {
+        pauseLockScheduled = false;
+        releaseWifiLock();
+    };
 
     private String currentTitle = "";
     private String currentDevice = "TV";
@@ -397,11 +401,13 @@ public final class StreamProxyService extends Service {
             currentPlaying = playing;
             if (playing) {
                 pausedByCall = false;
+                pauseLockScheduled = false;
                 mainHandler.removeCallbacks(pauseLockReleaseTask);
                 acquireWifiLock();
-            } else {
+            } else if (!pauseLockScheduled) {
                 // Keep Wi-Fi + CPU lock for up to 2 hours while paused (e.g. dinner break)
-                // so Android Doze doesn't sever Cast/DLNA heartbeats.
+                // so Android Doze doesn't sever Cast/DLNA heartbeats. Only arm once per pause.
+                pauseLockScheduled = true;
                 mainHandler.removeCallbacks(pauseLockReleaseTask);
                 mainHandler.postDelayed(pauseLockReleaseTask, 7_200_000L);
             }
