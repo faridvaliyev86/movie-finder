@@ -50,7 +50,11 @@ const pwaHead = [
 const indexPath = path.join(outDir, 'index.html');
 let html = fs.readFileSync(indexPath, 'utf8');
 if (!html.includes('web_bridge.js')) {
-  html = html.replace('  <script defer src="app.js"></script>', pwaHead + '\n  <script defer src="app.js"></script>');
+  const target = '  <script defer src="app.js"></script>';
+  if (!html.includes(target)) {
+    throw new Error('Failed to inject web_bridge.js: anchor script tag not found in index.html');
+  }
+  html = html.replace(target, pwaHead + '\n' + target);
 }
 fs.writeFileSync(indexPath, html, 'utf8');
 

@@ -398,6 +398,7 @@ def main() -> None:
                 mkey = futs[fut]
                 meta_val = fut.result()
                 if meta_val is not None:
+                    meta_val["_cached_at"] = time.time()
                     meta_cache[mkey] = meta_val
                 done += 1
                 if done % 100 == 0 or done == len(rated_meta_jobs):
@@ -534,10 +535,19 @@ def main() -> None:
     print(f"Collected {len(raw_candidates)} unique unwatched candidates (IMDb >= 6.5)")
 
     # 4. Fetch full Cinemeta /meta/ for candidates (to get directors, writers, cast, country, awards, plot)
+    now_ts = time.time()
+    cur_year = time.gmtime(now_ts).tm_year
     cand_jobs = []
     for iid, c in raw_candidates.items():
         mkey = f"{c['type']}:{iid}"
-        if not meta_cache.get(mkey):
+        cached = meta_cache.get(mkey)
+        if not cached:
+            cand_jobs.append((mkey, c["type"], iid))
+            continue
+        cached_at = float(cached.get("_cached_at") or 0)
+        cand_yr = int(c.get("year") or cached.get("year") or 0)
+        max_age = 7 * 86400 if cand_yr >= cur_year - 1 else 30 * 86400
+        if now_ts - cached_at > max_age:
             cand_jobs.append((mkey, c["type"], iid))
 
     if cand_jobs:
@@ -552,6 +562,7 @@ def main() -> None:
                 mkey = futs[fut]
                 meta_val = fut.result()
                 if meta_val is not None:
+                    meta_val["_cached_at"] = time.time()
                     meta_cache[mkey] = meta_val
                 done += 1
                 if done % 250 == 0 or done == len(cand_jobs):

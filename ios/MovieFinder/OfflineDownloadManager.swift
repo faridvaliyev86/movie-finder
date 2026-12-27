@@ -139,7 +139,7 @@ final class OfflineDownloadManager {
         }
         let id = "dl_" + UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(12).lowercased()
         let isHls = downloadUrl.lowercased().contains(".m3u8")
-        let videoPath = baseDir.appendingPathComponent("\(id).\(isHls ? "ts" : "mp4")").path
+        let videoPath = baseDir.appendingPathComponent("\(id).\(isHls ? "m3u8" : "mp4")").path
         let subPath = subtitleUrl.isEmpty ? "" : baseDir.appendingPathComponent("\(id).vtt").path
         let posterPath = posterUrl.isEmpty ? "" : baseDir.appendingPathComponent("\(id).jpg").path
 
@@ -347,7 +347,8 @@ final class OfflineDownloadManager {
         if existingBytes > 0 {
             req.setValue("bytes=\(existingBytes)-", forHTTPHeaderField: "Range")
         }
-        let (bytes, resp) = try await session.bytes(for: req)
+        let (tempFileUrl, resp) = try await session.download(for: req)
+        defer { try? FileManager.default.removeItem(at: tempFileUrl) }
         guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
             throw NSError(domain: "MovieFinder", code: 2, userInfo: [NSLocalizedDescriptionKey: "Download blocked or expired"])
         }
@@ -356,31 +357,29 @@ final class OfflineDownloadManager {
             try Data().write(to: dstUrl)
         }
         let expected = resp.expectedContentLength > 0 ? resp.expectedContentLength + existingBytes : 0
-        let fh = try FileHandle(forWritingTo: dstUrl)
-        defer { try? fh.close() }
-        try fh.seekToEnd()
-
-        var downloaded = existingBytes
-        var buf = Data()
-        buf.reserveCapacity(65536)
-        var lastTick = Date()
-        for try await byte in bytes {
-            if Task.isCancelled { throw CancellationError() }
-            buf.append(byte)
-            if buf.count >= 65536 {
-                try fh.write(contentsOf: buf)
-                downloaded += Int64(buf.count)
-                buf.removeAll(keepingCapacity: true)
-                if Date().timeIntervalSince(lastTick) >= 0.6 {
-                    lastTick = Date()
-                    updateProgress(id: item.id, bytes: downloaded, total: expected)
-                }
+        if existingBytes == 0 {
+            try? FileManager.default.removeItem(at: dstUrl)
+            try FileManager.default.moveItem(at: tempFileUrl, to: dstUrl)
+            let attrs = try? FileManager.default.attributesOfItem(atPath: dstUrl.path)
+            let size = (attrs?[.size] as? NSNumber)?.int64Value ?? expected
+            updateProgress(id: item.id, bytes: size, total: max(expected, size))
+        } else {
+            let srcHandle = try FileHandle(forReadingFrom: tempFileUrl)
+            let dstHandle = try FileHandle(forWritingTo: dstUrl)
+            defer {
+                try? srcHandle.close()
+                try? dstHandle.close()
             }
-        }
-        if !buf.isEmpty {
-            try fh.write(contentsOf: buf)
-            downloaded += Int64(buf.count)
-            updateProgress(id: item.id, bytes: downloaded, total: expected)
+            try dstHandle.seekToEnd()
+            var downloaded = existingBytes
+            while true {
+                if Task.isCancelled { throw CancellationError() }
+                let chunk = try srcHandle.read(upToCount: 262144) ?? Data()
+                if chunk.isEmpty { break }
+                try dstHandle.write(contentsOf: chunk)
+                downloaded += Int64(chunk.count)
+                updateProgress(id: item.id, bytes: downloaded, total: expected)
+            }
         }
     }
 
@@ -409,10 +408,11 @@ final class OfflineDownloadManager {
         guard !segments.isEmpty else {
             throw NSError(domain: "MovieFinder", code: 6, userInfo: [NSLocalizedDescriptionKey: "No video segments in playlist"])
         }
-        let dstUrl = URL(fileURLWithPath: item.videoPath)
-        FileManager.default.createFile(atPath: dstUrl.path, contents: nil)
-        let fh = try FileHandle(forWritingTo: dstUrl)
-        defer { try? fh.close() }
+        let segDirName = "\(item.id)_segs"
+        let segDir = baseDir.appendingPathComponent(segDirName, isDirectory: true)
+        try? FileManager.default.removeItem(at: segDir)
+        try FileManager.default.createDirectory(at: segDir, withIntermediateDirectories: true)
+        var localM3u8 = "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:10\n#EXT-X-MEDIA-SEQUENCE:0\n"
         var totalBytes: Int64 = 0
         for (idx, seg) in segments.enumerated() {
             if Task.isCancelled { throw CancellationError() }
@@ -422,7 +422,10 @@ final class OfflineDownloadManager {
             guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
                 throw NSError(domain: "MovieFinder", code: 7, userInfo: [NSLocalizedDescriptionKey: "Segment download failed"])
             }
-            try fh.write(contentsOf: data)
+            let segName = String(format: "seg_%05d.ts", idx)
+            let segFile = segDir.appendingPathComponent(segName)
+            try data.write(to: segFile)
+            localM3u8 += "#EXTINF:10.0,\n\(segDirName)/\(segName)\n"
             totalBytes += Int64(data.count)
             let pct = Int((Double(idx + 1) / Double(segments.count)) * 100.0)
             withLock {
@@ -436,6 +439,8 @@ final class OfflineDownloadManager {
                 notifyUpdate()
             }
         }
+        localM3u8 += "#EXT-X-ENDLIST\n"
+        try localM3u8.write(toFile: item.videoPath, atomically: true, encoding: .utf8)
     }
 
     private func makeRequest(url: URL, referer: String, cookie: String) -> URLRequest {

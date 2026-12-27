@@ -2148,6 +2148,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
                 if (w <= 0) return false;
                 long now = System.currentTimeMillis();
                 if (e.getX() < w * 0.45f) {
+                    if (isLiveStream) return true;
                     accumSeekSec = (lastSeekTapSide == -1 && now - lastSeekTapMs < 1100L) ? (accumSeekSec + 10) : 10;
                     lastSeekTapSide = -1;
                     lastSeekTapMs = now;
@@ -2155,6 +2156,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
                     showHud("« " + accumSeekSec + "s");
                     if (controlsVisible) scheduleHideControls();
                 } else if (e.getX() > w * 0.55f) {
+                    if (isLiveStream) return true;
                     accumSeekSec = (lastSeekTapSide == 1 && now - lastSeekTapMs < 1100L) ? (accumSeekSec + 10) : 10;
                     lastSeekTapSide = 1;
                     lastSeekTapMs = now;
@@ -2232,7 +2234,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
                     volumeTouchedInGesture = false;
                     brightnessTouchedInGesture = false;
                     handler.removeCallbacks(startSpeedBoostTask);
-                    if (!isTvDevice && !inPipMode && player != null && player.isPlaying()) {
+                    if (!isTvDevice && !isLiveStream && !inPipMode && player != null && player.isPlaying()) {
                         int vw = v.getWidth();
                         if (vw > 0 && (touchStartX < vw * 0.45f || touchStartX > vw * 0.55f)) {
                             handler.postDelayed(startSpeedBoostTask, 350L);
@@ -2363,7 +2365,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
     }
 
     private void startSpeedBoost() {
-        if (isTvDevice || screenLocked || inPipMode || activityStopped || gestureMode != 0) return;
+        if (isTvDevice || isLiveStream || screenLocked || inPipMode || activityStopped || gestureMode != 0) return;
         if (player == null || !player.isPlaying()) return;
         speedBoostActive = true;
         float boost = currentSpeed < 2.0f ? 2.0f : 2.5f;
@@ -2825,6 +2827,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
                 if (!isLiveStream && player != null && streamSwitchListener != null) {
                     if (lastPlaybackReadyMs > 0L && (System.currentTimeMillis() - lastPlaybackReadyMs) > 15_000L) {
                         autoRefreshAttempts = 0;
+                        lastPlaybackReadyMs = 0L;
                     }
                     if (autoRefreshAttempts < 2 && isHttpRecoverableError(error)) {
                         boolean tryAlt = autoRefreshAttempts >= 1;
@@ -2890,6 +2893,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         String reqId = "sw" + (switchSeq++);
         pendingSwitchReqId = reqId;
         pendingSwitchIsRefresh = true;
+        lastPlaybackReadyMs = 0L;
         lastRefreshFallbackErr = fallbackErrMsg == null ? "" : fallbackErrMsg;
         setLoadingVisible(true, tryAltSource
             ? tr("Switching to backup source...", "Переход на запасной источник...")
@@ -2968,7 +2972,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
     }
 
     private void syncPlaybackNotification() {
-        if (player == null || isFinishing() || isDestroyed() || activityStopped) return;
+        if (player == null || isFinishing() || isDestroyed() || (isTvDevice && activityStopped)) return;
         long pos = Math.max(0L, player.getCurrentPosition());
         long dur = Math.max(0L, player.getDuration());
         boolean playing = player.isPlaying();
@@ -4105,7 +4109,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
     }
 
     private void saveCurrentProgress(boolean completed) {
-        if (mediaKey.isEmpty() || player == null) return;
+        if (isLiveStream || mediaKey.isEmpty() || mediaKey.startsWith("live_") || player == null) return;
         long posSec = Math.max(0L, player.getCurrentPosition() / 1000L);
         long durSec = Math.max(0L, player.getDuration() / 1000L);
         if (completed || (durSec > 60 && posSec > durSec - 15)) {
@@ -4128,8 +4132,10 @@ public final class PhonePlayerActivity extends AppCompatActivity {
     }
 
     private void finishWithAction(String action) {
-        PhonePlaybackService.setCommandListener(null);
-        PhonePlaybackService.stop(this);
+        if (activeInstance == this) {
+            PhonePlaybackService.setCommandListener(null);
+            PhonePlaybackService.stop(this);
+        }
         ioExecutor.shutdownNow();
         saveCurrentProgress(completedSent);
         if (player != null) {
@@ -4466,8 +4472,10 @@ public final class PhonePlayerActivity extends AppCompatActivity {
             if (player != null) {
                 try { player.pause(); } catch (Exception ignored) {}
             }
-            PhonePlaybackService.setCommandListener(null);
-            PhonePlaybackService.stop(this);
+            if (activeInstance == this) {
+                PhonePlaybackService.setCommandListener(null);
+                PhonePlaybackService.stop(this);
+            }
         } else {
             syncPlaybackNotification();
         }

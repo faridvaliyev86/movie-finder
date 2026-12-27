@@ -127,7 +127,7 @@ public final class DlnaController {
     }
 
     public void discoverDevices(DiscoveryListener callback) {
-        workers.execute(() -> {
+        safeExec(workers, () -> {
             Map<String, DlnaDevice> found = new LinkedHashMap<>();
             final Object foundLock = new Object();
             WifiManager.MulticastLock lock = null;
@@ -179,7 +179,7 @@ public final class DlnaController {
                 if (!locations.isEmpty()) {
                     java.util.concurrent.CountDownLatch latch = new java.util.concurrent.CountDownLatch(locations.size());
                     for (String loc : locations) {
-                        discoveryExecutor.execute(() -> {
+                        safeExec(discoveryExecutor, () -> {
                             try {
                                 DlnaDevice dev = fetchDeviceDescription(loc);
                                 if (dev != null) {
@@ -224,7 +224,7 @@ public final class DlnaController {
             if (onFailed != null) handler.post(onFailed);
             return;
         }
-        discoveryExecutor.execute(() -> {
+        safeExec(discoveryExecutor, () -> {
             DlnaDevice dev = fetchDeviceDescription(location);
             if (dev != null) {
                 knownDevices.put(dev.udn, dev);
@@ -287,7 +287,7 @@ public final class DlnaController {
         lastHasNext = false;
         muted = false;
         if (dev != null) {
-            controlExecutor.execute(() -> {
+            safeExec(controlExecutor, () -> {
                 try {
                     soapCall(dev.avTransportControlUrl, AV_TRANSPORT_TYPE, "Stop", "<InstanceID>0</InstanceID>");
                 } catch (Exception ignored) {}
@@ -310,7 +310,7 @@ public final class DlnaController {
             return;
         }
         final int myGen = castGen.incrementAndGet();
-        workers.execute(() -> {
+        safeExec(workers, () -> {
             try {
                 if (castGen.get() != myGen || activeDevice != dev) return;
                 // Prefer direct MP4 on DLNA TVs (Samsung Tizen DLNA requires MP4 over UPnP AVTransport),
@@ -365,7 +365,7 @@ public final class DlnaController {
                 // Only send Stop when something was previously loaded, and run it in parallel with CDN size probe
                 java.util.concurrent.Future<?> stopFuture = null;
                 if (!"IDLE".equals(prevTransport)) {
-                    stopFuture = controlExecutor.submit(() -> {
+                    stopFuture = safeSubmit(controlExecutor, () -> {
                         try {
                             soapCall(dev.avTransportControlUrl, AV_TRANSPORT_TYPE, "Stop", "<InstanceID>0</InstanceID>", 2000, 2500);
                         } catch (Exception ignored) {}
@@ -478,7 +478,7 @@ public final class DlnaController {
         lastPosUpdateMs = System.currentTimeMillis();
         playerState = willPause ? "PAUSED" : "PLAYING";
         emitState();
-        controlExecutor.execute(() -> {
+        safeExec(controlExecutor, () -> {
             try {
                 if (willPause) {
                     soapCall(dev.avTransportControlUrl, AV_TRANSPORT_TYPE, "Pause", "<InstanceID>0</InstanceID>");
@@ -502,7 +502,7 @@ public final class DlnaController {
         seekGuardUntilMs = 0L;
         pendingSeekTargetSec = -1.0;
         emitState();
-        controlExecutor.execute(() -> {
+        safeExec(controlExecutor, () -> {
             try {
                 soapCall(dev.avTransportControlUrl, AV_TRANSPORT_TYPE, "Stop", "<InstanceID>0</InstanceID>");
             } catch (Exception ignored) {}
@@ -558,7 +558,7 @@ public final class DlnaController {
             mySeq = ++seekSeq;
         }
         emitState();
-        controlExecutor.execute(() -> executeSeekSoap(dev, targetSec, mySeq));
+        safeExec(controlExecutor, () -> executeSeekSoap(dev, targetSec, mySeq));
     }
 
     public void seekBy(double deltaSeconds) {
@@ -579,7 +579,7 @@ public final class DlnaController {
                 handler.removeCallbacks(pendingFlushSeek);
             }
             final DlnaDevice targetDev = dev;
-            pendingFlushSeek = () -> controlExecutor.execute(() -> executeSeekSoap(targetDev, targetSec, mySeq));
+            pendingFlushSeek = () -> safeExec(controlExecutor, () -> executeSeekSoap(targetDev, targetSec, mySeq));
             // Coalesce rapid +10/+30 taps into one clean SOAP Seek call
             handler.postDelayed(pendingFlushSeek, 180L);
         }
@@ -648,6 +648,15 @@ public final class DlnaController {
         try {
             exec.execute(task);
         } catch (java.util.concurrent.RejectedExecutionException ignored) {}
+    }
+
+    private static java.util.concurrent.Future<?> safeSubmit(ExecutorService exec, Runnable task) {
+        if (exec == null || exec.isShutdown()) return null;
+        try {
+            return exec.submit(task);
+        } catch (java.util.concurrent.RejectedExecutionException ignored) {
+            return null;
+        }
     }
 
     public void setVolume(double level) {

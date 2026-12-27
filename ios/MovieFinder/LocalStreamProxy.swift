@@ -54,7 +54,8 @@ final class LocalStreamProxy {
         do {
             let params = NWParameters.tcp
             params.allowLocalEndpointReuse = true
-            let l = try NWListener(using: params, on: .any)
+            params.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: .any)
+            let l = try NWListener(using: params)
             l.newConnectionHandler = { [weak self] conn in
                 self?.handleConnection(conn)
             }
@@ -405,6 +406,69 @@ final class LocalStreamProxy {
             req.setValue(range, forHTTPHeaderField: "Range")
         }
 
+        if !isSub && !isHls && method == "GET" {
+            Task { [weak self] in
+                guard let self else { conn.cancel(); return }
+                do {
+                    let (bytes, response) = try await self.urlSession.bytes(for: req)
+                    guard let http = response as? HTTPURLResponse else {
+                        self.sendSimple(conn: conn, code: 502, reason: "Upstream Error", body: Data())
+                        return
+                    }
+                    let finalUrl = http.url?.absoluteString ?? targetUrl
+                    let upCt = (http.value(forHTTPHeaderField: "Content-Type") ?? "").lowercased()
+                    if upCt.contains("mpegurl") {
+                        var data = Data()
+                        for try await b in bytes { data.append(b); if data.count > 2_000_000 { break } }
+                        var playlist = String(data: data, encoding: .utf8) ?? ""
+                        if !isSegment && playlist.contains("#EXT-X-STREAM-INF") {
+                            playlist = Self.filterHlsAudioTracks(playlist, preferredIndex: session.audioIdx, preferredName: session.audioName)
+                        }
+                        let rewritten = self.rewriteHlsPlaylist(playlist, baseUrl: finalUrl, token: token)
+                        let body = Data(rewritten.utf8)
+                        self.sendResponse(conn: conn, code: http.statusCode, reason: "OK", headers: [
+                            "Content-Type": "application/vnd.apple.mpegurl; charset=utf-8",
+                            "Content-Length": "\(body.count)"
+                        ], body: body)
+                        return
+                    }
+                    var ct = http.value(forHTTPHeaderField: "Content-Type") ?? ""
+                    if ct.isEmpty || ct.lowercased().contains("octet-stream") {
+                        ct = Self.guessMimeType(finalUrl)
+                    }
+                    var hdr = "HTTP/1.1 \(http.statusCode) \(HTTPURLResponse.localizedString(forStatusCode: http.statusCode))\r\n"
+                    hdr += "Content-Type: \(ct)\r\n"
+                    hdr += "Accept-Ranges: bytes\r\n"
+                    if http.expectedContentLength > 0 {
+                        hdr += "Content-Length: \(http.expectedContentLength)\r\n"
+                    }
+                    if let cr = http.value(forHTTPHeaderField: "Content-Range") {
+                        hdr += "Content-Range: \(cr)\r\n"
+                    }
+                    hdr += "Connection: close\r\n\r\n"
+                    conn.send(content: Data(hdr.utf8), completion: .contentProcessed { _ in })
+                    var buf = Data()
+                    buf.reserveCapacity(65536)
+                    for try await b in bytes {
+                        buf.append(b)
+                        if buf.count >= 65536 {
+                            let chunk = buf
+                            buf.removeAll(keepingCapacity: true)
+                            conn.send(content: chunk, completion: .contentProcessed { _ in })
+                        }
+                    }
+                    if !buf.isEmpty {
+                        conn.send(content: buf, completion: .contentProcessed { _ in conn.cancel() })
+                    } else {
+                        conn.cancel()
+                    }
+                } catch {
+                    self.sendSimple(conn: conn, code: 502, reason: "Upstream Error", body: Data())
+                }
+            }
+            return
+        }
+
         urlSession.dataTask(with: req) { [weak self] data, response, error in
             guard let self else { conn.cancel(); return }
             guard let http = response as? HTTPURLResponse, error == nil else {
@@ -649,11 +713,14 @@ final class LocalStreamProxy {
         if normalized.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("WEBVTT") {
             return normalized
         }
-        let re = try? NSRegularExpression(pattern: "(\\d{2}:\\d{2}:\\d{2}),(\\d{3})\\s*-->\\s*(\\d{2}:\\d{2}:\\d{2}),(\\d{3})")
+        let re = try? NSRegularExpression(pattern: "(\\d{1,2}:\\d{2}:\\d{2}),(\\d{3})\\s*-->\\s*(\\d{1,2}:\\d{2}:\\d{2}),(\\d{3})")
+        let rawLines = normalized.components(separatedBy: "\n")
         var lines: [String] = ["WEBVTT", ""]
-        for line in normalized.components(separatedBy: "\n") {
+        for i in 0..<rawLines.count {
+            let line = rawLines[i]
             let t = line.trimmingCharacters(in: .whitespaces)
-            if !t.isEmpty && t.allSatisfy({ $0.isNumber }) {
+            let nextIsTimestamp = (i + 1 < rawLines.count) && rawLines[i + 1].contains("-->")
+            if !t.isEmpty && t.allSatisfy({ $0.isNumber }) && nextIsTimestamp {
                 continue
             }
             if let re {

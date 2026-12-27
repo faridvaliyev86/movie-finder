@@ -111,6 +111,10 @@ test('build-web produces standalone GitHub Pages bundle with PWA manifest and br
   assert.equal(bridge.includes('tryEnterElementFullscreen'), true);
   assert.equal(bridge.includes('mfWebSeek'), true);
   assert.equal(bridge.includes('mfWebSubStyleBtn'), true);
+  assert.equal(bridge.includes('opensubtitles-v3.strem.io'), true);
+  assert.equal(bridge.includes('query.wikidata.org'), true);
+  assert.equal(bridge.includes('probeLiveChannels:'), true);
+  assert.equal(bridge.includes('hls.js'), true);
 
   const playerCss = fs.readFileSync(path.join(siteDir, 'web_player.css'), 'utf8');
   assert.equal(playerCss.includes('#mfWebPlayer.mf-chrome-hidden .mf-web-bar'), true);

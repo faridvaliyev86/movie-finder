@@ -875,13 +875,13 @@ public final class MainActivity extends AppCompatActivity {
         if (isFinishing()) {
             StreamProxyService.stop(this);
         }
-        workers.shutdownNow();
-        probeWorkers.shutdownNow();
-        mdSyncExecutor.shutdownNow();
         destroyWebViewSafely(siteWebView, "__mfNative");
         siteWebView = null;
         destroyWebViewSafely(uiWebView, "MovieFinderNative");
         uiWebView = null;
+        workers.shutdownNow();
+        probeWorkers.shutdownNow();
+        mdSyncExecutor.shutdownNow();
         super.onDestroy();
     }
 
@@ -1019,9 +1019,7 @@ public final class MainActivity extends AppCompatActivity {
         s.setBuiltInZoomControls(false);
         s.setDisplayZoomControls(false);
         s.setGeolocationEnabled(false);
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            wv.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false);
-        }
+        wv.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false);
         wv.setWebViewClient(new WebViewClient() {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
@@ -3112,6 +3110,7 @@ public final class MainActivity extends AppCompatActivity {
                 }
                 currentSiteTitle = title == null ? "" : title;
                 currentSitePoster = posterUrl == null ? "" : posterUrl;
+                if (siteWebView != null) siteWebView.onResume();
                 siteContainer.setVisibility(View.VISIBLE);
                 if (url != null && !url.isEmpty()) {
                     loadSiteUrl(url);
@@ -3559,12 +3558,23 @@ public final class MainActivity extends AppCompatActivity {
                             return null;
                         }));
                     }
-                    for (java.util.concurrent.Future<JSONObject> f : futures) {
+                    long deadline = System.currentTimeMillis() + 12_000L;
+                    for (int i = 0; i < futures.size(); i++) {
+                        java.util.concurrent.Future<JSONObject> f = futures.get(i);
+                        long remaining = deadline - System.currentTimeMillis();
+                        if (remaining <= 0L) {
+                            for (int j = i; j < futures.size(); j++) {
+                                futures.get(j).cancel(true);
+                            }
+                            break;
+                        }
                         try {
-                            JSONObject item = f.get(7_000L, java.util.concurrent.TimeUnit.MILLISECONDS);
+                            JSONObject item = f.get(remaining, java.util.concurrent.TimeUnit.MILLISECONDS);
                             if (item != null) {
                                 resultMap.put(item.optString("id", ""), item);
                             }
+                        } catch (java.util.concurrent.TimeoutException te) {
+                            f.cancel(true);
                         } catch (Exception ignored) {}
                     }
                     replyToJs(requestId, true, resultMap.toString());

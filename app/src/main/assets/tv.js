@@ -20,8 +20,8 @@
   ].join(',');
 
   const SKIP_NESTED_CLASSES = ['cw-more-btn', 'cw-play-badge', 'hist-play-badge', 'live-fav-btn'];
-  const HORIZONTAL_STRIP_SELECTOR = '.nf-rail, .home-refine-bar, #myListFiltersRow, .live-cats-row, .detail-stream-bar, .detail-cta-stack, .nf-hero-actions, .detail-tabs, .hist-controls';
-  const VERTICAL_LIST_SELECTOR = '.nf-sheet-list, #tvSelectList, #episodesList, #historyList';
+  const HORIZONTAL_STRIP_SELECTOR = '.nf-rail, .home-refine-bar, #myListFiltersRow, .live-cats-row, .detail-stream-bar, .detail-cta-stack, .nf-hero-actions, .nf-tabs, .nf-action-bar, .hist-controls';
+  const VERTICAL_LIST_SELECTOR = '.nf-sheet-list, #tvSelectList, #episodesList, #watchHistoryList';
 
   let currentEl = null;
   let lastContentEl = null;

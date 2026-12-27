@@ -6,6 +6,7 @@ import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.os.Environment;
+import android.os.storage.StorageManager;
 import android.util.Log;
 
 import org.json.JSONArray;
@@ -738,8 +739,20 @@ public final class OfflineDownloadManager {
         return url != null && url.toLowerCase(Locale.ROOT).contains(".m3u8");
     }
 
+    private long getAvailableStorageBytes() {
+        try {
+            StorageManager sm = (StorageManager) appContext.getSystemService(Context.STORAGE_SERVICE);
+            if (sm != null && baseDir != null) {
+                UUID uuid = sm.getUuidForPath(baseDir);
+                long alloc = sm.getAllocatableBytes(uuid);
+                if (alloc > 0L) return alloc;
+            }
+        } catch (Exception ignored) {}
+        return baseDir != null ? baseDir.getUsableSpace() : 0L;
+    }
+
     private boolean isLowStorage() {
-        long usable = baseDir.getUsableSpace();
+        long usable = getAvailableStorageBytes();
         return usable > 0 && usable < MIN_FREE_BYTES;
     }
 
@@ -906,8 +919,9 @@ public final class OfflineDownloadManager {
         saveIndex();
         notifyChanged();
 
-        if (remoteTotal > 0 && remoteTotal - existing > baseDir.getUsableSpace() - MIN_FREE_BYTES
-            && baseDir.getUsableSpace() > 0) {
+        long availBytes = getAvailableStorageBytes();
+        if (remoteTotal > 0 && remoteTotal - existing > availBytes - MIN_FREE_BYTES
+            && availBytes > 0) {
             throw new LowStorageException();
         }
 

@@ -86,6 +86,7 @@
   --t-base: 0.22s;
 
   /* Z-index Layers */
+  --nav-h: 62px;
   --z-topbar: 25;
   --z-nav: 30;
   --z-mini: 28;

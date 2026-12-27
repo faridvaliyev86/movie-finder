@@ -8,6 +8,8 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
     private var siteWebView: WKWebView!
     private var siteOverlay: UIView!
     private var siteCloseBtn: UIButton!
+    private var sitePlayBtn: UIButton!
+    private var lastSniffedMediaUrl = ""
     private var uiReady = false
     private var pendingDeepLinkImdbId = ""
     private var pendingExtractReqId: String?
@@ -178,6 +180,17 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
         siteCloseBtn.addTarget(self, action: #selector(onSiteCloseTapped), for: .touchUpInside)
         siteOverlay.addSubview(siteCloseBtn)
 
+        sitePlayBtn = UIButton(type: .system)
+        sitePlayBtn.setTitle("Play Stream", for: .normal)
+        sitePlayBtn.setTitleColor(.black, for: .normal)
+        sitePlayBtn.backgroundColor = .white
+        sitePlayBtn.layer.cornerRadius = 8
+        sitePlayBtn.titleLabel?.font = .systemFont(ofSize: 13, weight: .bold)
+        sitePlayBtn.isHidden = true
+        sitePlayBtn.translatesAutoresizingMaskIntoConstraints = false
+        sitePlayBtn.addTarget(self, action: #selector(onSitePlayTapped), for: .touchUpInside)
+        siteOverlay.addSubview(sitePlayBtn)
+
         view.addSubview(siteOverlay)
         let safe = siteOverlay.safeAreaLayoutGuide
         NSLayoutConstraint.activate([
@@ -186,6 +199,11 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
             siteCloseBtn.widthAnchor.constraint(equalToConstant: 78),
             siteCloseBtn.heightAnchor.constraint(equalToConstant: 34),
 
+            sitePlayBtn.topAnchor.constraint(equalTo: safe.topAnchor, constant: 8),
+            sitePlayBtn.trailingAnchor.constraint(equalTo: siteCloseBtn.leadingAnchor, constant: -8),
+            sitePlayBtn.widthAnchor.constraint(equalToConstant: 108),
+            sitePlayBtn.heightAnchor.constraint(equalToConstant: 34),
+
             siteWebView.topAnchor.constraint(equalTo: siteCloseBtn.bottomAnchor, constant: 8),
             siteWebView.bottomAnchor.constraint(equalTo: siteOverlay.bottomAnchor),
             siteWebView.leadingAnchor.constraint(equalTo: siteOverlay.leadingAnchor),
@@ -193,8 +211,44 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
         ])
     }
 
+    @objc private func onSitePlayTapped() {
+        let u = lastSniffedMediaUrl
+        guard !u.isEmpty else { return }
+        siteOverlay.isHidden = true
+        let ref = siteWebView.url?.absoluteString ?? ""
+        let p = PlayerViewController.Payload(
+            streamUrl: u,
+            fallbackUrl: "",
+            title: siteWebView.title ?? "Video",
+            referer: ref,
+            cookie: "",
+            resumeSec: 0,
+            qualities: [],
+            streams: [["quality": "Stream", "url": u, "mp4Url": ""]],
+            qualityIndex: 0,
+            translators: [],
+            translatorId: "",
+            subtitles: [],
+            subtitleIndex: -1,
+            subtitleOffsetMs: 0,
+            hasPrev: false,
+            hasNext: false,
+            mediaKey: "",
+            imdbId: "",
+            isSeries: false,
+            season: "",
+            episode: "",
+            autoNext: false,
+            lang: currentAppLang,
+            posterUrl: ""
+        )
+        presentNativePlayer(p)
+    }
+
     @objc private func onSiteCloseTapped() {
         siteOverlay.isHidden = true
+        sitePlayBtn.isHidden = true
+        lastSniffedMediaUrl = ""
         if let req = pendingExtractReqId {
             pendingExtractReqId = nil
             replyToJs(reqId: req, ok: false, payload: "Cancelled")
@@ -285,7 +339,7 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
     private func handleSyncCall(fn: String, args: [Any]) -> Any? {
         switch fn {
         case "getAppVersion":
-            return (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "7.22.1"
+            return (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "7.27.0"
         case "isSystemDarkTheme":
             return traitCollection.userInterfaceStyle == .dark
         case "getSavedProgress":
@@ -348,6 +402,12 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
                 let ok = (body["ok"] as? Bool) ?? false
                 let res = (body["res"] as? String) ?? ""
                 replyToJs(reqId: reqId, ok: ok, payload: res)
+            } else if t == "media", let u = body["u"] as? String, !siteOverlay.isHidden {
+                let low = u.lowercased()
+                if (low.contains(".m3u8") || low.contains(".mp4")) && !StreamDetector.isBlockedAdUrl(u) {
+                    lastSniffedMediaUrl = u
+                    DispatchQueue.main.async { self.sitePlayBtn?.isHidden = false }
+                }
             }
             return
         }
@@ -446,7 +506,11 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
               }).catch(function(e){window.webkit.messageHandlers.siteNative.postMessage({t:'ajax',id:\(jsQuote(reqId)),ok:false,res:String(e)});});
             })();
             """
-            siteWebView.evaluateJavaScript(js)
+            siteWebView.evaluateJavaScript(js) { [weak self] _, error in
+                if let error, let self, self.pendingAjaxReqIds.remove(reqId) != nil {
+                    self.replyToJs(reqId: reqId, ok: false, payload: error.localizedDescription)
+                }
+            }
         case "probeStreamDurations":
             let reqId = strArg(args, 0)
             let urlsJson = strArg(args, 1)
@@ -484,6 +548,14 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
             }
             present(vc, animated: true)
         case "playOnPhoneV5":
+            let streamsArr = parseJsonArray(strArg(args, 6))
+            var parsedQualities = parseJsonArray(strArg(args, 5))
+            if parsedQualities.isEmpty && !streamsArr.isEmpty {
+                parsedQualities = streamsArr.map { st in
+                    let lbl = (st["quality"] as? String) ?? (st["label"] as? String) ?? "Stream"
+                    return ["label": lbl]
+                }
+            }
             let p = PlayerViewController.Payload(
                 streamUrl: strArg(args, 0),
                 fallbackUrl: strArg(args, 1),
@@ -491,8 +563,8 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
                 referer: strArg(args, 3),
                 cookie: "",
                 resumeSec: doubleArg(args, 4),
-                qualities: parseJsonArray(strArg(args, 5)),
-                streams: parseJsonArray(strArg(args, 6)),
+                qualities: parsedQualities,
+                streams: streamsArr,
                 qualityIndex: intArg(args, 7),
                 translators: parseJsonArray(strArg(args, 8)),
                 translatorId: strArg(args, 9),
@@ -731,15 +803,21 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
         var results: [String: [String: Any]] = [:]
         await withTaskGroup(of: (String, [String: Any]).self) { group in
             for item in arr {
-                let key = (item["key"] as? String) ?? ""
-                guard !key.isEmpty else { continue }
-                let urls = (item["urls"] as? [String]) ?? []
-                let referer = (item["referer"] as? String) ?? ""
-                let ua = (item["userAgent"] as? String) ?? ""
-                let heightHint = (item["heightHint"] as? Int) ?? 0
+                let id = (item["id"] as? String) ?? (item["key"] as? String) ?? ""
+                guard !id.isEmpty else { continue }
+                var candidates: [[String: Any]] = []
+                if let streamObjs = item["streams"] as? [[String: Any]], !streamObjs.isEmpty {
+                    candidates = streamObjs
+                } else if let urls = item["urls"] as? [String] {
+                    let ref = (item["referer"] as? String) ?? ""
+                    let ua = (item["userAgent"] as? String) ?? ""
+                    let hh = (item["heightHint"] as? Int) ?? 0
+                    candidates = urls.map { ["url": $0, "referer": ref, "userAgent": ua, "heightHint": hh] }
+                }
+                guard !candidates.isEmpty else { continue }
                 group.addTask {
-                    let res = await self.probeBestLiveCandidate(urls: urls, referer: referer, userAgent: ua, minHeight: minHeight, heightHint: heightHint)
-                    return (key, res)
+                    let res = await self.probeBestLiveCandidate(streams: candidates, minHeight: minHeight)
+                    return (id, res)
                 }
             }
             for await (k, val) in group {
@@ -754,10 +832,14 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
         }
     }
 
-    private func probeBestLiveCandidate(urls: [String], referer: String, userAgent: String, minHeight: Int, heightHint: Int) async -> [String: Any] {
+    private func probeBestLiveCandidate(streams: [[String: Any]], minHeight: Int) async -> [String: Any] {
         var bestUrl = ""
         var bestHeight = -1
-        for rawUrl in urls {
+        for st in streams {
+            let rawUrl = ((st["url"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let referer = (st["referer"] as? String) ?? ""
+            let userAgent = (st["userAgent"] as? String) ?? ""
+            let heightHint = (st["heightHint"] as? Int) ?? 0
             guard let u = URL(string: rawUrl), rawUrl.hasPrefix("http://") || rawUrl.hasPrefix("https://") else { continue }
             var req = URLRequest(url: u, timeoutInterval: 3.5)
             req.setValue(userAgent.isEmpty ? LocalStreamProxy.defaultUserAgent : userAgent, forHTTPHeaderField: "User-Agent")

@@ -2,7 +2,11 @@ import Foundation
 
 enum KinoGoClient {
     static let baseHost = "https://lv.kinogo.ec"
-    static let embedImdbBase = "https://api.datavex.ws/embed/imdb/"
+    static let embedImdbBases = [
+        "https://api.datavex.ws/embed/imdb/",
+        "https://api.stiven-king.com/embed/imdb/",
+        "https://api.delivembd.ws/embed/imdb/"
+    ]
     static let streamReferer = "https://api.datavex.ws/"
 
     struct SearchHit {
@@ -25,11 +29,13 @@ enum KinoGoClient {
 
         if !cleanId.isEmpty && cleanId.hasPrefix("tt") {
             let digits = String(cleanId.dropFirst(2))
-            if !digits.isEmpty, let res = await fetchAndParseEmbed(embedImdbBase + digits, referer: baseHost + "/") {
-                return res
-            }
-            if let res = await fetchAndParseEmbed(embedImdbBase + cleanId, referer: baseHost + "/") {
-                return res
+            for base in embedImdbBases {
+                if !digits.isEmpty, let res = await fetchAndParseEmbed(base + digits, referer: baseHost + "/") {
+                    return res
+                }
+                if let res = await fetchAndParseEmbed(base + cleanId, referer: baseHost + "/") {
+                    return res
+                }
             }
         }
 
@@ -220,15 +226,13 @@ enum KinoGoClient {
 
         var audioNames: [String] = []
         if let audioStr = extractJsonContainerAfter(srcBlock, marker: "audio:", openChar: "{", closeChar: "}"),
-           let data = audioStr.data(using: .utf8),
-           let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+           let obj = parseJsObjectLoose(audioStr) as? [String: Any],
            let names = obj["names"] as? [String] {
             audioNames = names
         }
         var cc: [[String: Any]] = []
         if let ccStr = extractJsonContainerAfter(srcBlock, marker: "cc:", openChar: "[", closeChar: "]"),
-           let data = ccStr.data(using: .utf8),
-           let arr = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]] {
+           let arr = parseJsObjectLoose(ccStr) as? [[String: Any]] {
             cc = arr
         }
         return [
@@ -246,6 +250,17 @@ enum KinoGoClient {
             "maxQuality": maxQuality,
             "isCamrip": isAllCamripAudio(audioNames)
         ]
+    }
+
+    private static func parseJsObjectLoose(_ raw: String) -> Any? {
+        if let data = raw.data(using: .utf8), let obj = try? JSONSerialization.jsonObject(with: data) {
+            return obj
+        }
+        guard let re = try? NSRegularExpression(pattern: "([{,]\\s*)([a-zA-Z_$][a-zA-Z0-9_$]*)\\s*:") else { return nil }
+        let ns = raw as NSString
+        let fixed = re.stringByReplacingMatches(in: raw, range: NSRange(location: 0, length: ns.length), withTemplate: "$1\"$2\":")
+        guard let d2 = fixed.data(using: .utf8) else { return nil }
+        return try? JSONSerialization.jsonObject(with: d2)
     }
 
     private static func parseQualityByWidth(_ block: String) -> [Int] {

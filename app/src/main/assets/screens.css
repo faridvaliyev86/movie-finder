@@ -2009,7 +2009,7 @@ body.is-web .web-hide {
   align-items: center;
   gap: 10px;
   padding: 10px 12px;
-  border-radius: var(--r-card);
+  border-radius: var(--r-md);
   border: 1px solid var(--nf-border);
   background: var(--nf-surface);
   color: var(--nf-text);
@@ -2026,8 +2026,8 @@ body.is-web .web-hide {
   width: 48px;
   height: 48px;
   border-radius: 10px;
-  background: #23252d;
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: var(--nf-surface-2);
+  border: 1px solid var(--nf-border);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -2084,14 +2084,14 @@ body.is-web .web-hide {
   font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.02em;
-  background: rgba(255, 255, 255, 0.12);
-  color: rgba(255, 255, 255, 0.88);
+  background: var(--nf-surface-2);
+  color: var(--nf-text-2);
   flex-shrink: 0;
 }
 
 .live-res-badge.is-fhd {
-  background: rgba(229, 9, 20, 0.28);
-  color: #ffffff;
+  background: rgba(229, 9, 20, 0.18);
+  color: var(--nf-red);
 }
 
 .live-badge {

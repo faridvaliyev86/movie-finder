@@ -29,8 +29,49 @@
     'api.stiven-king.com',
     'api.delivembd.ws',
     'iptv-org.github.io',
-    'raw.githubusercontent.com'
+    'raw.githubusercontent.com',
+    'opensubtitles-v3.strem.io',
+    'query.wikidata.org'
   ]);
+
+  let hlsJsPromise = null;
+  let activeHlsInstance = null;
+  let subLoadSeq = 0;
+  let activeMetaListener = null;
+  let activeCanPlayListener = null;
+
+  function fetchWithTimeout(url, opts, timeoutMs) {
+    const ms = Number(timeoutMs) || 7000;
+    if (typeof AbortController !== 'function') return fetch(url, opts);
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => { try { ctrl.abort(); } catch (_) {} }, ms);
+    const merged = Object.assign({}, opts || {}, { signal: ctrl.signal });
+    return fetch(url, merged).finally(() => clearTimeout(timer));
+  }
+
+  function loadHlsJs() {
+    if (window.Hls) return Promise.resolve(window.Hls);
+    if (hlsJsPromise) return hlsJsPromise;
+    hlsJsPromise = new Promise((resolve, reject) => {
+      const s = document.createElement('script');
+      s.src = 'https://cdn.jsdelivr.net/npm/hls.js@1/dist/hls.min.js';
+      s.async = true;
+      s.onload = () => resolve(window.Hls || null);
+      s.onerror = () => {
+        hlsJsPromise = null;
+        reject(new Error('Failed to load hls.js'));
+      };
+      document.head.appendChild(s);
+    });
+    return hlsJsPromise;
+  }
+
+  function destroyActiveHls() {
+    if (activeHlsInstance) {
+      try { activeHlsInstance.destroy(); } catch (_) {}
+      activeHlsInstance = null;
+    }
+  }
 
   function ensureWebBodyClasses() {
     if (document.body) {
@@ -804,8 +845,28 @@
       if (speedBtn) { speedBtn.textContent = '1x'; speedBtn.classList.remove('is-active'); }
       video.playbackRate = 1;
       setLoading(false);
+      const closingState = playerState;
       flushProgress(false);
+      if (closingState && typeof window.__phonePlayerAction === 'function') {
+        try {
+          window.__phonePlayerAction('closed', JSON.stringify({
+            positionSec: Math.floor(Number(video.currentTime) || 0),
+            durationSec: Math.floor(Number(video.duration) || 0),
+            mediaKey: closingState.mediaKey || ''
+          }));
+        } catch (_) {}
+      }
+      subLoadSeq++;
       revokeSubBlob();
+      if (activeMetaListener) {
+        try { video.removeEventListener('loadedmetadata', activeMetaListener); } catch (_) {}
+        activeMetaListener = null;
+      }
+      if (activeCanPlayListener) {
+        try { video.removeEventListener('canplay', activeCanPlayListener); } catch (_) {}
+        activeCanPlayListener = null;
+      }
+      destroyActiveHls();
       tryExitAnyFullscreen();
       try {
         video.pause();
@@ -854,6 +915,7 @@
     const subBar = document.getElementById('mfWebSubBar');
     const subOffEl = document.getElementById('mfWebSubOffset');
     if (!video || !playerState) return;
+    const mySubSeq = ++subLoadSeq;
     Array.from(video.querySelectorAll('track')).forEach(t => t.remove());
     revokeSubBlob();
     const idx = Number(playerState.subtitleIndex);
@@ -872,20 +934,28 @@
       trackSrc = buildMediaUrl(sub.url, playerState.referer, { vtt: true, offsetMs }).url;
     } else {
       try {
-        const res = await fetch(sub.url);
+        const res = await fetchWithTimeout(sub.url, {}, 8000);
+        if (mySubSeq !== subLoadSeq) return;
         if (!res.ok) return;
         const raw = await res.text();
+        if (mySubSeq !== subLoadSeq) return;
         const isVtt = /^\s*WEBVTT/i.test(raw);
         const vtt = (isVtt && offsetMs === 0)
           ? raw
           : (window.KinoGoParser ? window.KinoGoParser.convertSubtitlesToVtt(raw, offsetMs) : raw);
-        activeSubBlobUrl = URL.createObjectURL(new Blob([vtt], { type: 'text/vtt;charset=utf-8' }));
-        trackSrc = activeSubBlobUrl;
+        const blobUrl = URL.createObjectURL(new Blob([vtt], { type: 'text/vtt;charset=utf-8' }));
+        if (mySubSeq !== subLoadSeq || !playerState) {
+          try { URL.revokeObjectURL(blobUrl); } catch (_) {}
+          return;
+        }
+        activeSubBlobUrl = blobUrl;
+        trackSrc = blobUrl;
       } catch (_) {
         return;
       }
     }
-    if (!playerState || !trackSrc) return;
+    if (mySubSeq !== subLoadSeq || !playerState || !trackSrc) return;
+    Array.from(video.querySelectorAll('track')).forEach(t => t.remove());
     const track = document.createElement('track');
     track.kind = 'subtitles';
     track.label = sub.label || 'Subtitles';
@@ -894,9 +964,10 @@
     track.src = trackSrc;
     video.appendChild(track);
     setTimeout(() => {
+      if (mySubSeq !== subLoadSeq) return;
       try {
-        if (video.textTracks && video.textTracks[0]) {
-          video.textTracks[0].mode = 'showing';
+        if (track.track) {
+          track.track.mode = 'showing';
         }
       } catch (_) {}
     }, 150);
@@ -935,7 +1006,7 @@
       for (const cand of [digits, cleanId].filter(Boolean)) {
         try {
           const embedUrl = base + cand;
-          const r = await fetch(embedUrl);
+          const r = await fetchWithTimeout(embedUrl, {}, 7000);
           if (!r.ok) continue;
           const parsed = window.KinoGoParser.parseKinoGoEmbedHtml(await r.text(), embedUrl);
           if (!parsed) continue;
@@ -1052,8 +1123,18 @@
         playerState.pendingResumeSec = 0;
       }
     };
+    if (activeMetaListener) {
+      try { video.removeEventListener('loadedmetadata', activeMetaListener); } catch (_) {}
+      activeMetaListener = null;
+    }
+    if (activeCanPlayListener) {
+      try { video.removeEventListener('canplay', activeCanPlayListener); } catch (_) {}
+      activeCanPlayListener = null;
+    }
+    destroyActiveHls();
     const onMeta = () => {
       video.removeEventListener('loadedmetadata', onMeta);
+      if (activeMetaListener === onMeta) activeMetaListener = null;
       if (st) st.hidden = true;
       selectSafariAudioTrack(video, resolved.audioIdx, resolved.audioName);
       applyResumeSeek();
@@ -1065,12 +1146,40 @@
     };
     const onCanPlay = () => {
       video.removeEventListener('canplay', onCanPlay);
+      if (activeCanPlayListener === onCanPlay) activeCanPlayListener = null;
       if (st) st.hidden = true;
       selectSafariAudioTrack(video, resolved.audioIdx, resolved.audioName);
       applyResumeSeek();
     };
+    activeMetaListener = onMeta;
+    activeCanPlayListener = onCanPlay;
     video.addEventListener('loadedmetadata', onMeta);
     video.addEventListener('canplay', onCanPlay);
+    const isM3u8 = /\.m3u8(?:$|\?)/i.test(resolved.url);
+    const canNativeHls = Boolean(video.canPlayType && video.canPlayType('application/vnd.apple.mpegurl'));
+    if (isM3u8 && !canNativeHls) {
+      loadHlsJs().then((HlsLib) => {
+        if (!HlsLib || !HlsLib.isSupported() || !playerState || playerState.activeRawUrl !== String(rawUrl || '')) {
+          video.src = resolved.url;
+          video.load();
+          return;
+        }
+        destroyActiveHls();
+        const hls = new HlsLib({ enableWorker: true });
+        activeHlsInstance = hls;
+        hls.loadSource(resolved.url);
+        hls.attachMedia(video);
+        hls.on(HlsLib.Events.MANIFEST_PARSED, () => {
+          applyResumeSeek();
+          video.play().catch(() => {});
+        });
+      }).catch(() => {
+        video.src = resolved.url;
+        video.load();
+      });
+      applySubtitles();
+      return;
+    }
     video.src = resolved.url;
     applySubtitles();
     video.load();
@@ -1198,7 +1307,7 @@
     isWebApp: function () { return true; },
     isIosApp: function () { return true; },
     isTvMode: function () { return false; },
-    getAppVersion: function () { return '7.26.10'; },
+    getAppVersion: function () { return '7.27.0'; },
     isSystemDarkTheme: function () {
       return Boolean(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
     },
@@ -1309,7 +1418,7 @@
           for (const cand of [digits, cleanId].filter(Boolean)) {
             try {
               const embedUrl = base + cand;
-              const r = await fetch(embedUrl);
+              const r = await fetchWithTimeout(embedUrl, {}, 7000);
               if (!r.ok) continue;
               const parsed = window.KinoGoParser.parseKinoGoEmbedHtml(await r.text(), embedUrl);
               if (parsed) {
@@ -1321,6 +1430,35 @@
         }
       }
       reply(reqId, true, '{"found":false}');
+    },
+
+    probeLiveChannels: async function (reqId, channelsJson) {
+      const resultMap = {};
+      try {
+        const arr = parseJsonSafe(channelsJson, []);
+        const list = Array.isArray(arr) ? arr.slice(0, 60) : [];
+        await Promise.all(list.map(async (ch) => {
+          if (!ch || !ch.id || !Array.isArray(ch.streams) || !ch.streams.length) return;
+          const st = ch.streams[0];
+          const url = String((st && st.url) || '').trim();
+          if (!/^https?:\/\//i.test(url)) return;
+          const height = Number((st && st.heightHint) || 0) || 720;
+          try {
+            const resp = await fetchWithTimeout(url, { method: 'GET' }, 3000);
+            if (resp.ok) {
+              resultMap[ch.id] = { id: ch.id, ok: true, url, height };
+            }
+          } catch (e) {
+            // In browsers, cross-origin IPTV CDNs omit CORS headers even when <video>/HLS plays fine.
+            // Trust HTTPS curated channels (or HLS streams) when blocked only by browser CORS (TypeError).
+            const isCorsBlocked = e && e.name === 'TypeError';
+            if (isCorsBlocked && (ch.curated || /^https:.*\.m3u8/i.test(url))) {
+              resultMap[ch.id] = { id: ch.id, ok: true, url, height };
+            }
+          }
+        }));
+      } catch (_) {}
+      reply(reqId, true, JSON.stringify(resultMap));
     },
 
     fetchRezkaStreams: async function (reqId, movieId, translatorId, isSeries, season, episode, camrip, ads, director) {

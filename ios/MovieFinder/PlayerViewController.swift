@@ -111,12 +111,6 @@ final class PlayerViewController: UIViewController, AVPictureInPictureController
         super.viewDidLoad()
         view.backgroundColor = .black
 
-        if UIDevice.current.userInterfaceIdiom != .pad {
-            OrientationLock.mask = .landscape
-            requestGeometryUpdate(.landscapeRight)
-            isPortraitMode = false
-        }
-
         setupViews()
         applySavedSubtitleStyle()
         setupGestures()
@@ -130,6 +124,15 @@ final class PlayerViewController: UIViewController, AVPictureInPictureController
         setControlsVisible(false)
     }
 
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        if UIDevice.current.userInterfaceIdiom != .pad {
+            OrientationLock.mask = .landscape
+            requestGeometryUpdate(.landscapeRight)
+            isPortraitMode = false
+        }
+    }
+
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         playerLayer?.frame = videoContainer.bounds
@@ -138,16 +141,24 @@ final class PlayerViewController: UIViewController, AVPictureInPictureController
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
         reportFinalState()
+        if isBeingDismissed && UIDevice.current.userInterfaceIdiom != .pad {
+            OrientationLock.mask = .portrait
+            requestGeometryUpdate(.portrait)
+        }
     }
 
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
         if isBeingDismissed {
+            let pos = player?.currentTime().seconds ?? 0
+            let dur = player?.currentItem?.duration.seconds ?? 0
             cleanupPlayer()
-            if UIDevice.current.userInterfaceIdiom != .pad {
-                OrientationLock.mask = .portrait
-                requestGeometryUpdate(.portrait)
-            }
+            teardownRemoteCommands()
+            onPlayerAction?("closed", [
+                "mediaKey": payload.mediaKey,
+                "positionSec": pos.isFinite ? pos : 0,
+                "durationSec": dur.isFinite ? dur : 0
+            ])
             onDismissed?()
         }
     }
@@ -158,7 +169,10 @@ final class PlayerViewController: UIViewController, AVPictureInPictureController
 
     private func requestGeometryUpdate(_ mask: UIInterfaceOrientationMask) {
         if #available(iOS 16.0, *) {
-            view.window?.windowScene?.requestGeometryUpdate(.iOS(interfaceOrientations: mask))
+            let scene = view.window?.windowScene
+                ?? (UIApplication.shared.connectedScenes.first(where: { $0.activationState == .foregroundActive }) as? UIWindowScene)
+                ?? (UIApplication.shared.connectedScenes.first as? UIWindowScene)
+            scene?.requestGeometryUpdate(.iOS(interfaceOrientations: mask))
             setNeedsUpdateOfSupportedInterfaceOrientations()
         }
     }
@@ -395,12 +409,17 @@ final class PlayerViewController: UIViewController, AVPictureInPictureController
 
     private func updateChipTitles() {
         var qLabel = tr("Auto", "Авто")
-        if payload.qualityIndex >= 0 && payload.qualityIndex < payload.qualities.count,
-           let name = payload.qualities[payload.qualityIndex]["label"] as? String, !name.isEmpty {
+        let qCount = payload.streams.count
+        if payload.qualityIndex >= 0 && payload.qualityIndex < qCount {
+            let st = payload.streams[payload.qualityIndex]
+            let name = (st["quality"] as? String) ?? (st["label"] as? String) ?? ""
+            if !name.isEmpty { qLabel = name }
+        } else if payload.qualityIndex >= 0 && payload.qualityIndex < payload.qualities.count,
+                  let name = payload.qualities[payload.qualityIndex]["label"] as? String, !name.isEmpty {
             qLabel = name
         }
         qualityChip.configuration?.title = qLabel
-        qualityChip.isHidden = payload.qualities.count <= 1
+        qualityChip.isHidden = max(qCount, payload.qualities.count) <= 1
 
         audioChip.isHidden = payload.translators.count <= 1
         speedChip.isHidden = isLiveStream
@@ -557,8 +576,14 @@ final class PlayerViewController: UIViewController, AVPictureInPictureController
         hudLabel.isHidden = true
     }
 
-    private func loadCurrentMedia(resumeSec: Double) {
-        triedFallback = false
+    private func loadCurrentMedia(resumeSec: Double, isFallback: Bool = false) {
+        if !isFallback {
+            triedFallback = false
+        }
+        if !isFallback && payload.streamUrl.lowercased().contains(".mpd") && !payload.fallbackUrl.isEmpty {
+            triedFallback = true
+            payload.streamUrl = payload.fallbackUrl
+        }
         spinner.startAnimating()
         let urlToPlay: String
         if payload.streamUrl.hasPrefix("file://") || !payload.referer.isEmpty || !payload.cookie.isEmpty || payload.streamUrl.contains("#mf_audio") {
@@ -606,10 +631,10 @@ final class PlayerViewController: UIViewController, AVPictureInPictureController
                     self.updatePlayButtonIcon()
                     self.updateNowPlayingInfo()
                 case .failed:
-                    if !self.triedFallback && !self.payload.fallbackUrl.isEmpty {
+                    if !self.triedFallback && !self.payload.fallbackUrl.isEmpty && self.payload.fallbackUrl != self.payload.streamUrl {
                         self.triedFallback = true
                         self.payload.streamUrl = self.payload.fallbackUrl
-                        self.loadCurrentMedia(resumeSec: resumeSec)
+                        self.loadCurrentMedia(resumeSec: resumeSec, isFallback: true)
                     } else {
                         self.spinner.stopAnimating()
                         self.showHud(self.tr("Stream error", "Ошибка потока"))
@@ -651,16 +676,20 @@ final class PlayerViewController: UIViewController, AVPictureInPictureController
             NotificationCenter.default.removeObserver(endObserver)
         }
         endObserver = nil
-        let cc = MPRemoteCommandCenter.shared()
-        cc.playCommand.removeTarget(nil)
-        cc.pauseCommand.removeTarget(nil)
-        cc.skipForwardCommand.removeTarget(nil)
-        cc.skipBackwardCommand.removeTarget(nil)
         player?.pause()
         playerLayer?.removeFromSuperlayer()
         playerLayer = nil
         pipController = nil
         player = nil
+    }
+
+    private func teardownRemoteCommands() {
+        let cc = MPRemoteCommandCenter.shared()
+        cc.playCommand.removeTarget(nil)
+        cc.pauseCommand.removeTarget(nil)
+        cc.skipForwardCommand.removeTarget(nil)
+        cc.skipBackwardCommand.removeTarget(nil)
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
     }
 
     private func onTimeTick(posSec: Double) {
@@ -731,9 +760,14 @@ final class PlayerViewController: UIViewController, AVPictureInPictureController
             payload.title = t
             titleLabel.text = t
         }
-        if let qStr = json["qualitiesJson"] as? String,
-           let qData = qStr.data(using: .utf8),
-           let qArr = (try? JSONSerialization.jsonObject(with: qData)) as? [[String: Any]] {
+        if let sStr = json["streamsJson"] as? String,
+           let sData = sStr.data(using: .utf8),
+           let sArr = (try? JSONSerialization.jsonObject(with: sData)) as? [[String: Any]] {
+            payload.streams = sArr
+            payload.qualities = sArr.map { ["label": ($0["quality"] as? String) ?? ($0["label"] as? String) ?? "Stream"] }
+        } else if let qStr = json["qualitiesJson"] as? String,
+                  let qData = qStr.data(using: .utf8),
+                  let qArr = (try? JSONSerialization.jsonObject(with: qData)) as? [[String: Any]] {
             payload.qualities = qArr
         }
         if let tStr = json["translatorsJson"] as? String,
@@ -746,11 +780,25 @@ final class PlayerViewController: UIViewController, AVPictureInPictureController
         if let mk = json["mediaKey"] as? String { payload.mediaKey = mk }
         if let hp = json["hasPrev"] as? Bool { payload.hasPrev = hp }
         if let hn = json["hasNext"] as? Bool { payload.hasNext = hn }
+        if let subStr = json["subtitlesJson"] as? String,
+           let subData = subStr.data(using: .utf8),
+           let subArr = (try? JSONSerialization.jsonObject(with: subData)) as? [[String: Any]] {
+            payload.subtitles = subArr
+        }
+        if let sIdx = json["subtitleIndex"] as? Int {
+            payload.subtitleIndex = sIdx
+        }
         prevEpBtn.isHidden = !payload.hasPrev
         nextEpBtn.isHidden = !payload.hasNext
         let resumeMs = (json["resumeMs"] as? Double) ?? 0
         updateChipTitles()
         loadCurrentMedia(resumeSec: resumeMs / 1000.0)
+        if payload.subtitleIndex >= 0 && payload.subtitleIndex < payload.subtitles.count {
+            loadSubtitle(at: payload.subtitleIndex)
+        } else {
+            cues = []
+            subtitleLabel.isHidden = true
+        }
     }
 
     private func loadSubtitle(at index: Int) {
@@ -930,13 +978,24 @@ final class PlayerViewController: UIViewController, AVPictureInPictureController
 
     @objc private func onQualityTapped() {
         let alert = UIAlertController(title: tr("Quality", "Качество"), message: nil, preferredStyle: .actionSheet)
-        for (idx, q) in payload.qualities.enumerated() {
-            let label = (q["label"] as? String) ?? (q["quality"] as? String) ?? "Stream"
+        let list = !payload.streams.isEmpty ? payload.streams : payload.qualities
+        for (idx, q) in list.enumerated() {
+            let label = (q["quality"] as? String) ?? (q["label"] as? String) ?? "Stream"
             let mark = idx == payload.qualityIndex ? "✓ " : ""
             alert.addAction(UIAlertAction(title: mark + label, style: .default) { [weak self] _ in
                 guard let self else { return }
-                self.payload.qualityIndex = idx
                 let pos = self.player?.currentTime().seconds ?? 0
+                self.payload.qualityIndex = idx
+                if idx < self.payload.streams.count {
+                    let st = self.payload.streams[idx]
+                    if let nextUrl = st["url"] as? String, !nextUrl.isEmpty {
+                        self.payload.streamUrl = nextUrl
+                        self.payload.fallbackUrl = (st["mp4Url"] as? String) ?? ""
+                        self.updateChipTitles()
+                        self.loadCurrentMedia(resumeSec: pos.isFinite ? pos : 0)
+                        return
+                    }
+                }
                 self.onPlayerAction?("switchQuality", ["index": idx, "positionSec": pos.isFinite ? pos : 0])
             })
         }

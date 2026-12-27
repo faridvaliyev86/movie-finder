@@ -275,7 +275,7 @@ public final class StreamProxyService extends Service {
                 boolean inCall = (mode == android.media.AudioManager.MODE_RINGTONE
                     || mode == android.media.AudioManager.MODE_IN_CALL
                     || mode == android.media.AudioManager.MODE_IN_COMMUNICATION);
-                if (inCall && currentPlaying) {
+                if (inCall && currentPlaying && !pausedByCall) {
                     pausedByCall = true;
                     RemoteActionHandler h = actionHandler;
                     if (h != null) h.onTogglePlayPause();
