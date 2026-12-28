@@ -177,6 +177,9 @@
     featuredMeta: document.getElementById('featuredMeta'),
     featuredTitle: document.getElementById('featuredTitle'),
     featuredPlayBtn: document.getElementById('featuredPlayBtn'),
+    featuredPlayLabel: document.getElementById('featuredPlayLabel'),
+    featuredProgress: document.getElementById('featuredProgress'),
+    featuredProgressFill: document.getElementById('featuredProgressFill'),
     featuredDetailsBtn: document.getElementById('featuredDetailsBtn'),
     featuredSaveBtn: document.getElementById('featuredSaveBtn'),
     filterRatingBtn: document.getElementById('filterRatingBtn'),
@@ -3765,7 +3768,10 @@
       .slice(0, 10);
     els.continueList.textContent = '';
     els.continueSection.hidden = (!onMovies && !onSeries) || list.length === 0;
-    if (els.continueSection.hidden) return;
+    if (els.continueSection.hidden) {
+      if (onMovies || onSeries) renderFeaturedHero(displayedItems);
+      return;
+    }
     let progressMap = {};
     if (native && native.getAllSavedProgressJson) {
       try { progressMap = JSON.parse(native.getAllSavedProgressJson() || '{}'); } catch (_) {}
@@ -3926,6 +3932,7 @@
 
       els.continueList.appendChild(card);
     }
+    if (onMovies || onSeries) renderFeaturedHero(displayedItems);
   }
 
   function loadHistory() {
@@ -6333,18 +6340,82 @@
 
   const sessionHeroPicks = new Map();
 
+  function buildHeroItemFromContinue(hit) {
+    const item = hit.item || {};
+    const cleanTitle = String(item.title || 'Movie').replace(/\s*·\s*S\d+E\d+$/i, '').trim();
+    const wasStub = Number(hit.durationSec) > 0 && Number(hit.durationSec) <= 125;
+    let backdropUrl = item.backdropUrl || '';
+    let posterUrl = item.posterUrl || '';
+    const matchPool = [].concat(
+      Array.isArray(displayedItems) ? displayedItems : [],
+      Array.isArray(cachedDefaultPopular) ? cachedDefaultPopular : []
+    );
+    const metaHit = matchPool.find(x => x && (
+      (item.imdbId && x.imdbId === item.imdbId)
+      || (cleanTitle && String(x.title || '').toLowerCase() === cleanTitle.toLowerCase())
+    ));
+    if (metaHit) {
+      if (!backdropUrl && metaHit.backdropUrl) backdropUrl = metaHit.backdropUrl;
+      if (!posterUrl && metaHit.posterUrl) posterUrl = metaHit.posterUrl;
+    }
+    const mKey = item.mediaKey || item.pageUrl || item.streamUrl || '';
+    return {
+      imdbId: item.imdbId || '',
+      title: cleanTitle || item.title || 'Movie',
+      url: item.pageUrl || '',
+      posterUrl,
+      backdropUrl,
+      type: hit.isSeries ? 'series' : 'movie',
+      isSeries: hit.isSeries,
+      kind: hit.isSeries ? 'Series' : 'Movie',
+      savedSeason: item.season || '',
+      savedEpisode: item.episode || '',
+      savedTranslatorId: wasStub ? '' : (item.translatorId || ''),
+      resumeSec: wasStub ? 0 : hit.positionSec,
+      _continueHero: {
+        positionSec: wasStub ? 0 : hit.positionSec,
+        durationSec: hit.durationSec,
+        upNext: Boolean(hit.upNext),
+        season: item.season || '',
+        episode: item.episode || '',
+        streamUrl: item.streamUrl || '',
+        quality: item.quality || '',
+        mimeType: item.mimeType || 'application/x-mpegurl',
+        referer: item.referer || '',
+        mediaKey: mKey
+      }
+    };
+  }
+
   function renderFeaturedHero(items) {
     if (!els.featuredHero) return;
-    if (queryState.query || queryState.person || queryState.scope === 'watchlist' || !Array.isArray(items) || items.length === 0) {
+    if (queryState.query || queryState.person || queryState.scope === 'watchlist') {
       featuredItem = null;
       els.featuredHero.hidden = true;
       return;
     }
     let pick = null;
-    if (items.length === 1) {
+    if (Array.isArray(items) && items.length === 1) {
       // Explicit preview (e.g. TV remote focusing a specific poster)
       pick = items[0];
-    } else {
+    } else if ((isDefaultHomeView() || isDefaultSeriesView()) && store && store.pickContinueHeroItem) {
+      let progressMap = {};
+      if (native && native.getAllSavedProgressJson) {
+        try { progressMap = JSON.parse(native.getAllSavedProgressJson() || '{}'); } catch (_) {}
+      }
+      const contHit = store.pickContinueHeroItem(loadContinueList(), progressMap, {
+        seriesOnly: isDefaultSeriesView()
+      });
+      if (contHit) {
+        pick = buildHeroItemFromContinue(contHit);
+      }
+    }
+    if (!pick) {
+      if (!Array.isArray(items) || items.length === 0) {
+        featuredItem = null;
+        els.featuredHero.hidden = true;
+        return;
+      }
       const scopeKey = [queryState.scope, queryState.collectionKey, queryState.genre, queryState.year].join('|');
       // When Personal ML sync is active on default Home/TV Shows, feature from top 12 unwatched ML picks.
       const onDefaultTab = isDefaultHomeView() || isDefaultSeriesView();
@@ -6410,8 +6481,47 @@
       els.featuredBackdrop.onerror = null;
       els.featuredBackdrop.src = fallbackImg;
     } : null;
-    els.featuredRating.textContent = pick.ratingText ? ('IMDb ★ ' + pick.ratingText) : (pick.kind || 'Movie');
-    els.featuredMeta.textContent = [pick.yearText, Array.isArray(pick.genres) ? pick.genres.slice(0, 3).map(g => i18n ? i18n.translateGenre(g, g) : g).join(' · ') : ''].filter(Boolean).join(' · ');
+
+    if (pick._continueHero) {
+      const ch = pick._continueHero;
+      els.featuredRating.classList.remove('nf-badge--imdb');
+      els.featuredRating.classList.add('nf-badge--continue');
+      els.featuredRating.textContent = t('continueWatching');
+      const metaParts = [];
+      if (ch.upNext && ch.season && ch.episode) {
+        metaParts.push(t('upNextLabel', { ep: 'S' + ch.season + 'E' + ch.episode }));
+      } else {
+        if (pick.isSeries && ch.season && ch.episode) {
+          metaParts.push('S' + ch.season + 'E' + ch.episode);
+        }
+        if (ch.positionSec > 5 && ch.durationSec > 0) {
+          metaParts.push(catalog.formatTime(ch.positionSec) + ' / ' + catalog.formatTime(ch.durationSec));
+        } else if (ch.positionSec > 5) {
+          metaParts.push(catalog.formatTime(ch.positionSec));
+        }
+      }
+      els.featuredMeta.textContent = metaParts.join(' · ');
+      if (els.featuredPlayLabel) els.featuredPlayLabel.textContent = t('resume');
+      if (els.featuredProgress && els.featuredProgressFill) {
+        const pct = ch.durationSec > 0
+          ? Math.min(100, Math.max(4, Math.round((ch.positionSec / ch.durationSec) * 100)))
+          : (ch.positionSec > 5 ? 18 : 0);
+        if (pct > 0 && !(ch.upNext && ch.positionSec === 0)) {
+          els.featuredProgressFill.style.width = pct + '%';
+          els.featuredProgress.hidden = false;
+        } else {
+          els.featuredProgress.hidden = true;
+        }
+      }
+    } else {
+      els.featuredRating.classList.remove('nf-badge--continue');
+      els.featuredRating.classList.add('nf-badge--imdb');
+      els.featuredRating.textContent = pick.ratingText ? ('IMDb ★ ' + pick.ratingText) : (pick.kind || 'Movie');
+      els.featuredMeta.textContent = [pick.yearText, Array.isArray(pick.genres) ? pick.genres.slice(0, 3).map(g => i18n ? i18n.translateGenre(g, g) : g).join(' · ') : ''].filter(Boolean).join(' · ');
+      if (els.featuredPlayLabel) els.featuredPlayLabel.textContent = t('play');
+      if (els.featuredProgress) els.featuredProgress.hidden = true;
+    }
+
     els.featuredTitle.textContent = pick.title;
     const saved = isInWatchlist(pick);
     els.featuredSaveBtn.textContent = saved ? t('myListSaved') : t('myListAdd');
@@ -9923,7 +10033,26 @@
   });
   els.featuredPlayBtn.addEventListener('click', (e) => {
     e.stopPropagation();
-    if (featuredItem) openMovieDetails(Object.assign({}, featuredItem, { autoPlay: true }));
+    if (!featuredItem) return;
+    const ch = featuredItem._continueHero;
+    if (ch && !featuredItem.url && !featuredItem.imdbId && ch.streamUrl) {
+      const rSec = ch.positionSec || 0;
+      if (lastCastState.connected && native && native.castDirect) {
+        native.castDirect(
+          ch.streamUrl, featuredItem.title, ch.quality || '', featuredItem.posterUrl || '',
+          ch.mimeType || 'application/x-mpegurl', ch.referer || '', rSec
+        );
+        switchTab('remote');
+      } else if (native && native.playOnPhoneFull) {
+        native.playOnPhoneFull(
+          ch.streamUrl, featuredItem.title, ch.referer || '', rSec, '[]', 0, '[]', '', '[]', -1, false, false, ch.mediaKey || ''
+        );
+      } else if (native && native.playOnPhone) {
+        native.playOnPhone(ch.streamUrl, featuredItem.title, ch.referer || '', rSec);
+      }
+      return;
+    }
+    openMovieDetails(Object.assign({}, featuredItem, { autoPlay: true }));
   });
   if (els.featuredDetailsBtn) {
     els.featuredDetailsBtn.addEventListener('click', (e) => {

@@ -364,6 +364,56 @@
     };
   }
 
+  function pickContinueHeroItem(continueList, progressMap, opts) {
+    if (!Array.isArray(continueList) || continueList.length === 0) return null;
+    const seriesOnly = Boolean(opts && opts.seriesOnly);
+    const pMap = (progressMap && typeof progressMap === 'object') ? progressMap : {};
+    const isFinished = (pos, dur) => dur > 60 && pos >= dur * 0.90;
+
+    for (const item of continueList) {
+      if (!item || typeof item !== 'object') continue;
+      if (!item.title && !item.imdbId && !item.pageUrl && !item.streamUrl) continue;
+      const mKey = item.mediaKey || item.pageUrl || item.streamUrl || '';
+      const isSeries = Boolean(
+        item.isSeries
+        || item.type === 'series'
+        || item.kind === 'Series'
+        || /#s\d+e\d+$/i.test(mKey)
+      );
+      if (seriesOnly && !isSeries) continue;
+
+      let pos = Math.max(0, Number(item.positionSec) || 0);
+      let dur = Math.max(0, Number(item.durationSec) || 0);
+      const itemTs = Math.max(Number(item.updatedAt) || 0, Number(item.watchedAt) || 0);
+      const entry = mKey ? (pMap[mKey] || (!isSeries && item.pageUrl ? pMap[item.pageUrl] : null)) : null;
+
+      if (entry && typeof entry === 'object' && !item.upNext) {
+        const ePos = Math.max(0, Number(entry.pos) || 0);
+        const eDur = Math.max(0, Number(entry.dur) || 0);
+        const eTs = Math.max(0, Number(entry.ts) || 0);
+        if (eDur > dur) dur = eDur;
+        if (ePos === 0 && eDur > 60 && pos > 5 && (eTs === 0 || eTs >= itemTs)) {
+          // Completed via native player (pos reset to 0 after passing finish threshold)
+          pos = eDur;
+        } else if (ePos > 0 && ((eTs > 0 && eTs >= itemTs) || ePos > pos)) {
+          pos = ePos;
+        }
+      }
+
+      if (!item.upNext && isFinished(pos, dur)) continue;
+
+      return {
+        item,
+        positionSec: item.upNext ? 0 : Math.floor(pos),
+        durationSec: Math.floor(dur),
+        isSeries,
+        upNext: Boolean(item.upNext)
+      };
+    }
+
+    return null;
+  }
+
   return {
     KEYS,
     readJson,
@@ -374,6 +424,7 @@
     continueIdentityKey,
     watchHistoryIdentityKey,
     dedupeWatchHistory,
-    mergeContinueWatchingLists
+    mergeContinueWatchingLists,
+    pickContinueHeroItem
   };
 });

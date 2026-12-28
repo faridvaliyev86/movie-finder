@@ -871,3 +871,47 @@ test('v7.27.1 syncNativeProgressIntoLists ignores stale native timestamps and Ki
   assert.equal(imdb.isAllowedForKidsAge(blockedToon, '0'), false);
 });
 
+test('v7.28.0 storage.pickContinueHeroItem selects newest unfinished video and respects progressMap', () => {
+  const storage = require('../app/src/main/assets/storage.js');
+  const list = [
+    { mediaKey: 'done1', title: 'Finished Movie', positionSec: 7000, durationSec: 7200, updatedAt: 9000 },
+    { mediaKey: 'm2', title: 'Darkest Hour', positionSec: 1800, durationSec: 7494, updatedAt: 8000 },
+    { mediaKey: 's1#s1e2', title: 'Pluribus · S1E2', isSeries: true, season: '1', episode: '2', positionSec: 600, durationSec: 2700, updatedAt: 7000 }
+  ];
+
+  // Skips finished movie and returns Darkest Hour
+  const homePick = storage.pickContinueHeroItem(list, {}, { seriesOnly: false });
+  assert.ok(homePick);
+  assert.equal(homePick.item.title, 'Darkest Hour');
+  assert.equal(homePick.positionSec, 1800);
+  assert.equal(homePick.durationSec, 7494);
+  assert.equal(homePick.isSeries, false);
+
+  // seriesOnly filters to Pluribus
+  const seriesPick = storage.pickContinueHeroItem(list, {}, { seriesOnly: true });
+  assert.ok(seriesPick);
+  assert.equal(seriesPick.item.title, 'Pluribus · S1E2');
+  assert.equal(seriesPick.isSeries, true);
+
+  // Newer progressMap marks Darkest Hour finished (>= 90%), so Home falls through to Pluribus
+  const updatedPick = storage.pickContinueHeroItem(list, {
+    m2: { pos: 7100, dur: 7494, ts: 9500 }
+  }, { seriesOnly: false });
+  assert.ok(updatedPick);
+  assert.equal(updatedPick.item.title, 'Pluribus · S1E2');
+
+  // If all are finished, returns null
+  const nonePick = storage.pickContinueHeroItem([
+    { mediaKey: 'm2', title: 'Darkest Hour', positionSec: 7100, durationSec: 7494, updatedAt: 9500 }
+  ], {}, { seriesOnly: false });
+  assert.equal(nonePick, null);
+
+  // upNext series entry is kept with positionSec 0
+  const upNextPick = storage.pickContinueHeroItem([
+    { mediaKey: 's2#s1e3', title: 'Show · S1E3', isSeries: true, season: '1', episode: '3', upNext: true, positionSec: 500, durationSec: 2400, updatedAt: 10000 }
+  ], {}, { seriesOnly: true });
+  assert.ok(upNextPick);
+  assert.equal(upNextPick.upNext, true);
+  assert.equal(upNextPick.positionSec, 0);
+});
+
