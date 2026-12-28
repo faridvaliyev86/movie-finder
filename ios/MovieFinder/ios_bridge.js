@@ -29,7 +29,7 @@
   window.MovieFinderNative = {
     isIosApp: function () { return true; },
     isTvMode: function () { return false; },
-    getAppVersion: function () { return syncCall('getAppVersion') || '7.28.0'; },
+    getAppVersion: function () { return syncCall('getAppVersion') || '7.28.1'; },
     isSystemDarkTheme: function () { return Boolean(syncCall('isSystemDarkTheme')); },
     setThemeMode: function (mode) { asyncCall('setThemeMode', [String(mode || 'dark')]); },
     setAppLang: function (lang) { asyncCall('setAppLang', [String(lang || 'en')]); },

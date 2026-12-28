@@ -127,6 +127,8 @@
     if (p2) { p2.classList.add('tv-has-focus'); lastFocusParents.push(p2); }
     const p3 = el.closest('.nf-switch-row');
     if (p3) { p3.classList.add('tv-has-focus'); lastFocusParents.push(p3); }
+    const p4 = el.closest('.nf-hero');
+    if (p4) { p4.classList.add('tv-has-focus'); lastFocusParents.push(p4); }
   }
 
   function scrollFocusedIntoView(el, rapid) {

@@ -3204,7 +3204,10 @@
     const existingByIdentity = recBaseKey && store && store.continueIdentityKey
       ? prev.find(item => store.continueIdentityKey(item) === recBaseKey)
       : null;
-    const progressSource = existingSameMedia || (!isSeriesRec ? (existingByPage || existingByIdentity) : null);
+    const sameSeriesEpisode = isSeriesRec && existingByIdentity
+      && String(existingByIdentity.season || '') === String(record.season || '')
+      && String(existingByIdentity.episode || '') === String(record.episode || '');
+    const progressSource = existingSameMedia || (!isSeriesRec ? (existingByPage || existingByIdentity) : (sameSeriesEpisode ? existingByIdentity : null));
     const list = prev.filter(item => !(
       (item.mediaKey && item.mediaKey === mKey)
       || (record.pageUrl && item.pageUrl === record.pageUrl)
@@ -3394,7 +3397,7 @@
       savedTranslatorId: wasStub ? '' : (item.translatorId || ''),
       meta: '',
       autoPlay: Boolean(autoPlay),
-      resumeSec: autoPlay ? savedPos : 0
+      resumeSec: autoPlay ? savedPos : undefined
     });
   }
 
@@ -3728,25 +3731,21 @@
     return currentMovie.url;
   }
 
-  function getSavedResumeSec(mediaKey) {
-    if (!mediaKey) return 0;
-    const pathKey = String(mediaKey).replace(/^https?:\/\/[^/]+/i, '');
-    if (native && native.getSavedProgress) {
+  function getSavedResumeSec(mediaKey, movieOverride) {
+    if (!mediaKey && !movieOverride && !currentMovie) return 0;
+    const meta = movieOverride || currentMovie || null;
+    let progressMap = {};
+    if (native && native.getSavedProgress && mediaKey) {
       const p = Number(native.getSavedProgress(mediaKey)) || 0;
       if (p > 3) return p;
-      // Fallback if mirror domain changed between sessions
-      if (pathKey && native.getAllSavedProgressJson) {
-        try {
-          const all = JSON.parse(native.getAllSavedProgressJson() || '{}');
-          for (const [k, v] of Object.entries(all)) {
-            if (String(k).replace(/^https?:\/\/[^/]+/i, '') === pathKey) {
-              const pos = v && typeof v === 'object' ? (Number(v.pos) || 0) : 0;
-              if (pos > 3) return pos;
-            }
-          }
-        } catch (_) {}
-      }
     }
+    if (native && native.getAllSavedProgressJson) {
+      try { progressMap = JSON.parse(native.getAllSavedProgressJson() || '{}') || {}; } catch (_) {}
+    }
+    if (store && store.findSavedResumeSec) {
+      return store.findSavedResumeSec(mediaKey, meta, progressMap, loadContinueList(), loadWatchHistory());
+    }
+    const pathKey = String(mediaKey || '').replace(/^https?:\/\/[^/]+/i, '');
     const found = loadContinueList().find(item =>
       item.mediaKey === mediaKey
       || item.pageUrl === mediaKey
@@ -5524,10 +5523,10 @@
       renderMovieControls();
       syncRemoteMovieControls();
       if (movieRef.streams.length > 0) {
-        if (afterMode === 'recast') castCurrentMovie(lastCastState.positionSec || 0);
+        if (afterMode === 'recast') castCurrentMovie(lastCastState.positionSec || 0, { exactResume: true });
         else if (afterMode === 'castResume') castCurrentMovie(typeof resumeAtSec === 'number' ? resumeAtSec : undefined);
-        else if (afterMode === 'castFresh') castCurrentMovie(0);
-        else if (afterMode === 'phoneFresh') launchCurrentMovieOnPhone(0);
+        else if (afterMode === 'castFresh') castCurrentMovie(0, { forceStartOver: true });
+        else if (afterMode === 'phoneFresh') launchCurrentMovieOnPhone(0, { forceStartOver: true });
         else if (afterMode === 'phoneResume') launchCurrentMovieOnPhone(typeof resumeAtSec === 'number' ? resumeAtSec : undefined);
         else if (!afterMode && movieRef.autoPlay) {
           movieRef.autoPlay = false;
@@ -5685,13 +5684,13 @@
 
       if (probeOutcome !== 'allStubs') {
         if (afterMode === 'recast' && movieRef.streams.length > 0) {
-          castCurrentMovie(lastCastState.positionSec || 0);
+          castCurrentMovie(lastCastState.positionSec || 0, { exactResume: true });
         } else if (afterMode === 'castResume' && movieRef.streams.length > 0) {
           castCurrentMovie(typeof resumeAtSec === 'number' ? resumeAtSec : undefined);
         } else if (afterMode === 'castFresh' && movieRef.streams.length > 0) {
-          castCurrentMovie(0);
+          castCurrentMovie(0, { forceStartOver: true });
         } else if (afterMode === 'phoneFresh' && movieRef.streams.length > 0) {
-          launchCurrentMovieOnPhone(0);
+          launchCurrentMovieOnPhone(0, { forceStartOver: true });
         } else if (afterMode === 'phoneResume' && movieRef.streams.length > 0) {
           launchCurrentMovieOnPhone(typeof resumeAtSec === 'number' ? resumeAtSec : undefined);
         } else if (!afterMode && movieRef.autoPlay && movieRef.streams.length > 0) {
@@ -6018,7 +6017,14 @@
     return currentMovie.title;
   }
 
-  function castCurrentMovie(resumeSec) {
+  function resolveStartSec(mKey, resumeSec, opts) {
+    if (opts && opts.forceStartOver) return 0;
+    if (opts && opts.exactResume && typeof resumeSec === 'number') return Math.max(0, resumeSec);
+    if (typeof resumeSec === 'number' && resumeSec > 3) return resumeSec;
+    return getSavedResumeSec(mKey, currentMovie);
+  }
+
+  function castCurrentMovie(resumeSec, opts) {
     if (!currentMovie) return;
     if (trySmartOfflinePlay('tv')) return;
     if (currentMovie.streams.length === 0) return;
@@ -6032,7 +6038,7 @@
     const tr = getSelectedTranslator();
     const displayTitle = buildDisplayTitle();
     const mKey = getCurrentMediaKey();
-    const startSec = typeof resumeSec === 'number' ? Math.max(0, resumeSec) : getSavedResumeSec(mKey);
+    const startSec = resolveStartSec(mKey, resumeSec, opts);
     const subParts = [chosen.quality];
     if (tr && tr.name && tr.name !== 'Default') subParts.push(tr.name);
     const subtitleLine = subParts.join(' · ');
@@ -6098,7 +6104,7 @@
     }
   }
 
-  function launchCurrentMovieOnPhone(resumeSec) {
+  function launchCurrentMovieOnPhone(resumeSec, opts) {
     if (!currentMovie) return;
     if (liveState) liveState.activeChannel = null;
     if (trySmartOfflinePlay('phone')) return;
@@ -6106,7 +6112,7 @@
     const chosen = currentMovie.streams[currentMovie.selectedQualityIndex] || currentMovie.streams[0];
     const displayTitle = buildDisplayTitle();
     const mKey = getCurrentMediaKey();
-    const startSec = typeof resumeSec === 'number' ? Math.max(0, resumeSec) : getSavedResumeSec(mKey);
+    const startSec = resolveStartSec(mKey, resumeSec, opts);
     const hasPrev = Boolean(getAdjacentEpisode(currentMovie, -1));
     const hasNext = Boolean(getAdjacentEpisode(currentMovie, 1));
     const streamRef = currentMovie.streamReferer || currentMovie.url;

@@ -414,6 +414,98 @@
     return null;
   }
 
+  function findSavedResumeSec(mediaKey, movieMeta, progressMap, continueList, historyList) {
+    const pMap = (progressMap && typeof progressMap === 'object') ? progressMap : {};
+    const mKey = String(mediaKey || '').trim();
+    const meta = (movieMeta && typeof movieMeta === 'object') ? movieMeta : {};
+    const pathKey = extractUrlPathKey(mKey);
+    const metaImdb = String(meta.imdbId || '').trim().toLowerCase();
+    const metaIsSeries = Boolean(
+      meta.isSeries
+      || meta.type === 'series'
+      || meta.kind === 'Series'
+      || /#s\d+e\d+$/i.test(mKey)
+    );
+    const metaSeason = String(meta.selectedSeason != null ? meta.selectedSeason : (meta.season != null ? meta.season : '')).trim();
+    const metaEpisode = String(meta.selectedEpisode != null ? meta.selectedEpisode : (meta.episode != null ? meta.episode : '')).trim();
+    const metaTitleNorm = String(meta.enTitle || meta.title || '')
+      .replace(/\s*·\s*S\d+E\d+$/i, '')
+      .trim()
+      .toLowerCase();
+    const isFinished = (pos, dur) => dur > 60 && pos >= dur * 0.90;
+
+    let bestPos = 0;
+    let bestTs = -1;
+    const consider = (posRaw, durRaw, tsRaw) => {
+      const pos = Math.max(0, Number(posRaw) || 0);
+      const dur = Math.max(0, Number(durRaw) || 0);
+      const ts = Math.max(0, Number(tsRaw) || 0);
+      if (pos <= 3) return;
+      if (isFinished(pos, dur)) return;
+      if (ts > bestTs || (ts === bestTs && pos > bestPos)) {
+        bestTs = ts;
+        bestPos = pos;
+      }
+    };
+
+    // 1. Direct or mirror-agnostic progressMap lookup
+    if (mKey && pMap[mKey] && typeof pMap[mKey] === 'object') {
+      consider(pMap[mKey].pos, pMap[mKey].dur, pMap[mKey].ts);
+    }
+    if (pathKey) {
+      for (const [k, v] of Object.entries(pMap)) {
+        if (v && typeof v === 'object' && extractUrlPathKey(k) === pathKey) {
+          consider(v.pos, v.dur, v.ts);
+        }
+      }
+    }
+
+    // 2. Continue Watching & Watch History (exact, mirror-agnostic, or cross-provider via imdbId/title)
+    const matchesItem = (it) => {
+      if (!it || typeof it !== 'object') return false;
+      const itKey = String(it.mediaKey || '').trim();
+      const itPage = String(it.pageUrl || '').trim();
+      const itIsSeries = Boolean(it.isSeries || it.type === 'series' || it.kind === 'Series' || /#s\d+e\d+$/i.test(itKey));
+      if (itIsSeries !== metaIsSeries) return false;
+
+      if (mKey && (itKey === mKey || (!metaIsSeries && itPage === mKey))) return true;
+      if (pathKey && ((itKey && extractUrlPathKey(itKey) === pathKey) || (!metaIsSeries && itPage && extractUrlPathKey(itPage) === pathKey))) {
+        return true;
+      }
+
+      const itSeason = String(it.season != null ? it.season : '').trim();
+      const itEpisode = String(it.episode != null ? it.episode : '').trim();
+      const sameEpisode = !metaIsSeries || (
+        metaSeason !== '' && metaEpisode !== ''
+        && itSeason === metaSeason && itEpisode === metaEpisode
+      );
+      if (!sameEpisode) return false;
+
+      const itImdb = String(it.imdbId || '').trim().toLowerCase();
+      if (metaImdb && itImdb && metaImdb === itImdb) return true;
+      if (!metaImdb && metaTitleNorm) {
+        const itTitle = String(it.title || '').replace(/\s*·\s*S\d+E\d+$/i, '').trim().toLowerCase();
+        if (itTitle && itTitle === metaTitleNorm) return true;
+      }
+      return false;
+    };
+
+    const lists = [
+      Array.isArray(continueList) ? continueList : [],
+      Array.isArray(historyList) ? historyList : []
+    ];
+    for (const arr of lists) {
+      for (const it of arr) {
+        if (!matchesItem(it)) continue;
+        if (it.upNext) continue;
+        const ts = Math.max(Number(it.updatedAt) || 0, Number(it.watchedAt) || 0);
+        consider(it.positionSec, it.durationSec, ts);
+      }
+    }
+
+    return bestPos > 3 ? bestPos : 0;
+  }
+
   return {
     KEYS,
     readJson,
@@ -425,6 +517,7 @@
     watchHistoryIdentityKey,
     dedupeWatchHistory,
     mergeContinueWatchingLists,
-    pickContinueHeroItem
+    pickContinueHeroItem,
+    findSavedResumeSec
   };
 });

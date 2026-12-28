@@ -324,6 +324,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
     private String posterUrl = "";
 
     private int resumeMs = 0;
+    private long pendingInitialSeekMs = 0L;
     private int currentQualityIndex = 0;
     private String currentTranslatorId = "";
     private int currentSubtitleIndex = -1;
@@ -1837,6 +1838,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
             public void onStopTrackingTouch(SeekBar bar) {
                 isSeeking = false;
                 if (player != null) {
+                    pendingInitialSeekMs = 0L;
                     player.seekTo(bar.getProgress());
                     syncPlaybackNotification();
                 }
@@ -2433,10 +2435,8 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         } else if (lower.contains(".mpd")) {
             itemBuilder.setMimeType(MimeTypes.APPLICATION_MPD);
         }
-        player.setMediaItem(itemBuilder.build());
-        if (seekPosMs > 2500L) {
-            player.seekTo(seekPosMs);
-        }
+        pendingInitialSeekMs = (!isLiveStream && seekPosMs > 2500L) ? seekPosMs : 0L;
+        player.setMediaItem(itemBuilder.build(), pendingInitialSeekMs > 0L ? pendingInitialSeekMs : C.TIME_UNSET);
         player.setPlaybackParameters(new PlaybackParameters(currentSpeed));
         player.prepare();
         player.setPlayWhenReady(true);
@@ -2751,6 +2751,13 @@ public final class PhonePlayerActivity extends AppCompatActivity {
                         ? tr("Connecting to live channel...", "Подключение к каналу...")
                         : tr("Buffering...", "Буферизация..."));
                 } else if (state == Player.STATE_READY) {
+                    if (!isLiveStream && pendingInitialSeekMs > 2500L && player != null) {
+                        long curPos = player.getCurrentPosition();
+                        if (curPos < 2500L && player.isCurrentMediaItemSeekable()) {
+                            player.seekTo(pendingInitialSeekMs);
+                        }
+                        pendingInitialSeekMs = 0L;
+                    }
                     setLoadingVisible(false, null);
                     failedLiveUrl = "";
                     triedStreamIndices.clear();
@@ -2819,7 +2826,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
                     return;
                 }
                 if (!triedFallback && !fallbackUrl.isEmpty() && !fallbackUrl.equals(streamUrl) && player != null) {
-                    long pos = Math.max(0L, player.getCurrentPosition());
+                    long pos = Math.max(Math.max(0L, player.getCurrentPosition()), pendingInitialSeekMs);
                     setLoadingVisible(true, tr("Switching to fallback stream...", "Переход на запасной поток..."));
                     activeCleanStreamUrl = "";
                     loadMediaIntoPlayer(fallbackUrl, pos);
@@ -2849,7 +2856,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
                     if (autoRefreshAttempts < 2 && isHttpRecoverableError(error)) {
                         boolean tryAlt = autoRefreshAttempts >= 1;
                         autoRefreshAttempts++;
-                        long posSec = Math.max(0L, player.getCurrentPosition() / 1000L);
+                        long posSec = Math.max(Math.max(0L, player.getCurrentPosition()), pendingInitialSeekMs) / 1000L;
                         String errText = tr("Playback failed: ", "Ошибка воспроизведения: ") + formatPlaybackError(error);
                         requestStreamRefresh(posSec, tryAlt, errText);
                         return;
@@ -3441,6 +3448,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         long dur = player.getDuration();
         long target = Math.max(0L, player.getCurrentPosition() + deltaMs);
         if (dur > 0) target = Math.min(dur, target);
+        pendingInitialSeekMs = 0L;
         player.seekTo(target);
         elapsedText.setText(formatMs((int) target));
         syncPlaybackNotification();
@@ -4042,6 +4050,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
             player = null;
         }
         activeCleanStreamUrl = "";
+        pendingInitialSeekMs = 0L;
         setIntent(intent);
         readExtras();
         SharedPreferences legacyPrefs = getSharedPreferences(PREFS_PROGRESS, MODE_PRIVATE);
@@ -4144,6 +4153,9 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         if (isLiveStream || mediaKey.isEmpty() || mediaKey.startsWith("live_") || player == null) return;
         long posSec = Math.max(0L, player.getCurrentPosition() / 1000L);
         long durSec = Math.max(0L, player.getDuration() / 1000L);
+        if (!completed && ((pendingInitialSeekMs > 2500L && posSec < 3L) || (posSec < 3L && durSec <= 0L))) {
+            return;
+        }
         if (completed || (durSec > 60 && posSec > durSec - 15)) {
             posSec = 0L;
         }

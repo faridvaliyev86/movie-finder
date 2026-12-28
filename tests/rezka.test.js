@@ -915,3 +915,33 @@ test('v7.28.0 storage.pickContinueHeroItem selects newest unfinished video and r
   assert.equal(upNextPick.positionSec, 0);
 });
 
+test('v7.28.1 storage.findSavedResumeSec matches across providers without leaking between episodes', () => {
+  const storage = require('../app/src/main/assets/storage.js');
+  const cont = [
+    { mediaKey: 'https://rezka.ag/films/darkest-hour.html', imdbId: 'tt4555426', title: 'Darkest Hour', positionSec: 2100, durationSec: 7494, updatedAt: 5000 },
+    { mediaKey: 'https://rezka.ag/series/pluribus.html#S1E2', imdbId: 'tt22202452', title: 'Pluribus · S1E2', isSeries: true, season: '1', episode: '2', positionSec: 900, durationSec: 2700, updatedAt: 6000 },
+    { mediaKey: 'https://rezka.ag/films/done.html', imdbId: 'tt0000001', title: 'Done Film', positionSec: 7000, durationSec: 7200, updatedAt: 7000 }
+  ];
+
+  // Cross-provider movie match via imdbId (e.g. switched from rezka.ag to kinogo/datavex)
+  assert.equal(
+    storage.findSavedResumeSec('https://api.datavex.ws/embed/imdb/4555426', { imdbId: 'tt4555426', title: 'Darkest Hour', isSeries: false }, {}, cont, []),
+    2100
+  );
+  // Cross-provider series match for same season & episode
+  assert.equal(
+    storage.findSavedResumeSec('https://api.datavex.ws/embed/imdb/22202452#S1E2', { imdbId: 'tt22202452', title: 'Pluribus', isSeries: true, season: '1', episode: '2' }, {}, cont, []),
+    900
+  );
+  // Different episode must NOT inherit S1E2 progress
+  assert.equal(
+    storage.findSavedResumeSec('https://api.datavex.ws/embed/imdb/22202452#S1E3', { imdbId: 'tt22202452', title: 'Pluribus', isSeries: true, season: '1', episode: '3' }, {}, cont, []),
+    0
+  );
+  // Finished movie returns 0
+  assert.equal(
+    storage.findSavedResumeSec('https://rezka.ag/films/done.html', { imdbId: 'tt0000001', title: 'Done Film', isSeries: false }, {}, cont, []),
+    0
+  );
+});
+

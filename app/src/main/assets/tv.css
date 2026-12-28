@@ -291,6 +291,19 @@ body.is-tv .settings-advanced-toggle.tv-focus {
   position: relative;
 }
 
+body.is-tv .nf-btn.nf-btn--white.tv-focus {
+  background: var(--nf-red, #E50914) !important;
+  color: #FFFFFF !important;
+  outline: 2.5px solid #FFFFFF !important;
+  outline-offset: 2px;
+  transform: scale(1.06);
+}
+
+body.is-tv .nf-hero-actions .nf-btn.tv-focus {
+  outline: 2.5px solid #FFFFFF !important;
+  outline-offset: 2px;
+}
+
 body.is-tv .nf-action.tv-focus span,
 body.is-tv .nf-action.tv-focus svg,
 body.is-tv .nf-icon-btn.tv-focus svg,
@@ -500,6 +513,12 @@ body.is-tv .nf-hero-actions .nf-btn {
 
 body.is-tv .nf-hero .nf-btn--dark {
   background: rgba(20, 20, 24, 0.86);
+}
+
+body.is-tv .nf-hero.tv-has-focus {
+  border-color: rgba(255, 255, 255, 0.92) !important;
+  outline: 2.5px solid rgba(255, 255, 255, 0.92) !important;
+  outline-offset: 2px;
 }
 
 /* --------------------------------------------------------------------------
