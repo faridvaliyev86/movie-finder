@@ -4192,6 +4192,7 @@
         return;
       }
       movieRef.url = resolvedUrl;
+      movieRef._autoResolved = true;
       els.detailStatus.textContent = t('loadingStreams');
     }
     try {
@@ -4216,6 +4217,40 @@
       // A dead mirror renders an empty page: no id, no audio tracks, no streams.
       if (!data.id && !(Array.isArray(data.translators) && data.translators.length) && !data.rawStreams) {
         throw new Error('Mirror returned an empty page');
+      }
+
+      if (movieRef.imdbId && imdb.isRezkaPageMatchingTarget) {
+        const targetInfo = {
+          imdbId: movieRef.imdbId,
+          title: movieRef.enTitle || movieRef.title,
+          year: movieRef.year,
+          type: movieRef.isSeries ? 'series' : 'movie'
+        };
+        if (!imdb.isRezkaPageMatchingTarget(targetInfo, data)) {
+          if (!movieRef._autoResolved && !movieRef._reResolvedAfterMismatch) {
+            movieRef._reResolvedAfterMismatch = true;
+            movieRef._autoResolved = true;
+            const freshUrl = await resolveOnRezka(targetInfo.title, targetInfo.year, targetInfo.type, movieRef.genres);
+            if (currentMovie !== movieRef) return;
+            if (freshUrl && freshUrl !== movieRef.url) {
+              movieRef.url = freshUrl;
+              await loadAndProbeCurrentMovieUrl(movieRef, Object.assign({}, item, { savedTranslatorId: '' }));
+              return;
+            }
+          }
+          if (!movieRef._kinogoTried && await tryLoadFromKinoGo(movieRef, item, { rejectCamrip: true })) return;
+          if (currentMovie !== movieRef) return;
+          movieRef.isLoadingStreams = false;
+          movieRef.streams = [];
+          movieRef.translators = [];
+          movieRef.url = catalog.buildSearchUrl(settings.mirror, targetInfo.title);
+          els.detailPlayLabel.textContent = movieRef.camripOnly ? t('notOutInHdYet') : t('streamUnavailable');
+          els.detailStatus.hidden = false;
+          els.detailStatus.textContent = movieRef.camripOnly ? t('camripOnlyMsg') : t('couldNotAutoMatch');
+          renderMovieControls();
+          syncRemoteMovieControls();
+          return;
+        }
       }
 
       currentMovie.id = data.id || currentMovie.id;
@@ -4842,13 +4877,15 @@
   }
 
   async function resolveOnRezkaOnMirror(mirror, title, year, type, genres) {
-    const queries = year ? [title + ' ' + year, title] : [title];
-    for (const q of queries) {
+    const queries = year
+      ? [{ q: title, hasYear: false }, { q: title + ' ' + year, hasYear: true }]
+      : [{ q: title, hasYear: false }];
+    for (const entry of queries) {
       try {
-        const html = await nativeFetchText(catalog.buildSearchUrl(mirror, q));
+        const html = await nativeFetchText(catalog.buildSearchUrl(mirror, entry.q));
         if (catalog.isBotChallenge(html)) continue;
         const hits = catalog.parseRezkaListing(html, mirror);
-        const match = imdb.pickBestRezkaMatch(hits, title, year, type, genres);
+        const match = imdb.pickBestRezkaMatch(hits, title, year, type, genres, { queryHasYear: entry.hasYear });
         if (match && match.url) return match.url;
       } catch (_) {}
     }
@@ -5410,19 +5447,21 @@
 
   async function resolveOnRezka(title, year, type, genres) {
     const mirrors = catalog.parseMirrorList(settings.mirror, settings.backupMirrors);
-    const queries = year ? [title + ' ' + year, title] : [title];
+    const queries = year
+      ? [{ q: title, hasYear: false }, { q: title + ' ' + year, hasYear: true }]
+      : [{ q: title, hasYear: false }];
     for (let mi = 0; mi < mirrors.length; mi++) {
       const m = mirrors[mi];
       let mirrorReachable = false;
-      for (const q of queries) {
+      for (const entry of queries) {
         try {
-          const html = await nativeFetchText(catalog.buildSearchUrl(m, q));
+          const html = await nativeFetchText(catalog.buildSearchUrl(m, entry.q));
           if (catalog.isBotChallenge(html)) continue;
           const looksLikeRezka = html.includes('b-content') || html.includes('b-header') || html.includes('hdrezka');
           if (!looksLikeRezka) continue;
           mirrorReachable = true;
           const hits = catalog.parseRezkaListing(html, m);
-          const match = imdb.pickBestRezkaMatch(hits, title, year, type, genres);
+          const match = imdb.pickBestRezkaMatch(hits, title, year, type, genres, { queryHasYear: entry.hasYear });
           if (match && match.url) {
             if (mi > 0) showToast(t('toastBackupMirror', { host: m.replace(/^https?:\/\//, '') }));
             return match.url;

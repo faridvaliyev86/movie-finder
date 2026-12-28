@@ -115,7 +115,9 @@ public final class KinoGoClient {
             ensureSearchHash();
             if (cachedLoginHash.isEmpty()) return "";
             String[] queries = year > 1900 ? new String[]{title, title + " " + year} : new String[]{title};
-            for (String q : queries) {
+            for (int i = 0; i < queries.length; i++) {
+                String q = queries[i];
+                boolean queryHasYear = i > 0;
                 String body = "method=search"
                     + "&query=" + URLEncoder.encode(q, "UTF-8")
                     + "&story=" + URLEncoder.encode(q, "UTF-8")
@@ -130,7 +132,7 @@ public final class KinoGoClient {
                 JSONObject obj = new JSONObject(rawJson);
                 String html = obj.optString("html", "");
                 List<SearchHit> hits = parseLightsearchHtml(html);
-                SearchHit best = pickBestHit(hits, title, year, isSeries);
+                SearchHit best = pickBestHit(hits, title, year, isSeries, queryHasYear);
                 if (best != null && !best.url.isEmpty()) {
                     return best.url;
                 }
@@ -187,45 +189,146 @@ public final class KinoGoClient {
     }
 
     static SearchHit pickBestHit(List<SearchHit> hits, String queryTitle, int year, boolean isSeries) {
+        return pickBestHit(hits, queryTitle, year, isSeries, false);
+    }
+
+    static SearchHit pickBestHit(List<SearchHit> hits, String queryTitle, int year, boolean isSeries, boolean queryHasYear) {
         if (hits == null || hits.isEmpty()) return null;
         String normQ = normalizeTitleForMatch(queryTitle);
-        String[] qTokens = normQ.isEmpty() ? new String[0] : normQ.split(" ");
+        String phonQ = phoneticNorm(queryTitle);
         SearchHit best = null;
         int bestScore = Integer.MIN_VALUE;
         for (int i = 0; i < hits.size(); i++) {
             SearchHit h = hits.get(i);
+            if (h == null) continue;
+            if (year > 1900 && h.year > 1900 && Math.abs(h.year - year) > 1) continue;
+            if (h.isSeries != isSeries) continue;
+
+            int titleScore = scoreTitleOrSlug(normQ, phonQ, h.title, h.url);
+            if (queryHasYear && !normQ.isEmpty() && titleScore <= 0) continue;
+
             int score = Math.max(0, 20 - i * 3); // lightsearch already ranks best match first
-            if (!normQ.isEmpty()) {
-                String normH = normalizeTitleForMatch(h.title);
-                if (normH.equals(normQ)) {
-                    score += 45;
-                } else if (normH.contains(normQ) || normQ.contains(normH)) {
-                    score += 25;
-                } else if (qTokens.length > 0) {
-                    int matched = 0;
-                    for (String tok : qTokens) {
-                        if (tok.length() >= 2 && normH.contains(tok)) matched++;
-                    }
-                    score += (matched * 20) / qTokens.length;
-                }
-            }
+            score += titleScore;
             if (year > 1900 && h.year > 1900) {
-                int diff = Math.abs(h.year - year);
-                if (diff == 0) score += 50;
-                else if (diff == 1) score += 20;
-                else score -= 35;
+                score += (h.year == year) ? 50 : 20;
             }
-            if (h.isSeries == isSeries) {
-                score += 25;
-            } else {
-                score -= 20;
-            }
+            score += 25;
             if (score > bestScore) {
                 bestScore = score;
                 best = h;
             }
         }
         return best;
+    }
+
+    private static int scoreTitleOrSlug(String normQ, String phonQ, String hitTitle, String hitUrl) {
+        String slug = extractUrlSlugText(hitUrl);
+        int best = 0;
+        best = Math.max(best, scoreNormalizedTitle(normQ, normalizeTitleForMatch(hitTitle)));
+        best = Math.max(best, scoreNormalizedTitle(normQ, normalizeTitleForMatch(slug)));
+        best = Math.max(best, scoreNormalizedTitle(phonQ, phoneticNorm(hitTitle)));
+        best = Math.max(best, scoreNormalizedTitle(phonQ, phoneticNorm(slug)));
+        return best;
+    }
+
+    private static int scoreNormalizedTitle(String normQ, String normH) {
+        if (normQ.isEmpty() || normH.isEmpty()) return 0;
+        if (normH.equals(normQ)) return 45;
+        if (normH.contains(normQ) || (normH.length() >= 4 && normQ.contains(normH))) return 25;
+        String[] qTokens = normQ.split(" ");
+        String[] hTokens = normH.split(" ");
+        int meaningful = 0;
+        int matched = 0;
+        for (String qt : qTokens) {
+            if (qt.length() < 2) continue;
+            meaningful++;
+            boolean found = false;
+            for (String ht : hTokens) {
+                if (ht.equals(qt) || (qt.length() >= 4 && ht.length() >= 4 && ht.startsWith(qt.substring(0, 4)))) {
+                    found = true;
+                    break;
+                }
+            }
+            if (found) matched++;
+        }
+        if (meaningful == 0 || matched == 0) return 0;
+        return Math.max(10, (matched * 20) / meaningful);
+    }
+
+    private static String extractUrlSlugText(String url) {
+        if (url == null || url.isEmpty()) return "";
+        String path = url.replaceFirst("^https?://[^/]+", "");
+        int qIdx = path.indexOf('?');
+        if (qIdx >= 0) path = path.substring(0, qIdx);
+        int slash = path.lastIndexOf('/');
+        String seg = slash >= 0 ? path.substring(slash + 1) : path;
+        return seg
+            .replaceAll("\\.html?$", "")
+            .replaceAll("^\\d+-", "")
+            .replaceAll("-latest$", "")
+            .replaceAll("-(?:19|20)\\d{2}$", "")
+            .replace('-', ' ')
+            .trim();
+    }
+
+    private static String transliterateRuToLat(String s) {
+        if (s == null || s.isEmpty()) return "";
+        StringBuilder sb = new StringBuilder(s.length() * 2);
+        for (int i = 0; i < s.length(); i++) {
+            char c = Character.toLowerCase(s.charAt(i));
+            switch (c) {
+                case 'а': sb.append('a'); break;
+                case 'б': sb.append('b'); break;
+                case 'в': sb.append('v'); break;
+                case 'г': sb.append('g'); break;
+                case 'д': sb.append('d'); break;
+                case 'е': case 'ё': case 'э': sb.append('e'); break;
+                case 'ж': sb.append("zh"); break;
+                case 'з': sb.append('z'); break;
+                case 'и': sb.append('i'); break;
+                case 'й': case 'ы': sb.append('y'); break;
+                case 'к': sb.append('k'); break;
+                case 'л': sb.append('l'); break;
+                case 'м': sb.append('m'); break;
+                case 'н': sb.append('n'); break;
+                case 'о': sb.append('o'); break;
+                case 'п': sb.append('p'); break;
+                case 'р': sb.append('r'); break;
+                case 'с': sb.append('s'); break;
+                case 'т': sb.append('t'); break;
+                case 'у': sb.append('u'); break;
+                case 'ф': sb.append('f'); break;
+                case 'х': sb.append("kh"); break;
+                case 'ц': sb.append("ts"); break;
+                case 'ч': sb.append("ch"); break;
+                case 'ш': sb.append("sh"); break;
+                case 'щ': sb.append("shch"); break;
+                case 'ъ': case 'ь': break;
+                case 'ю': sb.append("yu"); break;
+                case 'я': sb.append("ya"); break;
+                default: sb.append(c);
+            }
+        }
+        return sb.toString();
+    }
+
+    private static String phoneticNorm(String s) {
+        String t = transliterateRuToLat(s == null ? "" : s.toLowerCase(Locale.ROOT));
+        t = t.replaceAll("\\([^)]*\\)", " ")
+            .replaceAll("ph", "f")
+            .replaceAll("shch|sch", "sh")
+            .replaceAll("kh", "h")
+            .replaceAll("qu", "kv")
+            .replaceAll("w", "v")
+            .replaceAll("x", "ks")
+            .replaceAll("c(?=[eiy])", "s")
+            .replaceAll("ck|c", "k")
+            .replaceAll("ea|ee|ie|y", "i")
+            .replaceAll("oo|ou", "u")
+            .replaceAll("([a-z])\\1+", "$1")
+            .replaceAll("[^a-z0-9]+", " ")
+            .trim();
+        return t;
     }
 
     private static String normalizeTitleForMatch(String s) {

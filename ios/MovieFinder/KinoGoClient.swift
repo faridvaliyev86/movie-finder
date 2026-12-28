@@ -49,7 +49,7 @@ enum KinoGoClient {
         guard !cachedLoginHash.isEmpty else { return notFound }
         let queries = year > 1900 ? [q, "\(q) \(year)"] : [q]
         var best: SearchHit?
-        for qry in queries {
+        for (idx, qry) in queries.enumerated() {
             let body = "method=search"
                 + "&query=" + formEncode(qry)
                 + "&story=" + formEncode(qry)
@@ -67,7 +67,7 @@ enum KinoGoClient {
                 html = inner
             }
             let hits = parseLightsearchHtml(html)
-            if let hit = pickBestHit(hits: hits, queryTitle: q, year: year, isSeries: isSeries) {
+            if let hit = pickBestHit(hits: hits, queryTitle: q, year: year, isSeries: isSeries, queryHasYear: idx > 0) {
                 best = hit
                 break
             }
@@ -152,38 +152,107 @@ enum KinoGoClient {
         return out
     }
 
-    static func pickBestHit(hits: [SearchHit], queryTitle: String, year: Int, isSeries: Bool) -> SearchHit? {
+    static func pickBestHit(hits: [SearchHit], queryTitle: String, year: Int, isSeries: Bool, queryHasYear: Bool = false) -> SearchHit? {
         guard !hits.isEmpty else { return nil }
         let normQ = normalizeTitle(queryTitle)
-        let qTokens = normQ.isEmpty ? [] : normQ.split(separator: " ").map(String.init)
+        let phonQ = phoneticNorm(queryTitle)
         var best: SearchHit?
         var bestScore = Int.min
         for (i, h) in hits.enumerated() {
+            if year > 1900 && h.year > 1900 && abs(h.year - year) > 1 { continue }
+            if h.isSeries != isSeries { continue }
+
+            let titleScore = scoreTitleOrSlug(normQ: normQ, phonQ: phonQ, hitTitle: h.title, hitUrl: h.url)
+            if queryHasYear && !normQ.isEmpty && titleScore <= 0 { continue }
+
             var score = max(0, 20 - i * 3)
-            if !normQ.isEmpty {
-                let normH = normalizeTitle(h.title)
-                if normH == normQ {
-                    score += 45
-                } else if normH.contains(normQ) || normQ.contains(normH) {
-                    score += 25
-                } else if !qTokens.isEmpty {
-                    let matched = qTokens.filter { $0.count >= 2 && normH.contains($0) }.count
-                    score += (matched * 20) / qTokens.count
-                }
-            }
+            score += titleScore
             if year > 1900 && h.year > 1900 {
-                let diff = abs(h.year - year)
-                if diff == 0 { score += 50 }
-                else if diff == 1 { score += 20 }
-                else { score -= 35 }
+                score += (h.year == year) ? 50 : 20
             }
-            score += (h.isSeries == isSeries) ? 25 : -20
+            score += 25
             if score > bestScore {
                 bestScore = score
                 best = h
             }
         }
         return best
+    }
+
+    private static func scoreTitleOrSlug(normQ: String, phonQ: String, hitTitle: String, hitUrl: String) -> Int {
+        let slug = extractUrlSlugText(hitUrl)
+        return max(
+            scoreNormalizedTitle(normQ: normQ, normH: normalizeTitle(hitTitle)),
+            scoreNormalizedTitle(normQ: normQ, normH: normalizeTitle(slug)),
+            scoreNormalizedTitle(normQ: phonQ, normH: phoneticNorm(hitTitle)),
+            scoreNormalizedTitle(normQ: phonQ, normH: phoneticNorm(slug))
+        )
+    }
+
+    private static func scoreNormalizedTitle(normQ: String, normH: String) -> Int {
+        guard !normQ.isEmpty, !normH.isEmpty else { return 0 }
+        if normH == normQ { return 45 }
+        if normH.contains(normQ) || (normH.count >= 4 && normQ.contains(normH)) { return 25 }
+        let qTokens = normQ.split(separator: " ").map(String.init).filter { $0.count >= 2 }
+        let hTokens = normH.split(separator: " ").map(String.init)
+        guard !qTokens.isEmpty else { return 0 }
+        var matched = 0
+        for qt in qTokens {
+            if hTokens.contains(where: { ht in
+                ht == qt || (qt.count >= 4 && ht.count >= 4 && ht.hasPrefix(qt.prefix(4)))
+            }) {
+                matched += 1
+            }
+        }
+        guard matched > 0 else { return 0 }
+        return max(10, (matched * 20) / qTokens.count)
+    }
+
+    private static func extractUrlSlugText(_ url: String) -> String {
+        var path = url.replacingOccurrences(of: "^https?://[^/]+", with: "", options: .regularExpression)
+        if let qIdx = path.firstIndex(of: "?") { path = String(path[..<qIdx]) }
+        let seg = path.split(separator: "/").last.map(String.init) ?? path
+        return seg
+            .replacingOccurrences(of: "\\.html?$", with: "", options: .regularExpression)
+            .replacingOccurrences(of: "^\\d+-", with: "", options: .regularExpression)
+            .replacingOccurrences(of: "-latest$", with: "", options: .regularExpression)
+            .replacingOccurrences(of: "-(?:19|20)\\d{2}$", with: "", options: .regularExpression)
+            .replacingOccurrences(of: "-", with: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static func transliterateRuToLat(_ s: String) -> String {
+        let map: [Character: String] = [
+            "а": "a", "б": "b", "в": "v", "г": "g", "д": "d", "е": "e", "ё": "e",
+            "ж": "zh", "з": "z", "и": "i", "й": "y", "к": "k", "л": "l", "м": "m",
+            "н": "n", "о": "o", "п": "p", "р": "r", "с": "s", "т": "t", "у": "u",
+            "ф": "f", "х": "kh", "ц": "ts", "ч": "ch", "ш": "sh", "щ": "shch",
+            "ъ": "", "ы": "y", "ь": "", "э": "e", "ю": "yu", "я": "ya"
+        ]
+        var out = ""
+        out.reserveCapacity(s.count * 2)
+        for ch in s.lowercased() {
+            out += map[ch] ?? String(ch)
+        }
+        return out
+    }
+
+    private static func phoneticNorm(_ s: String) -> String {
+        return transliterateRuToLat(s)
+            .replacingOccurrences(of: "\\([^)]*\\)", with: " ", options: .regularExpression)
+            .replacingOccurrences(of: "ph", with: "f")
+            .replacingOccurrences(of: "shch|sch", with: "sh", options: .regularExpression)
+            .replacingOccurrences(of: "kh", with: "h")
+            .replacingOccurrences(of: "qu", with: "kv")
+            .replacingOccurrences(of: "w", with: "v")
+            .replacingOccurrences(of: "x", with: "ks")
+            .replacingOccurrences(of: "c(?=[eiy])", with: "s", options: .regularExpression)
+            .replacingOccurrences(of: "ck|c", with: "k", options: .regularExpression)
+            .replacingOccurrences(of: "ea|ee|ie|y", with: "i", options: .regularExpression)
+            .replacingOccurrences(of: "oo|ou", with: "u", options: .regularExpression)
+            .replacingOccurrences(of: "([a-z])\\1+", with: "$1", options: .regularExpression)
+            .replacingOccurrences(of: "[^a-z0-9]+", with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     private static func normalizeTitle(_ s: String) -> String {

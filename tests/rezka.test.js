@@ -945,3 +945,49 @@ test('v7.28.1 storage.findSavedResumeSec matches across providers without leakin
   );
 });
 
+test('v7.28.2 regressions: pickBestRezkaMatch and isRezkaPageMatchingTarget reject wrong movies like Каратель (1989) for Twin Peaks (1989)', () => {
+  const cleanHits = [
+    { title: 'Твин Пикс', meta: '1990-1991, США', kind: 'Series', url: 'https://rezka.ag/series/crime/7777-tvin-piks-1990.html' },
+    { title: 'Твин Пикс (2017)', meta: '2017, США', kind: 'Series', url: 'https://rezka.ag/series/crime/23456-tvin-piks-2017.html' },
+    { title: 'Твин Пикс: Сквозь огонь', meta: '1992, США', kind: 'Film', url: 'https://rezka.ag/films/thriller/1111-tvin-piks-skvoz-ogon-1992.html' },
+    { title: 'Твин Пикс: Вырезанные сцены', meta: '2014, США', kind: 'Film', url: 'https://rezka.ag/films/drama/2222-tvin-piks-vyrezannye-sceny-2014.html' }
+  ];
+  const noisyHits = [
+    { title: 'Твин Пикс: Сквозь огонь', meta: '1992, США', kind: 'Film', url: 'https://rezka.ag/films/thriller/1111-tvin-piks-skvoz-ogon-1992.html' },
+    { title: 'Твин Пикс', meta: '1990-1991, США', kind: 'Series', url: 'https://rezka.ag/series/crime/7777-tvin-piks-1990.html' },
+    { title: 'Каратель (1989)', meta: '1989, Австралия, Боевики', kind: 'Film', url: 'https://rezka.ag/films/action/4700-karatel-1989-latest.html' }
+  ];
+
+  // Twin Peaks (1989) movie must return null against clean listing (either flag) and year-poisoned listing
+  assert.equal(imdb.pickBestRezkaMatch(cleanHits, 'Twin Peaks', 1989, 'movie', [], { queryHasYear: false }), null);
+  assert.equal(imdb.pickBestRezkaMatch(cleanHits, 'Twin Peaks', 1989, 'movie', [], { queryHasYear: true }), null);
+  assert.equal(imdb.pickBestRezkaMatch(noisyHits, 'Twin Peaks', 1989, 'movie', [], { queryHasYear: true }), null);
+  // Twin Peaks (1990) series picks the 1990 series
+  const seriesPick = imdb.pickBestRezkaMatch(noisyHits, 'Twin Peaks', 1990, 'series', [], { queryHasYear: false });
+  assert.ok(seriesPick);
+  assert.equal(seriesPick.url, 'https://rezka.ag/series/crime/7777-tvin-piks-1990.html');
+
+  // Page-level verification
+  assert.equal(imdb.isRezkaPageMatchingTarget(
+    { imdbId: 'tt27449259', title: 'Twin Peaks', year: 1989, type: 'movie' },
+    { imdbId: 'tt0098141', title: 'Каратель', origTitle: 'The Punisher', meta: '1989 · Австралия' }
+  ), false);
+  assert.equal(imdb.isRezkaPageMatchingTarget(
+    { imdbId: 'tt6751668', title: 'Parasite', year: 2019, type: 'movie' },
+    { imdbId: 'tt6751668', title: 'Паразиты', origTitle: 'Gisaengchung', meta: '2019 · Корея Южная' }
+  ), true);
+  assert.equal(imdb.isRezkaPageMatchingTarget(
+    { imdbId: 'tt27449259', title: 'Twin Peaks', year: 1989, type: 'movie' },
+    { imdbId: '', title: 'Каратель', origTitle: 'The Punisher', meta: '1989 · Австралия' }
+  ), false);
+  assert.equal(imdb.isRezkaPageMatchingTarget(
+    { imdbId: 'tt6751668', title: 'Parasite', year: 2019, type: 'movie' },
+    { imdbId: '', title: 'Паразиты', origTitle: 'Gisaengchung', meta: '2019 · Корея Южная' }
+  ), true);
+  assert.equal(imdb.isRezkaPageMatchingTarget(
+    { imdbId: 'tt27449259', title: 'Twin Peaks', year: 1989, type: 'movie' },
+    { imdbId: '', title: 'Твин Пикс: Сквозь огонь', origTitle: 'Twin Peaks: Fire Walk with Me', meta: '1992 · США' }
+  ), false);
+});
+
+

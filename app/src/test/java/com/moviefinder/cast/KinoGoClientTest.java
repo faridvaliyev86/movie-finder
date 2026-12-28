@@ -139,4 +139,19 @@ public class KinoGoClientTest {
         assertFalse(hd.getBoolean("isCamrip"));
         assertEquals(0, hd.getInt("maxQuality"));
     }
+
+    @Test
+    public void pickBestHit_rejectsUnrelatedSameYearWrongYearAndWrongType() {
+        List<KinoGoClient.SearchHit> noisy = java.util.Arrays.asList(
+            new KinoGoClient.SearchHit("https://lv.kinogo.ec/4700-karatel-1989.html", "Каратель (1989)", 1989, false),
+            new KinoGoClient.SearchHit("https://lv.kinogo.ec/7777-tvin-piks-1990.html", "Твин Пикс (1990)", 1990, true),
+            new KinoGoClient.SearchHit("https://lv.kinogo.ec/999-fire-walk.html", "Твин Пикс: Сквозь огонь (1992)", 1992, false)
+        );
+        // Year-poisoned query for Twin Peaks (1989) movie must NOT pick Каратель (1989), wrong-year 1992, or series 1990
+        assertEquals(null, KinoGoClient.pickBestHit(noisy, "Twin Peaks", 1989, false, true));
+        // Clean series query for Twin Peaks (1990) picks the matching series
+        KinoGoClient.SearchHit seriesHit = KinoGoClient.pickBestHit(noisy, "Twin Peaks", 1990, true, false);
+        assertNotNull(seriesHit);
+        assertEquals("https://lv.kinogo.ec/7777-tvin-piks-1990.html", seriesHit.url);
+    }
 }

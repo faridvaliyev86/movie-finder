@@ -47,6 +47,17 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
         var img=document.querySelector('.b-sidecover img');
         var imdb=document.querySelector('.b-post__info_rates .imdb .bold');
         var kp=document.querySelector('.b-post__info_rates .kp .bold');
+        var imdbId='';
+        var imdbLink=document.querySelector('.b-post__info_rates .imdb a, a[href*="imdb.com/title/tt"]');
+        if(imdbLink){
+          var ih=imdbLink.getAttribute('href')||'';
+          var mid=ih.match(/tt\\d{6,10}/i);
+          if(mid){imdbId=mid[0].toLowerCase();}
+          else{
+            var mh=ih.match(/\\/help\\/([^\\/]+)/);
+            if(mh){try{var dec=atob(decodeURIComponent(mh[1]));var mid2=dec.match(/tt\\d{6,10}/i);if(mid2)imdbId=mid2[0].toLowerCase();}catch(e){}}
+          }
+        }
         var idEl=document.querySelector('#send-video-issue,[data-id]');
         var id=idEl?idEl.getAttribute('data-id'):'';
         if(!id){var mId=location.pathname.match(/\\/(\\d+)-/);if(mId)id=mId[1];}
@@ -94,7 +105,7 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
         if(imdb&&imdb.textContent)ratingParts.push('IMDb '+imdb.textContent.trim());
         if(kp&&kp.textContent)ratingParts.push('KP '+kp.textContent.trim());
         post('extract',JSON.stringify({
-          challenge:false, id:id, url:location.href,
+          challenge:false, id:id, imdbId:imdbId, url:location.href,
           title:h1?(h1.textContent||'').trim():titleText,
           origTitle:orig?(orig.textContent||'').trim():'',
           posterUrl:img?(img.src||''):'',
@@ -358,7 +369,7 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
     private func handleSyncCall(fn: String, args: [Any]) -> Any? {
         switch fn {
         case "getAppVersion":
-            return (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "7.28.1"
+            return (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "7.28.2"
         case "isSystemDarkTheme":
             return traitCollection.userInterfaceStyle == .dark
         case "getSavedProgress":

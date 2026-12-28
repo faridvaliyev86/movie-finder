@@ -723,22 +723,140 @@
     return out;
   }
 
-  function pickBestRezkaMatch(hits, targetTitle, targetYear, targetType, targetGenres) {
+  const RU_TO_LAT_MAP = {
+    'а': 'a', 'б': 'b', 'в': 'v', 'г': 'g', 'д': 'd', 'е': 'e', 'ё': 'e',
+    'ж': 'zh', 'з': 'z', 'и': 'i', 'й': 'y', 'к': 'k', 'л': 'l', 'м': 'm',
+    'н': 'n', 'о': 'o', 'п': 'p', 'р': 'r', 'с': 's', 'т': 't', 'у': 'u',
+    'ф': 'f', 'х': 'kh', 'ц': 'ts', 'ч': 'ch', 'ш': 'sh', 'щ': 'shch',
+    'ъ': '', 'ы': 'y', 'ь': '', 'э': 'e', 'ю': 'yu', 'я': 'ya'
+  };
+
+  const MATCH_STOP_WORDS = new Set([
+    'the', 'a', 'an', 'of', 'in', 'on', 'at', 'to', 'for', 'and', 'or', 'is', 'by',
+    'и', 'в', 'на', 'с', 'по', 'о', 'к'
+  ]);
+
+  function transliterateRuToLat(str) {
+    return String(str || '').toLowerCase().replace(/[а-яё]/g, ch =>
+      Object.prototype.hasOwnProperty.call(RU_TO_LAT_MAP, ch) ? RU_TO_LAT_MAP[ch] : ch
+    );
+  }
+
+  function phoneticNorm(str) {
+    let s = String(str || '').toLowerCase();
+    if (s.normalize) s = s.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    s = transliterateRuToLat(s);
+    s = s.replace(/ph/g, 'f')
+      .replace(/shch|sch/g, 'sh')
+      .replace(/kh/g, 'h')
+      .replace(/qu/g, 'kv')
+      .replace(/w/g, 'v')
+      .replace(/x/g, 'ks')
+      .replace(/c(?=[eiy])/g, 's')
+      .replace(/ck|c/g, 'k')
+      .replace(/ea|ee|ie|y/g, 'i')
+      .replace(/oo|ou/g, 'u')
+      .replace(/([a-z])\1+/g, '$1')
+      .replace(/[^a-z0-9]+/g, ' ')
+      .trim();
+    return s;
+  }
+
+  function extractUrlSlugText(url) {
+    const raw = String(url || '').trim();
+    if (!raw) return '';
+    let path = raw;
+    try {
+      path = new URL(raw).pathname;
+    } catch (_) {
+      path = raw.replace(/^https?:\/\/[^/]+/i, '').split(/[?#]/)[0];
+    }
+    const seg = path.split('/').filter(Boolean).pop() || '';
+    return seg
+      .replace(/\.html?$/i, '')
+      .replace(/^\d+-/, '')
+      .replace(/-latest$/i, '')
+      .replace(/-(?:19|20)\d{2}$/, '')
+      .replace(/-+/g, ' ')
+      .trim();
+  }
+
+  function meaningfulTokens(normStr) {
+    const all = String(normStr || '').split(/\s+/).filter(Boolean);
+    const filtered = all.filter(tok => !MATCH_STOP_WORDS.has(tok));
+    return filtered.length > 0 ? filtered : all;
+  }
+
+  function scoreNormalizedPair(wantNorm, candNorm) {
+    if (!wantNorm || !candNorm) return 0;
+    if (wantNorm === candNorm) return 45;
+    if (candNorm.includes(wantNorm) || (candNorm.length >= 4 && wantNorm.includes(candNorm))) return 30;
+    const wantToks = meaningfulTokens(wantNorm);
+    const candToks = meaningfulTokens(candNorm);
+    if (wantToks.length === 0 || candToks.length === 0) return 0;
+    const candSet = new Set(candToks);
+    let matched = 0;
+    for (const wt of wantToks) {
+      if (candSet.has(wt)) {
+        matched++;
+      } else if (wt.length >= 4) {
+        const prefix = wt.slice(0, 4);
+        if (candToks.some(ct => ct.length >= 4 && ct.startsWith(prefix))) {
+          matched++;
+        }
+      }
+    }
+    if (matched === 0) return 0;
+    return Math.max(15, Math.round((matched * 30) / wantToks.length));
+  }
+
+  function scoreRezkaTitleMatch(targetTitle, hitTitle, hitUrl) {
+    const rawNorm = s => String(s || '').toLowerCase().replace(/[^a-z0-9а-яё]+/gi, ' ').trim();
+    const wantRaw = rawNorm(targetTitle);
+    const wantPh = phoneticNorm(targetTitle);
+    const slugText = extractUrlSlugText(hitUrl);
+    const candidatesRaw = [rawNorm(hitTitle), rawNorm(slugText)].filter(Boolean);
+    const candidatesPh = [phoneticNorm(hitTitle), phoneticNorm(slugText)].filter(Boolean);
+    let best = 0;
+    for (const c of candidatesRaw) {
+      const sc = scoreNormalizedPair(wantRaw, c);
+      if (sc > best) best = sc;
+    }
+    for (const c of candidatesPh) {
+      const sc = scoreNormalizedPair(wantPh, c);
+      if (sc > best) best = sc;
+    }
+    return best;
+  }
+
+  function pickBestRezkaMatch(hits, targetTitle, targetYear, targetType, targetGenres, opts) {
     if (!Array.isArray(hits) || hits.length === 0) return null;
-    const wantYear = String(targetYear || '');
+    const queryHasYear = Boolean(opts && opts.queryHasYear);
+    const wantYearNum = Number(targetYear) || extractYear(targetYear);
     const wantSeries = targetType === 'series';
+    const wantMovie = targetType === 'movie';
     const normTitle = String(targetTitle || '').toLowerCase().replace(/[^a-z0-9а-яё]+/gi, ' ').trim();
     // Rezka files animation under "Cartoon" / "Anime", not "Film" / "Series".
     const genreText = (Array.isArray(targetGenres) ? targetGenres.join(' ') : String(targetGenres || '')).toLowerCase();
     const wantAnimated = /animation|anime|мульт|аниме/.test(genreText);
 
-    let best = hits[0];
+    let best = null;
     let bestScore = -1;
     for (let i = 0; i < hits.length; i++) {
       const h = hits[i];
+      if (!h) continue;
+      if ((wantMovie && h.kind === 'Series') || (wantSeries && h.kind === 'Film')) continue;
+      const hitYear = extractYear(h.meta || h.title || h.url);
+      if (wantYearNum > 1900 && hitYear > 1900 && Math.abs(hitYear - wantYearNum) > 1) continue;
+
+      const titleScore = scoreRezkaTitleMatch(targetTitle, h.title, h.url);
+      if (queryHasYear && normTitle && titleScore <= 0) continue;
+
       let score = 0;
       const animatedHit = h.kind === 'Cartoon' || h.kind === 'Anime';
-      if (wantYear && String(h.meta || '').includes(wantYear)) score += 50;
+      if (wantYearNum > 1900 && hitYear > 1900) {
+        score += (hitYear === wantYearNum) ? 50 : 25;
+      }
       if (wantAnimated) {
         if (animatedHit) score += 35;
       } else {
@@ -748,7 +866,7 @@
       const hTitle = String(h.title || '').toLowerCase();
       const hNorm = hTitle.replace(/[^a-z0-9а-яё]+/gi, ' ').trim();
       if (normTitle && hNorm === normTitle) score += 10;
-      if (normTitle && hTitle.includes(normTitle)) score += 25;
+      score += titleScore;
       if (i === 0) score += 10;
       if (score > bestScore) {
         bestScore = score;
@@ -756,6 +874,37 @@
       }
     }
     return best;
+  }
+
+  function isRezkaPageMatchingTarget(target, page) {
+    if (!target || !page) return true;
+    const imdbRe = /^tt\d{6,10}$/i;
+    const wantImdb = String(target.imdbId || '').trim();
+    const gotImdb = String(page.imdbId || '').trim();
+    if (imdbRe.test(wantImdb) && imdbRe.test(gotImdb)) {
+      return wantImdb.toLowerCase() === gotImdb.toLowerCase();
+    }
+    const targetYear = Number(target.year) || extractYear(target.year);
+    const pageYear = extractYear(page.meta || page.title);
+    if (targetYear > 1900 && pageYear > 1900 && Math.abs(pageYear - targetYear) > 2) {
+      return false;
+    }
+    const isLatinOnly = s => /[a-z]/i.test(s) && !/[а-яё]/i.test(s);
+    const isCyrillic = s => /[а-яё]/i.test(s);
+    const wantTitle = String(target.title || '').trim();
+    const gotOrig = String(page.origTitle || '').trim();
+    const gotTitle = String(page.title || '').trim();
+    if (wantTitle && gotOrig && isLatinOnly(wantTitle) && isLatinOnly(gotOrig)) {
+      if (scoreRezkaTitleMatch(wantTitle, gotOrig, '') > 0) return true;
+      const meta = String(page.meta || '');
+      if (!meta || /США|Великобритания|Канада|Австралия|Ирландия|Новая Зеландия|\bUSA\b|\bUK\b|United States|United Kingdom|Canada|Australia/i.test(meta)) {
+        return false;
+      }
+    }
+    if (wantTitle && gotTitle && isCyrillic(wantTitle) && isCyrillic(gotTitle)) {
+      if (scoreRezkaTitleMatch(wantTitle, gotTitle, '') <= 0) return false;
+    }
+    return true;
   }
 
   function formatMoney(raw) {
@@ -1577,6 +1726,7 @@
     buildCinemetaUrls,
     applyFiltersAndSort,
     pickBestRezkaMatch,
+    isRezkaPageMatchingTarget,
     formatMoney,
     buildMetaUrl,
     buildWikidataFinanceUrl,
