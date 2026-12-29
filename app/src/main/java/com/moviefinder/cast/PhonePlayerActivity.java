@@ -291,9 +291,13 @@ public final class PhonePlayerActivity extends AppCompatActivity {
     private TextView nextUpLabel;
     private LinearLayout skipIntroBar;
     private boolean skipIntroDone = false;
-    private static final long SKIP_INTRO_FROM_MS = 15_000L;
-    private static final long SKIP_INTRO_UNTIL_MS = 120_000L;
-    private static final long SKIP_INTRO_JUMP_MS = 85_000L;
+    private boolean skipIntroAutoHidden = false;
+    private long skipIntroShownAtMs = 0L;
+    private volatile long introStartMs = -1L;
+    private volatile long introEndMs = -1L;
+    private String introFetchedKey = "";
+    private final java.util.concurrent.atomic.AtomicInteger introFetchGen = new java.util.concurrent.atomic.AtomicInteger(0);
+    private static final long SKIP_INTRO_AUTO_HIDE_MS = 10_000L;
     // Last applied system-bar + display-cutout insets (Android 15 edge-to-edge)
     private int insetTop = 0;
     private int insetRight = 0;
@@ -571,6 +575,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
             }
         });
         initPlayer();
+        fetchIntroSegmentForCurrentEpisode(true);
         if (isTvDevice) {
             setControlsVisible(false);
         }
@@ -908,6 +913,11 @@ public final class PhonePlayerActivity extends AppCompatActivity {
                             requestEpisodeSwitch("nextEpisode");
                             return true;
                         }
+                        if (skipIntroBar != null && skipIntroBar.getVisibility() == View.VISIBLE && hasValidIntroSegment()) {
+                            swallowNextCenterKeyUp = true;
+                            performSkipIntro();
+                            return true;
+                        }
                         swallowNextCenterKeyUp = true;
                         setControlsVisible(true);
                         focusDefaultPlayerControl();
@@ -1094,6 +1104,8 @@ public final class PhonePlayerActivity extends AppCompatActivity {
     private FrameLayout buildUi() {
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(Color.BLACK);
+        root.setClipChildren(false);
+        root.setClipToPadding(false);
 
         playerView = new PlayerView(this);
         playerView.setUseController(false);
@@ -1167,6 +1179,8 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         nextUpBanner = new LinearLayout(this);
         nextUpBanner.setOrientation(LinearLayout.HORIZONTAL);
         nextUpBanner.setGravity(Gravity.CENTER_VERTICAL);
+        nextUpBanner.setClipChildren(false);
+        nextUpBanner.setClipToPadding(false);
         nextUpBanner.setPadding(dp(14), dp(10), dp(10), dp(10));
         GradientDrawable nextBg = new GradientDrawable();
         nextBg.setColor(Color.parseColor("#EB141414"));
@@ -1659,21 +1673,20 @@ public final class PhonePlayerActivity extends AppCompatActivity {
     }
 
     private void buildSkipIntroBar(FrameLayout root) {
-        // Skip Intro (series episodes only, 0:15-5:00, once per episode). Added above the
-        // controls overlay so it stays tappable while controls are shown.
+        // Skip Intro (series episodes with verified IntroDB timestamps only; auto-hides after 10s).
+        // Padding + clipChildren=false prevent the TV focus scale/outline from being clipped.
         skipIntroBar = new LinearLayout(this);
         skipIntroBar.setOrientation(LinearLayout.HORIZONTAL);
         skipIntroBar.setGravity(Gravity.CENTER_VERTICAL);
+        skipIntroBar.setClipChildren(false);
+        skipIntroBar.setClipToPadding(false);
+        skipIntroBar.setPadding(dp(8), dp(8), dp(8), dp(8));
         skipIntroBar.setVisibility(View.GONE);
-        TextView skipIntroBtn = makePillButton(tr("Skip intro", "Пропустить заставку"), true, v -> {
-            skipIntroDone = true;
-            skipIntroBar.setVisibility(View.GONE);
-            seekByMs(SKIP_INTRO_JUMP_MS);
-            showHud(tr("Intro skipped", "Заставка пропущена"));
-        });
+        TextView skipIntroBtn = makePillButton(tr("Skip intro", "Пропустить заставку"), false, v -> performSkipIntro());
         skipIntroBar.addView(skipIntroBtn);
         ImageView skipIntroCloseBtn = makeIconPillButton(R.drawable.ic_player_close, v -> {
             skipIntroDone = true;
+            skipIntroBar.clearFocus();
             skipIntroBar.setVisibility(View.GONE);
         });
         LinearLayout.LayoutParams skipCloseLp = new LinearLayout.LayoutParams(
@@ -1685,8 +1698,8 @@ public final class PhonePlayerActivity extends AppCompatActivity {
             FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
             Gravity.BOTTOM | Gravity.END
         );
-        skipLp.bottomMargin = dp(140);
-        skipLp.rightMargin = dp(18);
+        skipLp.bottomMargin = dp(132);
+        skipLp.rightMargin = dp(12);
         root.addView(skipIntroBar, skipLp);
     }
 
@@ -3188,7 +3201,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
             if (p.has("season")) season = p.optString("season", season);
             if (p.has("episode")) episode = p.optString("episode", episode);
             completedSent = false;
-            skipIntroDone = false;
+            fetchIntroSegmentForCurrentEpisode(false);
             autoNextCancelled = false;
             autoNextCountdown = 0;
             handler.removeCallbacks(autoNextTick);
@@ -3262,13 +3275,13 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         tv.setFocusable(true);
         tv.setFocusableInTouchMode(isTvDevice);
         GradientDrawable normal = new GradientDrawable();
-        normal.setColor(primary ? Color.WHITE : Color.parseColor("#B8141414"));
-        normal.setCornerRadius(dp(6));
-        if (!primary) normal.setStroke(dp(1), Color.parseColor("#38FFFFFF"));
+        normal.setColor(primary ? Color.parseColor("#E6FFFFFF") : Color.parseColor("#CC141414"));
+        normal.setCornerRadius(dp(8));
+        if (!primary) normal.setStroke(dp(1), Color.parseColor("#55FFFFFF"));
         GradientDrawable focused = new GradientDrawable();
         focused.setColor(Color.WHITE);
-        focused.setCornerRadius(dp(6));
-        focused.setStroke(dp(3), Color.parseColor(primary ? "#E50914" : "#FFFFFF"));
+        focused.setCornerRadius(dp(8));
+        focused.setStroke(dp(2), Color.WHITE);
         android.graphics.drawable.StateListDrawable sld = new android.graphics.drawable.StateListDrawable();
         sld.addState(new int[]{android.R.attr.state_focused}, focused);
         sld.addState(new int[]{}, normal);
@@ -3279,9 +3292,10 @@ public final class PhonePlayerActivity extends AppCompatActivity {
                 tv.setTextColor(fg);
                 androidx.core.widget.TextViewCompat.setCompoundDrawableTintList(tv, ColorStateList.valueOf(fg));
             }
-            float sc = (isTvDevice && hasFocus) ? 1.07f : 1.0f;
+            float sc = (isTvDevice && hasFocus) ? 1.05f : 1.0f;
             tv.setScaleX(sc);
             tv.setScaleY(sc);
+            tv.setElevation(hasFocus ? dp(6) : 0f);
             if (hasFocus && isDescendantOf(v, pillsRow)) {
                 lastFocusedPill = v;
             }
@@ -3302,12 +3316,12 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         iv.setFocusable(true);
         iv.setFocusableInTouchMode(isTvDevice);
         GradientDrawable normal = new GradientDrawable();
-        normal.setColor(Color.parseColor("#B8141414"));
-        normal.setCornerRadius(dp(6));
-        normal.setStroke(dp(1), Color.parseColor("#38FFFFFF"));
+        normal.setColor(Color.parseColor("#CC141414"));
+        normal.setCornerRadius(dp(8));
+        normal.setStroke(dp(1), Color.parseColor("#55FFFFFF"));
         GradientDrawable focused = new GradientDrawable();
         focused.setColor(Color.WHITE);
-        focused.setCornerRadius(dp(6));
+        focused.setCornerRadius(dp(8));
         focused.setStroke(dp(2), Color.WHITE);
         android.graphics.drawable.StateListDrawable sld = new android.graphics.drawable.StateListDrawable();
         sld.addState(new int[]{android.R.attr.state_focused}, focused);
@@ -3315,9 +3329,10 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         iv.setBackground(sld);
         iv.setOnFocusChangeListener((v, hasFocus) -> {
             iv.setImageTintList(ColorStateList.valueOf(hasFocus ? Color.BLACK : Color.WHITE));
-            float sc = (isTvDevice && hasFocus) ? 1.08f : 1.0f;
+            float sc = (isTvDevice && hasFocus) ? 1.05f : 1.0f;
             iv.setScaleX(sc);
             iv.setScaleY(sc);
+            iv.setElevation(hasFocus ? dp(6) : 0f);
         });
         iv.setOnClickListener(v -> {
             listener.onClick(v);
@@ -3445,13 +3460,64 @@ public final class PhonePlayerActivity extends AppCompatActivity {
 
     private void seekByMs(long deltaMs) {
         if (player == null) return;
+        seekToMs(player.getCurrentPosition() + deltaMs);
+    }
+
+    private void seekToMs(long targetMs) {
+        if (player == null) return;
         long dur = player.getDuration();
-        long target = Math.max(0L, player.getCurrentPosition() + deltaMs);
+        long target = Math.max(0L, targetMs);
         if (dur > 0) target = Math.min(dur, target);
         pendingInitialSeekMs = 0L;
         player.seekTo(target);
         elapsedText.setText(formatMs((int) target));
         syncPlaybackNotification();
+    }
+
+    private boolean hasValidIntroSegment() {
+        return isSeries && !isLiveStream && introStartMs >= 0L && introEndMs > introStartMs + 3_000L;
+    }
+
+    private void performSkipIntro() {
+        if (!hasValidIntroSegment()) return;
+        skipIntroDone = true;
+        if (skipIntroBar != null) {
+            skipIntroBar.clearFocus();
+            skipIntroBar.setVisibility(View.GONE);
+        }
+        seekToMs(introEndMs);
+        showHud(tr("Intro skipped", "Заставка пропущена"));
+    }
+
+    private void fetchIntroSegmentForCurrentEpisode(boolean forceReset) {
+        String key = (isSeries && !isLiveStream) ? (imdbId + ":S" + season + "E" + episode) : "";
+        if (!forceReset && !key.isEmpty() && key.equals(introFetchedKey)) {
+            return;
+        }
+        introStartMs = -1L;
+        introEndMs = -1L;
+        skipIntroDone = false;
+        skipIntroAutoHidden = false;
+        skipIntroShownAtMs = 0L;
+        introFetchedKey = key;
+        if (skipIntroBar != null) {
+            skipIntroBar.clearFocus();
+            skipIntroBar.setVisibility(View.GONE);
+        }
+        final int gen = introFetchGen.incrementAndGet();
+        if (!isSeries || isLiveStream || imdbId.isEmpty() || season.isEmpty() || episode.isEmpty()) {
+            return;
+        }
+        final String reqImdb = imdbId;
+        final String reqS = season;
+        final String reqE = episode;
+        ioExecutor.execute(() -> {
+            IntroDbClient.IntroSegment seg = IntroDbClient.fetchIntro(reqImdb, reqS, reqE);
+            if (seg != null && gen == introFetchGen.get() && !activityStopped && !isFinishing() && !isDestroyed()) {
+                introStartMs = seg.startMs;
+                introEndMs = seg.endMs;
+            }
+        });
     }
 
     private void setControlsVisible(boolean visible) {
@@ -3503,11 +3569,34 @@ public final class PhonePlayerActivity extends AppCompatActivity {
 
     private void updateSkipIntroVisibility(long pos, long dur) {
         if (skipIntroBar == null) return;
-        boolean show = isSeries && !skipIntroDone && !inPipMode && !screenLocked
-            && pos >= SKIP_INTRO_FROM_MS && pos < SKIP_INTRO_UNTIL_MS
-            && (dur <= 0 || pos + SKIP_INTRO_JUMP_MS < dur);
+        boolean inWindow = hasValidIntroSegment() && !skipIntroDone && !inPipMode && !screenLocked
+            && pos >= introStartMs && pos < introEndMs - 1_500L
+            && (dur <= 0 || introEndMs <= dur + 5_000L);
+        if (!inWindow) {
+            if (skipIntroBar.getVisibility() != View.GONE) {
+                skipIntroBar.clearFocus();
+                skipIntroBar.setVisibility(View.GONE);
+            }
+            if (hasValidIntroSegment() && pos < introStartMs) {
+                skipIntroShownAtMs = 0L;
+                skipIntroAutoHidden = false;
+            }
+            return;
+        }
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (skipIntroShownAtMs == 0L) {
+            skipIntroShownAtMs = now;
+        }
+        if (player != null && player.isPlaying() && !skipIntroAutoHidden
+            && (now - skipIntroShownAtMs) >= SKIP_INTRO_AUTO_HIDE_MS) {
+            skipIntroAutoHidden = true;
+        }
+        boolean show = !skipIntroAutoHidden || controlsVisible;
         int vis = show ? View.VISIBLE : View.GONE;
-        if (skipIntroBar.getVisibility() != vis) skipIntroBar.setVisibility(vis);
+        if (skipIntroBar.getVisibility() != vis) {
+            if (vis == View.GONE) skipIntroBar.clearFocus();
+            skipIntroBar.setVisibility(vis);
+        }
     }
 
     private void cycleResizeMode() {
@@ -4069,7 +4158,7 @@ public final class PhonePlayerActivity extends AppCompatActivity {
         if (screenLocked) setScreenLocked(false);
         lastAddedSubJson = "";
         completedSent = false;
-        skipIntroDone = false;
+        fetchIntroSegmentForCurrentEpisode(true);
         autoNextCancelled = false;
         autoNextCountdown = 0;
         subtitleLoadGen.incrementAndGet();
