@@ -4186,7 +4186,7 @@
         movieRef.isLoadingStreams = false;
         els.detailPlayLabel.textContent = movieRef.camripOnly ? t('notOutInHdYet') : t('streamUnavailable');
         els.detailStatus.hidden = false;
-        els.detailStatus.textContent = movieRef.camripOnly ? t('camripOnlyMsg') : t('couldNotAutoMatch');
+        els.detailStatus.textContent = getUnavailableStreamMessage(movieRef);
         movieRef.url = catalog.buildSearchUrl(settings.mirror, item.title);
         renderMovieControls();
         return;
@@ -5300,6 +5300,10 @@
       }
       if (!data || !data.found) {
         movieRef._kinogoTried = true;
+        if (!options.requirePreferredAudio) {
+          movieRef._kinogoFailReason = (data && data.reason) || '';
+          movieRef._kinogoFailDetail = (data && data.detail) || '';
+        }
         return false;
       }
       movieRef._kinogoAltData = data;
@@ -6041,11 +6045,21 @@
       els.detailPlayBtn.disabled = true;
       els.detailDownloadBtn.disabled = true;
       els.detailStatus.hidden = false;
-      els.detailStatus.textContent = currentMovie.camripOnly ? t('camripOnlyMsg') : t('noDirectStream');
+      els.detailStatus.textContent = getUnavailableStreamMessage(currentMovie);
       if (playWasFocused && window.TvNav) {
         window.TvNav.focusElement(els.detailWatchlistBtn || els.detailBackBtn);
       }
     }
+  }
+
+  function getUnavailableStreamMessage(movieRef) {
+    if (movieRef && movieRef.camripOnly) return t('camripOnlyMsg');
+    if (movieRef && movieRef._kinogoFailReason === 'blocked') return t('streamRegionBlocked');
+    if (movieRef && movieRef._kinogoFailReason === 'network') {
+      return t('streamNetworkBlocked', { detail: movieRef._kinogoFailDetail || 'network error' });
+    }
+    if (isWebMode) return t('noDirectStreamWeb');
+    return t('noDirectStream');
   }
 
   function buildDisplayTitle() {

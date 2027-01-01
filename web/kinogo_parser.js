@@ -263,8 +263,15 @@
     return /^WEBVTT/i.test(fixed) ? (fixed + '\n') : ('WEBVTT\n\n' + fixed + '\n');
   }
 
+  function isBlockedEmbedHtml(html) {
+    const idx = String(html || '').indexOf('makePlayer(');
+    if (idx < 0) return false;
+    return /\bblocked\s*:\s*true\b/.test(html.slice(idx));
+  }
+
   return {
     parseKinoGoEmbedHtml,
+    isBlockedEmbedHtml,
     convertSubtitlesToVtt,
     parseJsObjectLoose
   };

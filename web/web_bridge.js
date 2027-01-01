@@ -15,6 +15,8 @@
   const PAUSE_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5h4v14H6zm8 0h4v14h-4z"/></svg>';
   const DATAVEX_EMBEDS = [
     'https://api.datavex.ws/embed/imdb/',
+    'https://api.kinogram.best/embed/imdb/',
+    'https://api.embr.ws/embed/imdb/',
     'https://api.stiven-king.com/embed/imdb/',
     'https://api.delivembd.ws/embed/imdb/'
   ];
@@ -26,6 +28,8 @@
     'images.metahub.space',
     'movies-api.accel.li',
     'api.datavex.ws',
+    'api.kinogram.best',
+    'api.embr.ws',
     'api.stiven-king.com',
     'api.delivembd.ws',
     'iptv-org.github.io',
@@ -47,6 +51,86 @@
     const timer = setTimeout(() => { try { ctrl.abort(); } catch (_) {} }, ms);
     const merged = Object.assign({}, opts || {}, { signal: ctrl.signal });
     return fetch(url, merged).finally(() => clearTimeout(timer));
+  }
+
+  async function trySingleEmbedMirror(base, digits, cleanId, timeoutMs) {
+    let host = base;
+    try { host = new URL(base).hostname; } catch (_) {}
+    const candidates = digits && digits !== cleanId ? [digits, cleanId] : [cleanId];
+    let lastFail = { ok: false, reason: 'not_found', detail: host + ': empty' };
+    for (let i = 0; i < candidates.length; i++) {
+      const embedUrl = base + candidates[i];
+      try {
+        const r = await fetchWithTimeout(embedUrl, { credentials: 'omit', cache: 'no-store' }, timeoutMs);
+        if (r.ok) {
+          const txt = await r.text();
+          const parsed = window.KinoGoParser.parseKinoGoEmbedHtml(txt, embedUrl);
+          if (parsed) return { ok: true, data: parsed };
+          if (window.KinoGoParser.isBlockedEmbedHtml && window.KinoGoParser.isBlockedEmbedHtml(txt)) {
+            return { ok: false, reason: 'blocked', detail: host + ': blocked' };
+          }
+          lastFail = { ok: false, reason: 'not_found', detail: host + ': empty' };
+          continue;
+        }
+        if (r.status === 404 || r.status === 422) {
+          lastFail = { ok: false, reason: 'not_found', detail: host + ': HTTP ' + r.status };
+          continue;
+        }
+        return { ok: false, reason: 'network', detail: host + ': HTTP ' + r.status };
+      } catch (e) {
+        if (e && e.name === 'AbortError') {
+          return { ok: false, reason: 'network', detail: host + ': timeout' };
+        }
+        const msg = (e && e.message) ? String(e.message) : 'network error';
+        return { ok: false, reason: 'network', detail: host + ': ' + msg };
+      }
+    }
+    return lastFail;
+  }
+
+  function raceEmbedMirrors(imdbId, timeoutMs) {
+    const cleanId = String(imdbId || '').trim().toLowerCase();
+    if (!cleanId.startsWith('tt') || !window.KinoGoParser) {
+      return Promise.resolve({ ok: false, reason: 'not_found', detail: 'invalid id' });
+    }
+    const digits = cleanId.slice(2);
+    const ms = Number(timeoutMs) || 8000;
+    return new Promise((resolve) => {
+      let settled = false;
+      let remaining = DATAVEX_EMBEDS.length;
+      const fails = [];
+      for (const base of DATAVEX_EMBEDS) {
+        trySingleEmbedMirror(base, digits, cleanId, ms).then((res) => {
+          if (settled) return;
+          if (res && res.ok && res.data) {
+            settled = true;
+            resolve(res);
+            return;
+          }
+          fails.push(res || { ok: false, reason: 'network', detail: 'network error' });
+          remaining -= 1;
+          if (remaining === 0) {
+            settled = true;
+            if (fails.some(f => f.reason === 'blocked')) {
+              resolve({ ok: false, reason: 'blocked', detail: 'region/VPN blocked' });
+              return;
+            }
+            if (fails.some(f => f.reason === 'not_found')) {
+              resolve({ ok: false, reason: 'not_found', detail: 'not in catalog' });
+              return;
+            }
+            const tags = [];
+            for (const f of fails) {
+              const parts = String(f.detail || '').split(': ');
+              const tag = (parts.length > 1 ? parts.slice(1).join(': ') : String(f.detail || 'network error')).trim();
+              if (tag && !tags.includes(tag)) tags.push(tag);
+              if (tags.length >= 2) break;
+            }
+            resolve({ ok: false, reason: 'network', detail: tags.join(', ') || 'network error' });
+          }
+        });
+      }
+    });
   }
 
   function loadHlsJs() {
@@ -1003,29 +1087,17 @@
   }
 
   async function fetchFreshKinoGoHls(imdbId, season, episode) {
-    const cleanId = String(imdbId || '').trim().toLowerCase();
-    if (!cleanId.startsWith('tt') || !window.KinoGoParser) return '';
-    const digits = cleanId.slice(2);
-    for (const base of DATAVEX_EMBEDS) {
-      for (const cand of [digits, cleanId].filter(Boolean)) {
-        try {
-          const embedUrl = base + cand;
-          const r = await fetchWithTimeout(embedUrl, {}, 7000);
-          if (!r.ok) continue;
-          const parsed = window.KinoGoParser.parseKinoGoEmbedHtml(await r.text(), embedUrl);
-          if (!parsed) continue;
-          if (parsed.isSeries && Array.isArray(parsed.seasons)) {
-            const sObj = parsed.seasons.find(s => String(s.season) === String(season)) || parsed.seasons[0];
-            const eObj = sObj && Array.isArray(sObj.episodes)
-              ? (sObj.episodes.find(e => String(e.episode) === String(episode)) || sObj.episodes[0])
-              : null;
-            if (eObj && eObj.hls) return eObj.hls;
-          }
-          if (parsed.hls) return parsed.hls;
-        } catch (_) {}
-      }
+    const res = await raceEmbedMirrors(imdbId, 8000);
+    if (!res || !res.ok || !res.data) return '';
+    const parsed = res.data;
+    if (parsed.isSeries && Array.isArray(parsed.seasons)) {
+      const sObj = parsed.seasons.find(s => String(s.season) === String(season)) || parsed.seasons[0];
+      const eObj = sObj && Array.isArray(sObj.episodes)
+        ? (sObj.episodes.find(e => String(e.episode) === String(episode)) || sObj.episodes[0])
+        : null;
+      if (eObj && eObj.hls) return eObj.hls;
     }
-    return '';
+    return parsed.hls || '';
   }
 
   async function handleVideoPlaybackError() {
@@ -1370,7 +1442,7 @@
     isWebApp: function () { return true; },
     isIosApp: function () { return true; },
     isTvMode: function () { return false; },
-    getAppVersion: function () { return '7.28.3'; },
+    getAppVersion: function () { return '7.28.4'; },
     isSystemDarkTheme: function () {
       return Boolean(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
     },
@@ -1473,26 +1545,17 @@
         } catch (_) {}
       }
 
-      // Direct browser lookup via IMDb ID (Collaps embeds return Access-Control-Allow-Origin: *).
-      const cleanId = String(imdbId || '').trim().toLowerCase();
-      if (cleanId.startsWith('tt') && window.KinoGoParser) {
-        const digits = cleanId.slice(2);
-        for (const base of DATAVEX_EMBEDS) {
-          for (const cand of [digits, cleanId].filter(Boolean)) {
-            try {
-              const embedUrl = base + cand;
-              const r = await fetchWithTimeout(embedUrl, {}, 7000);
-              if (!r.ok) continue;
-              const parsed = window.KinoGoParser.parseKinoGoEmbedHtml(await r.text(), embedUrl);
-              if (parsed) {
-                reply(reqId, true, JSON.stringify(parsed));
-                return;
-              }
-            } catch (_) {}
-          }
-        }
+      // Direct browser lookup across all 5 CORS-enabled Collaps mirrors in parallel.
+      const res = await raceEmbedMirrors(imdbId, 8000);
+      if (res && res.ok && res.data) {
+        reply(reqId, true, JSON.stringify(res.data));
+        return;
       }
-      reply(reqId, true, '{"found":false}');
+      reply(reqId, true, JSON.stringify({
+        found: false,
+        reason: (res && res.reason) || 'not_found',
+        detail: (res && res.detail) || ''
+      }));
     },
 
     probeLiveChannels: async function (reqId, channelsJson) {

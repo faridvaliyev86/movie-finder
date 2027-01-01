@@ -4,6 +4,8 @@ enum KinoGoClient {
     static let baseHost = "https://lv.kinogo.ec"
     static let embedImdbBases = [
         "https://api.datavex.ws/embed/imdb/",
+        "https://api.kinogram.best/embed/imdb/",
+        "https://api.embr.ws/embed/imdb/",
         "https://api.stiven-king.com/embed/imdb/",
         "https://api.delivembd.ws/embed/imdb/"
     ]

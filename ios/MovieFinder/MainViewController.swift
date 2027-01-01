@@ -369,7 +369,7 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
     private func handleSyncCall(fn: String, args: [Any]) -> Any? {
         switch fn {
         case "getAppVersion":
-            return (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "7.28.3"
+            return (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "7.28.4"
         case "isSystemDarkTheme":
             return traitCollection.userInterfaceStyle == .dark
         case "getSavedProgress":

@@ -173,3 +173,10 @@ test('v7.27.1 KinoGoParser handles colons/commas in strings and MM:SS/CRLF subti
   assert.ok(vtt.includes('00:01:03.000 --> 00:01:06.250'));
   assert.ok(!vtt.includes('\r'));
 });
+
+test('v7.28.4 KinoGoParser.isBlockedEmbedHtml distinguishes region/copyright blocks from missing titles', () => {
+  const parser = require('../web/kinogo_parser.js');
+  assert.equal(parser.isBlockedEmbedHtml('<script>makePlayer({ blocked: true, source: {} });</script>'), true);
+  assert.equal(parser.isBlockedEmbedHtml('<script>makePlayer({ blocked: false, source: { hls: "https://x/a.m3u8" } });</script>'), false);
+  assert.equal(parser.isBlockedEmbedHtml('<html>404 Not Found</html>'), false);
+});

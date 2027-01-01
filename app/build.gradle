@@ -10,8 +10,8 @@ android {
         applicationId 'com.moviefinder.cast'
         minSdk 29
         targetSdk 35
-        versionCode 148
-        versionName '7.28.3'
+        versionCode 149
+        versionName '7.28.4'
     }
 
     buildTypes {
